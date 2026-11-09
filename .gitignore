@@ -1,0 +1,12 @@
+# Installed and built things (npm install and npm run make-app make them again)
+node_modules/
+app/
+
+# Your own data: settings, keys, progress, caches
+user-data/
+user-data-test/
+*.log
+
+# Local add-ons that are kept off GitHub
+server/private.js
+renderer/private.js

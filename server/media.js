@@ -1,0 +1,261 @@
+// Cinemeta for finding movies and shows, Torrentio for the streams.
+import { loadFile, saveFile, settings } from './store.js'
+const CINEMETA = 'https://v3-cinemeta.strem.io'
+// Leave out camera recordings and screeners; Torrentio's own order (best quality, then most seeders) is kept.
+const TORRENTIO = 'https://torrentio.strem.fun/qualityfilter=scr,cam,unknown'
+
+const cache = new Map()
+// Cinemeta's answers (lists and title details) saved on disk: shown at once next time, refreshed in the background.
+const saved = loadFile('cinemeta-last.json', {})
+let saveLater = null
+function keep(url, value) {
+  saved[url] = { at: Date.now(), value }
+  const urls = Object.keys(saved)
+  if (urls.length > 400) for (const u of urls.sort((a, b) => saved[a].at - saved[b].at).slice(0, urls.length - 400)) delete saved[u]
+  clearTimeout(saveLater)
+  saveLater = setTimeout(() => { try { saveFile('cinemeta-last.json', saved) } catch { /* next time */ } }, 2000)
+}
+const refreshing = new Set()
+async function getSaved(url, keepFor = 10 * 60 * 1000) {
+  const old = saved[url]
+  if (!old) {
+    const value = await getJson(url, keepFor)
+    keep(url, value)
+    return value
+  }
+  if (Date.now() - old.at > keepFor && !refreshing.has(url)) {
+    refreshing.add(url)
+    getJson(url, 0).then((value) => keep(url, value)).catch(() => {}).finally(() => refreshing.delete(url))
+  }
+  return old.value
+}
+const LANGUAGE_OF = {
+  GB: 'English', US: 'English', JP: 'Japanese', RU: 'Russian', UA: 'Ukrainian', ES: 'Spanish', MX: 'Spanish (Latin America)',
+  FR: 'French', DE: 'German', IT: 'Italian', PT: 'Portuguese', BR: 'Portuguese (Brazil)', KR: 'Korean', CN: 'Chinese', TW: 'Chinese',
+  IN: 'Hindi', NL: 'Dutch', PL: 'Polish', TR: 'Turkish', SE: 'Swedish', DK: 'Danish', NO: 'Norwegian', FI: 'Finnish', GR: 'Greek',
+  CZ: 'Czech', HU: 'Hungarian', RO: 'Romanian', TH: 'Thai', VN: 'Vietnamese', ID: 'Indonesian', IL: 'Hebrew', SA: 'Arabic',
+}
+
+async function getJson(url, keepFor = 10 * 60 * 1000) {
+  const hit = cache.get(url)
+  if (hit && Date.now() - hit.at < keepFor) return hit.value
+  const response = await fetch(url, { headers: { 'User-Agent': 'Kotatsu' }, signal: AbortSignal.timeout(20000) })
+  if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}`)
+  const value = await response.json()
+  cache.set(url, { at: Date.now(), value })
+  return value
+}
+
+const TYPES = new Set(['movie', 'series'])
+
+// Popular movies or shows, or a search. Filters (genre, year, order) work with or without words: Cinemeta lists by
+// genre or by year, so the other filter is applied to that list (a few pages of it, so there's plenty left).
+export async function catalog(type, { search, genre, year, sort } = {}) {
+  if (!TYPES.has(type)) throw new Error('Unknown type')
+  year = /^(19|20)\d\d$/.test(year || '') ? String(year) : ''
+  const list = sort === 'rating' && !search && !year ? 'imdbRating' : 'top'
+  let pages
+  if (search) pages = [`/${list}/search=${encodeURIComponent(search)}`]
+  else if (year) pages = [0, 50, 100, 150].map((skip) => `/year/genre=${year}${skip ? `&skip=${skip}` : ''}`)
+  else if (genre) pages = [0, 50, 100].map((skip) => `/${list}/genre=${encodeURIComponent(genre)}${skip ? `&skip=${skip}` : ''}`)
+  else pages = [`/${list}`]
+  const found = (await Promise.all(pages.map((p) => getSaved(`${CINEMETA}/catalog/${type}${p}.json`).catch(() => ({ metas: [] })))))
+    .flatMap((d) => (d.metas || []).map(brief))
+  const seen = new Set()
+  let out = found.filter((m) => !seen.has(m.id) && seen.add(m.id))
+  if (genre && (search || year)) out = out.filter((m) => m.genres.includes(genre))
+  if (year) out = out.filter((m) => String(m.year).startsWith(year))
+  if (sort === 'rating') out.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0))
+  if (sort === 'newest') out.sort((a, b) => String(b.year).localeCompare(String(a.year)))
+  return out
+}
+
+function brief(meta) {
+  return {
+    id: meta.imdb_id || meta.id,
+    type: meta.type,
+    name: meta.name,
+    year: meta.releaseInfo || meta.year || '',
+    poster: meta.poster || null,
+    background: meta.background || null,
+    logo: meta.logo || null,
+    rating: meta.imdbRating || '',
+    description: meta.description || '',
+    genres: meta.genres || meta.genre || [],
+  }
+}
+
+export async function meta(type, id) {
+  if (!TYPES.has(type) || !/^tt\d+$/.test(id)) throw new Error('Unknown title')
+  const { meta: m } = await getSaved(`${CINEMETA}/meta/${type}/${id}.json`, 6 * 3600 * 1000)
+  if (!m) throw new Error('Title not found')
+  const episodes = (m.videos || [])
+    .filter((v) => v.season > 0)
+    .map((v) => ({
+      id: v.id,
+      season: v.season,
+      episode: v.episode ?? v.number,
+      name: v.name || v.title || `Episode ${v.episode ?? v.number}`,
+      overview: v.overview || v.description || '',
+      thumbnail: v.thumbnail || null,
+      released: v.released || v.firstAired || null,
+    }))
+    .sort((a, b) => a.season - b.season || a.episode - b.episode)
+  return {
+    ...brief(m),
+    logo: m.logo || null,
+    description: m.description || '',
+    runtime: m.runtime || '',
+    genres: m.genres || m.genre || [],
+    cast: (m.cast || []).slice(0, 6),
+    director: [].concat(m.director || []),
+    rating: m.imdbRating || '',
+    country: m.country || '',
+    episodes,
+  }
+}
+
+// Turns Torrentio's text into something the page can show: quality, size, seeders, where it's from.
+export async function streams(type, id) {
+  if (!TYPES.has(type) || !/^(tt\d+(:\d+:\d+)?|kitsu:\d+:\d+)$/.test(id)) throw new Error('Unknown title')
+  const data = await getJson(`${TORRENTIO}/stream/${type}/${id}.json`, 5 * 60 * 1000)
+  return (data.streams || [])
+    .filter((s) => s.infoHash)
+    .map((s) => {
+      const lines = (s.title || '').split('\n')
+      const info = lines.find((l) => l.includes('👤')) || ''
+      const seeders = Number((info.match(/👤\s*(\d+)/) || [])[1] || 0)
+      const size = (info.match(/💾\s*([\d.]+\s*[KMGT]B)/) || [])[1] || ''
+      const source = (info.match(/⚙️\s*(.+)$/) || [])[1] || ''
+      const quality = (s.name || '').split('\n')[1] || ''
+      const release = lines[0] || s.behaviorHints?.filename || ''
+      // Torrentio puts the languages as flags on the last line. Windows can't draw flags, so they become names.
+      const flags = [...new Set([...lines.filter((l) => !l.includes('👤')).join(' ').matchAll(/([\u{1F1E6}-\u{1F1FF}]{2})/gu)]
+        .map(([pair]) => [...pair].map((c) => String.fromCharCode(c.codePointAt(0) - 0x1F1E6 + 65)).join(''))
+        .map((code) => LANGUAGE_OF[code] || code))].join(' · ')
+      const tags = [...new Set((quality + ' ' + release).match(/\b(HDR10\+?|HDR|DV|Dolby ?Vision|x265|HEVC|x264|AV1|10bit|REMUX|WEB-?DL|WEBRip|BluRay|BDRip|DDP?5\.1|Atmos|Dual[ .-]?Audio|Multi)\b/gi) || [])]
+        .map((t) => t.replace(/-/g, ' ').replace(/\.(?!\d)/g, ' ')).slice(0, 5)
+      return {
+        infoHash: s.infoHash.toLowerCase(),
+        fileIdx: s.fileIdx ?? null,
+        filename: s.behaviorHints?.filename || '',
+        release,
+        quality,
+        seeders,
+        size,
+        source: source.trim(),
+        flags,
+        tags,
+        trackers: (s.sources || []).filter((x) => x.startsWith('tracker:')).map((x) => x.slice(8)),
+      }
+    })
+}
+
+// Scores: both Rotten Tomatoes numbers (critics' Tomatometer and the audience Popcornmeter) read from Rotten Tomatoes'
+// own page, and Metacritic from OMDb (free key from omdbapi.com). Each part works without the other.
+const BROWSER = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' }
+const rtCache = new Map()
+
+async function getText(url) {
+  const response = await fetch(url, { headers: BROWSER, redirect: 'follow', signal: AbortSignal.timeout(15000) })
+  if (!response.ok) throw new Error(`rottentomatoes.com answered ${response.status}`)
+  return response.text()
+}
+
+const plain = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '')
+
+async function rottenTomatoes(name, year, type) {
+  const cacheKey = [name, year, type].join('|')
+  const hit = rtCache.get(cacheKey)
+  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return hit.value
+  const html = await getText(`https://www.rottentomatoes.com/search?search=${encodeURIComponent(name)}`)
+  const kind = type === 'series' ? '/tv/' : '/m/'
+  const rows = html.split('<search-page-media-row').slice(1).map((r) => ({
+    url: (r.match(/href="(https:\/\/www\.rottentomatoes\.com\/(?:m|tv)\/[^"]+)"/) || [])[1],
+    title: (r.match(/alt="([^"]*)"/) || [])[1],
+    year: Number((r.match(/release-?year="(\d+)"/) || r.match(/start-?year="(\d+)"/) || [])[1]) || null,
+  })).filter((r) => r.url?.includes(kind))
+  const want = plain(name)
+  const y = Number(String(year || '').slice(0, 4)) || null
+  // Same title, and the year within one (release dates differ by country).
+  const found = rows.find((r) => plain(r.title) === want && (!y || !r.year || Math.abs(r.year - y) <= 1))
+  let value = { url: `https://www.rottentomatoes.com/search?search=${encodeURIComponent(name)}` , critics: null, audience: null }
+  if (found) {
+    const page = await getText(found.url)
+    const score = (field) => {
+      const m = page.match(new RegExp(`"${field}":\\{[^}]*?"scorePercent":"(\\d+%)"`))
+      return m ? m[1] : null
+    }
+    value = { url: found.url, critics: score('criticsScore'), audience: score('audienceScore') }
+  }
+  rtCache.set(cacheKey, { at: Date.now(), value })
+  return value
+}
+
+export async function ratings(id, key, { name, year, type } = {}) {
+  const [rt, omdb] = await Promise.all([
+    name ? rottenTomatoes(name, year, type).catch(() => rottenTomatoes(name, year, type)).catch(() => null) : null,
+    key && /^tt\d+$/.test(id || '') ? getJson(`https://www.omdbapi.com/?i=${id}&apikey=${encodeURIComponent(key)}`, 24 * 3600 * 1000).catch(() => null) : null,
+  ])
+  const omdbRt = (omdb?.Ratings || []).find((r) => r.Source === 'Rotten Tomatoes')?.Value || null
+  return {
+    rottenTomatoes: rt?.critics || omdbRt,
+    audience: rt?.audience || null,
+    rottenTomatoesUrl: rt?.url || null,
+    metacritic: omdb?.Metascore && omdb.Metascore !== 'N/A' ? omdb.Metascore : null,
+  }
+}
+
+// The stream Play uses without asking: 1080p with plenty of seeders, avoiding huge 4K/HDR files that may not play smoothly.
+export function bestStream(list, options = {}) {
+  return rankStreams(list, options)[0] || null
+}
+
+// All sources, best first on paper (Torrentio's seeder counts can be out of date; server.js checks the top few live).
+// Which source Play picks, following the quality chosen in Settings: 1080p (the default), 4K, 720p, or the smallest file.
+// Plenty of people sharing it always counts, and ones almost nobody shares are avoided.
+const gigabytes = (size) => {
+  const m = /([\d.]+)\s*([KMGT])B/i.exec(size || '')
+  if (!m) return null
+  return Number(m[1]) * { K: 1e-6, M: 1e-3, G: 1, T: 1000 }[m[2].toUpperCase()]
+}
+// options.english: you chose English audio for this show, so dubbed (or dual-audio) releases come first.
+export const DUBBED = /\bdub(bed|s)?\b|english[ ._-]?(audio|dub)|\beng[ ._-]?dub|dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b/i
+export function rankStreams(list, { english = false } = {}) {
+  const want = settings.quality || '1080'
+  const score = (s) => {
+    const q = s.quality.toLowerCase()
+    const is4k = q.includes('4k') || q.includes('2160')
+    let points = Math.min(s.seeders, 200)
+    if (want === '4k') {
+      if (is4k) points += 350
+      else if (q.includes('1080')) points += 300
+      else if (q.includes('720')) points += 100
+    } else if (want === '720') {
+      if (q.includes('720')) points += 300
+      else if (q.includes('1080')) points += 200
+      else if (is4k) points += 20
+    } else if (want === 'small') {
+      const gb = gigabytes(s.size)
+      if (!q.includes('480') && !/\b(360|240)p\b/.test(q)) points += 150
+      if (gb !== null) points += Math.max(0, 300 - gb * 60)
+    } else {
+      if (q.includes('1080')) points += 300
+      else if (q.includes('720')) points += 150
+      else if (is4k) points += 60
+    }
+    if (want !== '4k' && /hdr|dolby ?vision|\bdv\b/i.test(q + s.release)) points -= 100
+    if (s.seeders < 3) points -= 500
+    // Releases marked only with other countries' flags (a Russian or Italian dub, say) usually lack the original audio.
+    if (s.flags && !/English|Japanese|Multi/i.test(s.flags)) points -= 250
+    // So you can choose in the player: both English and Japanese audio, and more than one language of subtitles.
+    // (Raws, with no subtitles at all, come last among the rest.)
+    const text = `${s.release || ''} ${s.filename || ''}`
+    if (/dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b|jpn?[ ._+&/-]*eng|eng[ ._+&/-]*jpn?|japanese[ ._+&/-]*english|english[ ._+&/-]*japanese/i.test(text) || (/English/i.test(s.flags || '') && /Japanese/i.test(s.flags || ''))) points += 120
+    if (/multi[ ._-]?subs?|multiple[ ._-]subtitle|jpn?[ ._-]?subs?|japanese[ ._-]subs?/i.test(text)) points += 60
+    if (/(?<!erai-)\braws?\b/i.test(text) && !/sub/i.test(text)) points -= 150
+    if (english) points += DUBBED.test(text) ? 400 : -200
+    return points
+  }
+  return [...list].sort((a, b) => score(b) - score(a))
+}

@@ -1,0 +1,29 @@
+// Line icons, drawn in the text colour.
+const svg = (body, extra = '') => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${body}</svg>`
+
+export const icons = {
+  home: svg('<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>'),
+  // A clapperboard, a face with big anime eyes, an open book: easy to tell apart.
+  movies: svg('<path d="M3 10.5h18v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="M2.6 6.6l16.3-3.9.9 3.7-16.3 3.9z"/><path d="M7.2 5.5l2.3 3M11.6 4.4l2.3 3M16 3.4l2.3 3"/><path d="M3 10.5l1.6-.4"/>'),
+  anime: svg('<circle cx="12" cy="12" r="9"/><ellipse cx="8.7" cy="11.2" rx="1.5" ry="2.3" fill="currentColor"/><ellipse cx="15.3" cy="11.2" rx="1.5" ry="2.3" fill="currentColor"/><path d="M10.2 16c1.1.7 2.5.7 3.6 0"/>'),
+  manga: svg('<path d="M12 6.5C10 5 7 4.5 3.5 5v13.5c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5z"/><path d="M12 6.5V20"/>'),
+  downloads: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+  settings: svg('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
+  search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>', 'stroke-width="2"'),
+  download: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', 'stroke-width="2"'),
+  play: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>',
+  pause: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
+  mini: svg('<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><rect x="11.5" y="11" width="7.5" height="6" rx="1.2" fill="currentColor" stroke="none"/>'),
+  expand: svg('<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>'),
+  close: svg('<path d="M6 6l12 12M18 6L6 18"/>', 'stroke-width="2.2"'),
+  back: svg('<path d="M15 5l-7 7 7 7"/>', 'stroke-width="2.2"'),
+  back10: svg('<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/><text x="12" y="15.5" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif" font-weight="700">10</text>'),
+  forward10: svg('<path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v4h-4"/><text x="12" y="15.5" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif" font-weight="700">10</text>'),
+  volume: svg('<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>'),
+  muted: svg('<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M16 9l5 6M21 9l-5 6"/>'),
+  audio: svg('<path d="M4 7h10M4 12h10M4 17h6"/><circle cx="18" cy="16" r="2.5"/><path d="M20.5 16V6l-3 1"/>'),
+  subtitles: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M13 12h4M7 15.5h7"/>'),
+  fullscreen: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  save: svg('<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/>'),
+}

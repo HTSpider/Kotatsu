@@ -1,0 +1,37 @@
+{
+  "name": "kotatsu",
+  "version": "0.1.0",
+  "description": "Watch anime, movies and shows, and read manga, in one app.",
+  "main": "main.js",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "make-app": "electron tools/make-app.cjs",
+    "postinstall": "node tools/patch-webtorrent.cjs"
+  },
+  "dependencies": {
+    "cheerio": "1.0.0",
+    "electron": "38.4.0",
+    "fflate": "0.8.2",
+    "ffmpeg-static": "5.2.0",
+    "ffprobe-static": "3.1.0",
+    "node-unrar-js": "2.0.2",
+    "webtorrent": "2.8.4"
+  },
+  "allowScripts": {
+    "electron@38.4.0": true,
+    "ffmpeg-static@5.2.0": true,
+    "node-datachannel@0.32.3": true,
+    "utp-native@2.5.3": true,
+    "bufferutil": false,
+    "ip-set": false,
+    "utf-8-validate": false
+  },
+  "overrides": {
+    "uint8-util": "2.2.5"
+  },
+  "devDependencies": {
+    "rcedit": "4.0.1"
+  }
+}
