@@ -207,6 +207,8 @@ export async function openPlayer({ key, info, stream, resumeAt, next = null, oth
   // Mini player works while it's still loading too (the rest of the buttons wait until the video is ready).
   el.querySelectorAll('[data-p="mini"]').forEach((b) => b.addEventListener('click', () => setMini(true)))
   el.querySelectorAll('[data-p="expand"]').forEach((b) => b.addEventListener('click', () => setMini(false)))
+  // Choose another source works at every stage too, including when the video couldn't be opened at all.
+  el.querySelectorAll('[data-p="other-source"]').forEach((b) => b.addEventListener('click', () => close().then(() => otherSource?.())))
   const earlyEscape = (e) => { if (e.key === 'Escape' && !el.classList.contains('mini')) close() }
   document.addEventListener('keydown', earlyEscape)
 
@@ -220,6 +222,7 @@ export async function openPlayer({ key, info, stream, resumeAt, next = null, oth
       loading.hidden = false
       loading.querySelector('.loading-problem').textContent = problem ? text : ''
       loading.classList.toggle('stuck', problem)
+      if (problem) { const other = loading.querySelector('.loading-other'); if (other) other.hidden = false }
     } else $('.status').hidden = false
   }
   const hideStatus = () => {
@@ -232,7 +235,7 @@ export async function openPlayer({ key, info, stream, resumeAt, next = null, oth
     if (other) other.hidden = false
     const p = loading.querySelector('.loading-problem')
     if (!p.textContent) p.textContent = 'This source is slow to start.'
-  }, 20000))
+  }, 40000))
   timers.push(setInterval(async () => {
     if (state.firstFrame) return
     const job = (await api('/api/jobs').catch(() => [])).find((j) => j.key === key)
@@ -240,7 +243,7 @@ export async function openPlayer({ key, info, stream, resumeAt, next = null, oth
   }, 2000))
 
   try {
-    state.probe = await api(`/api/probe/${key}`)
+    state.probe = await api(`/api/probe/${key}`, undefined, { wait: 150000 }) // a slow torrent gets time to start
   } catch (error) {
     if (!state.closed) showStatus(`Couldn't open this video: ${error.message}`)
     return
@@ -406,10 +409,12 @@ export async function openPlayer({ key, info, stream, resumeAt, next = null, oth
     }
     hideStatus()
   })
+  video.addEventListener('seeking', () => { state.jumpedAt = Date.now() })
   video.addEventListener('waiting', () => {
     showStatus('Loading…')
     // Stopping to load again and again (a weak torrent): offer another source, once per video unless it's closed.
-    if (!state.firstFrame || Date.now() - (state.loadedAt || 0) < 8000) return
+    // Loading after you skip ahead or back is you, not the source, so the 30 s after any jump don't count.
+    if (!state.firstFrame || Date.now() - Math.max(state.loadedAt || 0, state.jumpedAt || 0) < 30000) return
     const now = Date.now()
     state.stalls = [...(state.stalls || []).filter((t) => now - t < 120000), now]
     const note = $('.stall-note')
@@ -717,10 +722,7 @@ export async function openPlayer({ key, info, stream, resumeAt, next = null, oth
       $('.stall-note').hidden = true
       return
     }
-    if (action === 'other-source') {
-      close().then(() => otherSource?.())
-      return
-    }
+    if (action === 'other-source') return // wired when the player opens
     if (action === 'toggle') video.paused ? video.play() : video.pause()
     else if (action === 'back') seek(position() - 10)
     else if (action === 'forward') seek(position() + 10)

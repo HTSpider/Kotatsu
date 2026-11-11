@@ -65,7 +65,7 @@ const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${(n / 1e6).toF
 const episodeLabel = (season, episode) => `S${season} E${episode}`
 
 // Side bar icons
-const RAIL_NAMES = { home: 'Home', movies: 'Movies', anime: 'Anime', manga: 'Manga', downloads: 'Downloads', settings: 'Settings' }
+const RAIL_NAMES = { home: 'Home', movies: 'Film &amp; TV', anime: 'Anime', manga: 'Manga', downloads: 'Downloads', settings: 'Settings' }
 for (const link of document.querySelectorAll('.rail a[data-tab]')) link.insertAdjacentHTML('afterbegin', `${icons[link.dataset.tab]}<span class="rail-name">${RAIL_NAMES[link.dataset.tab]}</span>`)
 
 // ----- Pieces used on several pages -----
@@ -665,7 +665,18 @@ function downloadRow(j, inGroup = false) {
 
 export const current = { meta: null, progress: null, season: null, ticket: 0, lastArt: null }
 
+// Coming back to a search (Back, or its tab in the side bar) shows the same results at the same spot, at once.
+// Kept while Kotatsu is open.
+const visits = new Map() // page address -> where it was scrolled to when you left
+const lastSearch = {} // tab -> its last search address
+const searchCache = new Map() // search address -> { html, at }
+
 async function show() {
+  if (current.hash && current.hash !== location.hash) {
+    visits.set(current.hash, { top: page.scrollTop, rows: [...page.querySelectorAll('.slides')].map((r) => r.scrollLeft) })
+  }
+  const hash = location.hash
+  current.hash = hash
   const [pathPart, query = ''] = location.hash.slice(2).split('?')
   const [name, ...rest] = (pathPart || 'home').split('/')
   const params = new URLSearchParams(query)
@@ -678,8 +689,14 @@ async function show() {
   const q = (params.get('q') || '').trim()
   const extra = extraTabs[name]
   const searchable = searchText(name) && !rest[0] ? name : null
-  const draw = searchable && (q || filtersOn(name, params)) ? () => searchPage(name, q, params) : pages[name] || extra?.page || pages.home
-  const keepScroll = draw === pages.title && current.drawn === pathPart
+  const searching = searchable && (q || filtersOn(name, params))
+  if (searching) lastSearch[name] = hash
+  else if (searchable) delete lastSearch[name]
+  const cached = searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null
+  const draw = searching
+    ? async () => cached ?? searchPage(name, q, params).then((h) => { if (!extra) searchCache.set(hash, { html: h, at: Date.now() }); return h })
+    : pages[name] || extra?.page || pages.home
+  const keepScroll = (draw === pages.title && current.drawn === pathPart) || Boolean(cached)
   const scroll = page.scrollTop
   // Only the page asked for last is shown, even if an earlier one finishes loading after it.
   const ticket = ++current.ticket
@@ -706,8 +723,12 @@ async function show() {
   }
   current.drawn = pathPart
   makeCarousels(page)
-  page.scrollTop = keepScroll ? scroll : 0
-  if (searchable && q) page.querySelector('.top-search input')?.focus()
+  const back = searching && visits.get(hash)
+  if (back) {
+    page.scrollTop = back.top
+    page.querySelectorAll('.slides').forEach((r, i) => { r.scrollLeft = back.rows[i] || 0 })
+  } else page.scrollTop = draw === pages.title && current.drawn === pathPart ? scroll : 0
+  if (searchable && q && !back) page.querySelector('.top-search input')?.focus({ preventScroll: true })
   const cacheLabel = page.querySelector('#cache-size')
   if (cacheLabel) api('/api/cache').then((r) => { cacheLabel.textContent = cacheText(r.bytes) }).catch(() => {})
   const discordState = page.querySelector('#discord-state')
@@ -1188,6 +1209,15 @@ document.addEventListener('mouseup', (event) => {
   }
 })
 window.addEventListener('hashchange', closeSources)
+// A tab in the side bar goes back to that tab's search if you left one open; clicking it again clears the search.
+document.querySelector('.rail').addEventListener('click', (event) => {
+  const link = event.target.closest('a[data-tab]')
+  const saved = link && lastSearch[link.dataset.tab]
+  if (saved && location.hash !== saved) {
+    event.preventDefault()
+    location.hash = saved
+  }
+})
 
 async function anilistLogin(clientId) {
   const token = await window.kotatsu.anilistLogin(clientId)
