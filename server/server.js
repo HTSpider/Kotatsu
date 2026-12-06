@@ -1,5 +1,6 @@
 // Kotatsu's local server. The window loads its page from here and asks it for everything else.
-// Only this PC can reach it, and only through 127.0.0.1.
+// Only this PC can reach it, and only through 127.0.0.1. (A phone you've linked in Settings comes in through
+// phone.js, which checks it first.)
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,12 +23,24 @@ import * as cache from './cache.js'
 import * as jimaku from './jimaku.js'
 import * as introdetect from './introdetect.js'
 import * as filler from './filler.js'
+import * as discover from './discover.js'
 import * as animeids from './animeids.js'
+import * as phone from './phone.js'
+import * as pcsync from './pcsync.js'
+import * as cloud from './cloud.js'
+import * as seen from './seen.js'
+import * as planning from './planning.js'
+import * as recs from './recs.js'
+import * as remote from './remote.js'
+import * as trakt from './trakt.js'
+import { mergeProgress, gone as progressGone, forget as forgetProgress } from './progress-merge.js'
 import { note } from './log.js'
-import { settings, saveSettings, progress, saveProgress } from './store.js'
+import { settings, saveSettings, progress, saveProgress, loadFile, saveFile } from './store.js'
+import { episodeInPack, animeEpisodeInPack } from './packs.js'
+import crypto from 'node:crypto'
 
 const RENDERER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'renderer')
-const TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
+const TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wasm': 'application/wasm' }
 
 let server = null
 let port = 0
@@ -37,7 +50,8 @@ const routes = []
 const route = (method, pattern, handler) => routes.push({ method, pattern, handler })
 // A local add-on, if there is one (kept out of the public code), can add its own routes. Kotatsu works the same without it.
 let extras = {}
-import('./private.js').then((m) => { extras = m.addRoutes?.({ route, send, readBody }) || {} }).catch(() => {})
+remote.addRoutes({ route, send, readBody })
+import('./private.js').then((m) => { extras = m.addRoutes?.({ route, send, readBody, openWeb }) || {} }).catch(() => {})
 
 function send(res, status, body) {
   const data = JSON.stringify(body)
@@ -55,8 +69,18 @@ async function readBody(req) {
   }
 }
 
+// Videos played from a web address rather than a torrent (opened by an add-on with openWeb). Kept only while open.
+const webJobs = new Map()
+function openWeb({ url, headers = {}, hls = false, title = '', meta = {} }) {
+  // https, or Kotatsu's own address (an add-on passing a stream on itself)
+  if (!/^https:\/\/|^http:\/\/127\.0\.0\.1:\d+\//.test(String(url))) throw new Error('Only https addresses can be played.')
+  const key = `web-${crypto.randomBytes(8).toString('hex')}`
+  webJobs.set(key, { key, web: true, url, headers, hls, title, meta, size: 1, done: false, mode: 'stream', ready: Promise.resolve() })
+  return key
+}
+
 function job(key) {
-  const found = torrents.get(key)
+  const found = torrents.get(key) || webJobs.get(key)
   if (!found) throw Object.assign(new Error('That video is no longer open.'), { status: 404 })
   return found
 }
@@ -71,6 +95,7 @@ async function readyToRead(found) {
 
 // ffmpeg reads finished files straight from disk, and torrents through /raw.
 function inputFor(found) {
+  if (found.web) return { url: found.url, headers: found.headers, hls: found.hls }
   return found.done && found.filePath && fs.existsSync(found.filePath) ? found.filePath : `http://127.0.0.1:${port}/raw/${found.key}`
 }
 
@@ -106,7 +131,7 @@ function sidecarSubs(found) {
           language = /[぀-ヿ一-鿿]{3}/.test(head.subarray(0, read).toString('utf8')) ? 'jpn' : 'eng'
         } catch { /* unreadable: leave it out */ }
       }
-      return { n: 1000 + i, codec: 'subrip', language, title: name, forced: /forced/i.test(name), file: path.join(folder, n) }
+      return { n: 1000 + i, codec: /\.(ass|ssa)$/i.test(name) ? 'ass' : 'subrip', language, title: name, forced: /forced/i.test(name), file: path.join(folder, n) }
     })
 }
 
@@ -148,30 +173,60 @@ async function inTurns(items, size, fn) {
 // candidates are warmed up when a page opens, and Play takes the one with the most people actually connected.
 // For playing one episode, a release of just that episode starts much sooner than a season pack (whose pieces are
 // spread over every episode, so fewer people have the ones needed). Packs only when there's no decent single.
-const forPlaying = (list) => {
-  const singles = list.filter((s) => !isPack(s) && s.seeders >= 10)
+// A single only counts when it's nearly as good as the best source overall and isn't a bad one (media.badSource):
+// a Spanish-only HDTV file once beat every English 1080p pack for The Mandalorian S1E5 just for being the only single.
+// HDR / Dolby Vision copies only when there's nothing else (unless Settings asks for 4K): Bloodhounds E7 came from a
+// "DV.HDR10" pack picked for having the most people connected, and the player couldn't show it.
+const HDR = /hdr|dolby ?vision|\bdv\b/i
+const forPlaying = (all, options = {}) => {
+  const plain = settings.quality === '4k' ? all : all.filter((s) => !HDR.test(`${s.quality || ''} ${s.release || ''} ${s.filename || ''}`))
+  const list = plain.length ? plain : all
+  // Packs only matter for an episode. A movie's sources are all one film, however differently their files are named
+  // (Last Breath: 50 normal copies counted as "packs", and Play skipped them for worse ones).
+  const episodic = list.some((s) => /\bS\d{1,2}E\d{1,4}\b|\b\d{1,2}x\d{2,3}\b|\bE(p(isode)?)?[ ._-]?\d{2,4}\b| - \d{2,4}\b/i.test(`${s.filename || ''} ${s.release || ''}`))
+  if (!episodic) return list
+  const top = list.length ? Math.max(...list.map((s) => media.scoreStream(s, options))) : 0
+  const singles = list.filter((s) => !isPack(s) && s.seeders >= 10 && !media.badSource(s) && media.scoreStream(s, options) >= top - 200)
   return singles.length ? singles : list
 }
 
+// A source warmed up for 15 s with nobody connecting is passed over (Bloodhounds: "26 found", none ever connected).
+const deadSource = (s) => {
+  const now = torrents.live(s.infoHash)
+  return Boolean(now && now.peers === 0 && now.since && Date.now() - now.since > 15000)
+}
 function pickBest(list, options = {}) {
-  const ranked = media.rankStreams(forPlaying(list), options).slice(0, 3)
+  const top = media.rankStreams(forPlaying(list, options), options).slice(0, 5)
+  const alive = top.filter((s) => !deadSource(s))
+  const ranked = (alive.length ? alive : top).slice(0, 3)
   let choice = ranked[0] || null
   let most = 0
+  // More people connected right now wins, but only among sources about as good as the top one.
+  const floor = choice ? media.scoreStream(choice, options) - 150 : 0
   for (const s of ranked) {
+    if (media.badSource(s) || media.scoreStream(s, options) < floor) continue
     const now = torrents.live(s.infoHash)
     if (now?.ready && now.peers > most) {
       most = now.peers
       choice = s
     }
   }
+  // Which one Play took, and what the others had connected right then (for working out slow starts later).
+  if (choice) note(`Play picked ${choice.infoHash.slice(0, 8)} from ${ranked.map((s) => `${s.infoHash.slice(0, 8)}=${torrents.live(s.infoHash)?.peers ?? '-'}`).join(' ')}`)
   return choice
 }
-const warmTop = (list) => media.rankStreams(forPlaying(list)).slice(0, 3).forEach((s) => torrents.warm(s.infoHash, s.trackers))
+const warmTop = (list) => media.rankStreams(forPlaying(list)).slice(0, 5).forEach((s) => torrents.warm(s.infoHash, s.trackers))
 
 // ----- Movies and shows -----
 
 route('GET', '/api/catalog', async (req, res, q) => {
-  send(res, 200, await media.catalog(q.get('type'), { search: q.get('search'), genre: q.get('genre'), year: q.get('year'), sort: q.get('sort') }))
+  // With no words or filters (the Popular rows and banner), this week's most popular, so they keep changing.
+  const plain = !q.get('search') && !q.get('genre') && !q.get('year') && !q.get('sort')
+  let list = (plain && await recs.popularThisWeek(q.get('type')).catch(() => null)) ||
+    await media.catalog(q.get('type'), { search: q.get('search'), genre: q.get('genre'), year: q.get('year'), sort: q.get('sort') })
+  // Searches carry no ratings, so "Top rated" fills them in and orders by them.
+  if (q.get('search') && q.get('sort') === 'rating') list = (await media.withRatings(list)).sort((x, y) => (Number(y.rating) || 0) - (Number(x.rating) || 0))
+  send(res, 200, seen.decorate(list, { keepOrder: Boolean(q.get('search')) }))
 })
 
 // The search filters, checked (AniList only takes its own words for these).
@@ -187,8 +242,52 @@ const filtersOf = (q) => ({
   country: pickFrom(['JP', 'KR', 'CN', 'TW'], q.get('country')), sort: pickFrom(SORTS, q.get('sort')),
 })
 
+// Episodes and movies on your PC: in your Movies & Shows folder, or downloaded by Kotatsu (those play straight from the
+// file, with no source lookup first).
+const downloadedFile = (videoId) => torrents.list().find((j) => j.mode === 'download' && j.done && j.meta?.videoId === videoId && j.filePath && fs.existsSync(j.filePath))?.filePath
+function videosOnPC(id) {
+  const ids = new Set(local.videosOf(id))
+  for (const j of torrents.list()) if (j.mode === 'download' && j.done && j.meta?.id === id && j.meta.videoId && j.filePath && fs.existsSync(j.filePath)) ids.add(j.meta.videoId)
+  return [...ids]
+}
+
 route('GET', '/api/meta', async (req, res, q) => {
-  send(res, 200, { ...(await media.meta(q.get('type'), q.get('id'))), onPC: local.videosOf(q.get('id')) })
+  const m = await media.meta(q.get('type'), q.get('id'))
+  send(res, 200, { ...m, onPC: videosOnPC(q.get('id')), seen: m.type === 'movie' && seen.isSeen(m) })
+})
+
+// Seen / not seen, from a poster or a movie's page (and to your other device through the cloud mailbox).
+route('POST', '/api/seen', async (req, res) => {
+  const b = await readBody(req)
+  seen.mark(b.id, b.seen)
+  if (b.seen) planning.done(b.id)
+  cloud.syncSoon()
+  send(res, 200, { id: b.id, seen: Boolean(b.seen) })
+})
+
+// Planning: the bookmark on a poster or a movie's or show's page (planning.js).
+route('GET', '/api/planning', async (req, res) => send(res, 200, seen.decorate(planning.list()).filter((m) => !m.seen)))
+route('POST', '/api/planning', async (req, res) => {
+  const b = await readBody(req)
+  planning.set(b.item, Boolean(b.on))
+  cloud.syncSoon()
+  send(res, 200, { id: b.item?.id, on: Boolean(b.on) })
+})
+// Recommended for you (Home, Film & TV, Anime, Manga): saved picks, worked out in the background (recs.js).
+route('GET', '/api/recommended', async (req, res, q) => send(res, 200, seen.decorate(await recs.forPage(q.get('kind')))))
+// Because you watched X, genre rows and more for one tab (film, anime or manga): see discover.js.
+route('GET', '/api/discover', async (req, res, q) => {
+  const r = await discover.forTab(q.get('tab'))
+  if (!r) return send(res, 404, { error: 'Unknown tab' })
+  const mark = (rows) => rows.map((row) => ({ ...row, list: seen.decorate(row.list) }))
+  send(res, 200, { ...r, because: mark(r.because), genres: mark(r.genres), extra: mark(r.extra) })
+})
+
+// Your Letterboxd export (the .zip, or watched.csv from it), added from Settings.
+route('POST', '/api/seen/import', async (req, res) => {
+  const r = seen.importExport(Buffer.from(String((await readBody(req)).data || ''), 'base64'))
+  cloud.syncSoon()
+  send(res, 200, r)
 })
 
 // Opening and ending times for an anime episode, from AniSkip (community timestamps, keyed by MyAnimeList ID).
@@ -297,25 +396,208 @@ route('POST', '/api/series/download-season', async (req, res) => {
   const onPC = new Set(local.videosOf(m.id))
   const have = new Set(torrents.list().filter((j) => j.mode === 'download' && j.meta?.videoId).map((j) => j.meta.videoId))
   const episodes = m.episodes.filter((e) => e.season === season && !onPC.has(e.id) && !have.has(e.id))
-  if (!episodes.length) return send(res, 200, { queued: 0, pack: false })
-  const lists = await inTurns(episodes, 8, (e) => media.streams('series', e.id).catch(() => []))
+  if (!episodes.length) return send(res, 200, { queued: 0, pack: false, missing: [] })
+  // A lookup that fails (Torrentio busy) is tried again instead of quietly leaving that episode out.
+  const lists = await inTurns(episodes, 4, (e) => streamsTried('series', e.id))
   const covers = new Map()
   for (const list of lists) for (const hash of new Set(list.map((s) => s.infoHash))) covers.set(hash, (covers.get(hash) || 0) + 1)
-  const ranked = media.rankStreams(lists.flat().filter((s) => s.seeders >= 3))
+  const options = { country: m.country || '' }
+  const ranked = media.rankStreams(lists.flat().filter((s) => s.seeders >= 3), options)
   const pack = ranked.find((s) => covers.get(s.infoHash) >= Math.max(2, Math.ceil(episodes.length * 0.6)))?.infoHash || null
   let queued = 0
-  episodes.forEach((e, i) => {
-    const stream = (pack && lists[i].find((s) => s.infoHash === pack)) || media.bestStream(lists[i])
-    if (!stream) return
+  const queue = (stream, e) => {
     const meta = {
       id: m.id, type: 'series', name: m.name, poster: m.poster, background: m.background, logo: m.logo, country: m.country,
       videoId: e.id, season: e.season, episode: e.episode, episodeName: e.name || '',
     }
-    torrents.open({ infoHash: stream.infoHash, fileIdx: stream.fileIdx, trackers: stream.trackers || [], title: m.name, kind: 'series', meta, mode: 'download' })
+    return torrents.open({ infoHash: stream.infoHash, fileIdx: stream.fileIdx, trackers: stream.trackers || [], title: m.name, kind: 'series', meta, mode: 'download' })
+  }
+  // Torrentio doesn't always list the pack for every episode in it (Korra S4E13): those are looked for inside the
+  // pack first, and only get a separate source if the pack really doesn't have them.
+  const notListed = []
+  let packJob = null
+  let packTrackers = []
+  const missing = []
+  episodes.forEach((e, i) => {
+    const inPack = pack && lists[i].find((s) => s.infoHash === pack)
+    if (pack && !inPack) return notListed.push(i)
+    const stream = inPack || media.bestStream(lists[i], options)
+    if (!stream) return missing.push(e.episode)
+    const job = queue(stream, e)
+    if (inPack) { packJob ||= job; packTrackers = stream.trackers || [] }
     queued++
   })
-  send(res, 200, { queued, pack: Boolean(pack) })
+  if (notListed.length) {
+    const ready = packJob ? await Promise.race([packJob.ready.then(() => true), new Promise((r) => setTimeout(() => r(false), 60000))]).catch(() => false) : false
+    const files = ready ? await torrents.filesIn(pack, packTrackers).catch(() => []) : []
+    for (const i of notListed) {
+      const e = episodes[i]
+      const at = episodeInPack(files, e.season, e.episode)
+      const stream = at >= 0 ? { infoHash: pack, fileIdx: files[at].idx ?? at, trackers: packTrackers } : media.bestStream(lists[i], options)
+      if (!stream) { missing.push(e.episode); continue }
+      if (at < 0) note(`${m.name} S${e.season}E${e.episode} isn't in the season pack, so it comes from another source`)
+      queue(stream, e)
+      queued++
+    }
+  }
+  if (missing.length) note(`${m.name} season ${season}: no source found for episode ${missing.join(', ')}`)
+  send(res, 200, { queued, pack: Boolean(pack), missing: missing.sort((x, y) => x - y) })
 })
+
+// Torrentio lookups for downloads: up to 3 tries, a little apart, so a busy moment doesn't lose an episode.
+async function streamsTried(type, id) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await media.streams(type, id)
+    } catch (error) {
+      if (attempt >= 2) return []
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)))
+    }
+  }
+}
+
+// ----- Keep the next episodes ready -----
+// While you watch an episode of a show or anime, the next two are downloaded in the background (from the same pack
+// when they're in it), so Next always plays from your PC. Already on your PC or downloading: left alone.
+const AHEAD = 2
+const aheadBusy = new Set()
+const aheadTurn = new Map() // show -> how many times an episode of it was opened (the newest one decides)
+async function readyAhead({ meta = {}, infoHash = null, fileName = '', playing = null }) {
+  if (meta.private || TESTING_COPY || pcsync.enabled) return // PC only: on the phone it could use up mobile data
+  const isAnime = meta.type === 'anime' && meta.anilistId && meta.episode
+  const tv = /^(tt\d+):(\d+):(\d+)$/.exec(meta.videoId || '')
+  if (!isAnime && !tv) return
+  const showId = isAnime ? `al${meta.anilistId}` : tv[1]
+  const turn = (aheadTurn.get(showId) || 0) + 1
+  aheadTurn.set(showId, turn)
+  // Streaming the current one: the next ones wait until it has mostly loaded (or closed), so they never slow it down.
+  if (playing) {
+    for (let waited = 0; waited < 3 * 60 * 60 * 1000; waited += 20000) {
+      const j = torrents.get(playing)
+      if (!j || j.done || (j.size && j.downloaded / j.size > 0.9)) break
+      await new Promise((r) => setTimeout(r, 20000))
+      if (aheadTurn.get(showId) !== turn) return // moved on to another episode: that one takes over
+    }
+  }
+  if (aheadBusy.has(showId) || aheadTurn.get(showId) !== turn) return
+  aheadBusy.add(showId)
+  try {
+    let upcoming = []
+    let zip = null
+    if (isAnime) {
+      const [m, z] = await Promise.all([anilist.media(meta.anilistId), anime.aniZip(Number(meta.anilistId))])
+      zip = z
+      const list = anime.episodeList(m, z)
+      upcoming = list.filter((e) => e.episode > Number(meta.episode)).sort((a, b) => a.episode - b.episode).slice(0, AHEAD)
+        .map((e) => ({ videoId: `al${meta.anilistId}:${e.episode}`, season: null, episode: e.episode, episodeName: e.name || '' }))
+    } else {
+      const m = await media.meta('series', tv[1])
+      const eps = m.episodes.filter((e) => e.season > 0).sort((a, b) => a.season - b.season || a.episode - b.episode)
+      const at = eps.findIndex((e) => e.id === meta.videoId)
+      if (at < 0) return
+      const today = Date.now()
+      upcoming = eps.slice(at + 1, at + 1 + AHEAD).filter((e) => !e.released || Date.parse(e.released) <= today)
+        .map((e) => ({ videoId: e.id, season: e.season, episode: e.episode, episodeName: e.name || '' }))
+    }
+    const downloading = new Set(torrents.list().filter((j) => j.mode === 'download' && j.meta?.videoId).map((j) => j.meta.videoId))
+    const missing = upcoming.filter((e) => !downloading.has(e.videoId) && !(isAnime ? anime.fileFor(Number(meta.anilistId), e.episode) : local.fileFor(e.videoId) || downloadedFile(e.videoId)))
+    if (!missing.length) return
+    // The torrent playing now: if it's a pack with the next episodes in it, they come from it.
+    const files = infoHash ? await torrents.filesIn(infoHash, []).catch(() => []) : []
+    let english = DUBBED_NAME.test(fileName)
+    for (const e of missing) {
+      let stream = null
+      const inPack = files.length > 1 ? (isAnime ? animeEpisodeInPack(files, e.episode) : episodeInPack(files, e.season, e.episode)) : -1
+      if (inPack >= 0) stream = { infoHash, fileIdx: files[inPack].idx ?? inPack, trackers: [] }
+      else {
+        const list = await streamsTried('series', isAnime ? `kitsu:${zip?.kitsu}:${e.episode}` : e.videoId)
+        if (infoHash && !fileName) {
+          const now = list.find((s) => s.infoHash === infoHash)
+          if (now) english = media.DUBBED.test(`${now.release} ${now.filename}`)
+        }
+        // The same torrent if it has this episode too; otherwise the source most people actually connect to right now
+        // (Torrentio's counts go stale: Bloodhounds E4 listed 20, 1-2 ever connected, 0.17 MB/s).
+        stream = list.find((s) => s.infoHash === infoHash) || await bestLive(list.filter((s) => !media.badSource(s)), { english: isAnime && english, country: meta.country || '' })
+      }
+      if (!stream) continue
+      const { position, duration, finished, stream: _s, updated, synced, started, next, ...base } = meta
+      torrents.open({ infoHash: stream.infoHash, fileIdx: stream.fileIdx, trackers: stream.trackers || [], title: meta.name || '', kind: isAnime ? 'anime' : 'series', meta: { ...base, ...e, ahead: true }, mode: 'download' })
+      note(`keeping ${meta.name} ${e.season ? `S${e.season}E${e.episode}` : `episode ${e.episode}`} ready${inPack >= 0 ? ' (from the same pack)' : ''}`)
+    }
+  } catch (error) {
+    note(`couldn't get the next episodes of ${meta.name || 'a show'} ready: ${error.message}`)
+  } finally {
+    aheadBusy.delete(showId)
+  }
+}
+// Warms the top few sources, then picks like Play does (people connected right now, among ones about as good).
+async function bestLive(list, options = {}) {
+  if (!list.length) return null
+  media.rankStreams(forPlaying(list, options), options).slice(0, 5).forEach((s) => torrents.warm(s.infoHash, s.trackers))
+  await new Promise((r) => setTimeout(r, 20000))
+  return pickBest(list, options)
+}
+// A download is too slow when it's under half the speed the file needs to play (its size over a usual runtime),
+// and never counts as fine under 100 KB/s. Bloodhounds E4: 2.7 GB needs ~0.75 MB/s, it crawled at 0.17.
+const tooSlow = (j, rate) => {
+  const runtime = j.kind === 'movie' ? 110 * 60 : 45 * 60
+  const need = Math.max(100 * 1024, (j.size || 0) / runtime / 2)
+  return rate < need && (j.speed || 0) < need
+}
+const DUBBED_NAME = /\bdub(bed|s)?\b|english[ ._-]?(audio|dub)|\beng[ ._-]?dub/i
+const TESTING_COPY = Boolean(process.env.KOTATSU_SHOTS || process.env.KOTATSU_NO_WINDOW) && !process.env.KOTATSU_TEST_AHEAD
+
+// ----- Downloads that got stuck -----
+// A download of an episode or film that has crawled (under half the speed it needs to play, see tooSlow) for 5 minutes
+// moves to the best other source with people connecting to it (not one it already tried, never a wrong-language or cam copy). Not while it's being watched
+// (the player offers other sources itself). At most 3 moves per episode.
+const slowSince = new Map() // key -> { since, at, bytes }
+const STUCK_AFTER = (process.env.KOTATSU_TEST_AHEAD && Number(process.env.KOTATSU_STUCK_MS)) || 5 * 60 * 1000 // test copies can shorten it
+async function moveStuckDownloads() {
+  if (TESTING_COPY) return
+  const now = Date.now()
+  const live = new Set()
+  for (const j of torrents.list()) {
+    if (j.mode !== 'download' || j.done || j.paused || j.meta?.private || !['series', 'anime', 'movie'].includes(j.kind)) continue
+    if (!(j.meta?.videoId || (j.kind === 'movie' && /^tt\d+$/.test(j.meta?.id || '')))) continue
+    live.add(j.key)
+    const bytes = j.downloaded || 0
+    const last = slowSince.get(j.key)
+    if (!last) { slowSince.set(j.key, { since: now, at: now, bytes }); continue }
+    const rate = (bytes - last.bytes) / Math.max(1, (now - last.at) / 1000)
+    // The whole torrent's speed counts too: in a healthy pack some episodes just wait their turn.
+    if (!tooSlow(j, rate)) { slowSince.set(j.key, { since: now, at: now, bytes }); continue }
+    last.at = now
+    last.bytes = bytes
+    if (now - last.since < STUCK_AFTER || probes.has(j.key)) continue
+    const tried = new Set([...(j.meta.tried || []), j.infoHash])
+    if (tried.size > 3) continue
+    slowSince.set(j.key, { since: now, at: now, bytes: j.downloaded || 0 }) // give the next check a fresh 5 minutes either way
+    const isAnime = j.kind === 'anime'
+    let id = j.meta.videoId || j.meta.id
+    if (isAnime) {
+      const zip = await anime.aniZip(Number(j.meta.anilistId)).catch(() => null)
+      if (!zip?.kitsu) continue
+      id = `kitsu:${zip.kitsu}:${j.meta.episode}`
+    }
+    const list = await streamsTried(j.kind === 'movie' ? 'movie' : 'series', id)
+    const english = isAnime && media.DUBBED.test(j.fileName || '')
+    const better = await bestLive(list.filter((s) => !tried.has(s.infoHash) && !media.badSource(s) && s.seeders >= 5), { english, country: j.meta.country || '' })
+    if (!better) { note(`${j.title} ${j.meta.episode ?? ''}: download is stuck and there's no better source`); continue }
+    torrents.open({ infoHash: better.infoHash, fileIdx: better.fileIdx, trackers: better.trackers || [], title: j.title, kind: j.kind, meta: { ...j.meta, tried: [...tried] }, mode: 'download' })
+    await torrents.remove(j.key, false).catch(() => {})
+    // Only this episode's half-done file goes (never the rest of a pack).
+    if (j.filePath && !torrents.list().some((x) => x.filePath === j.filePath)) fs.promises.rm(j.filePath, { force: true }).catch(() => {})
+    note(`${j.title} ${j.meta.season ? `S${j.meta.season}E${j.meta.episode}` : j.meta.episode ?? ''}: download was stuck, moved to another source (${better.seeders} people sharing)`)
+  }
+  for (const key of slowSince.keys()) if (!live.has(key)) slowSince.delete(key)
+}
+let movingStuck = false
+setInterval(() => {
+  if (movingStuck) return
+  movingStuck = true
+  moveStuckDownloads().catch(() => {}).finally(() => { movingStuck = false })
+}, 30 * 1000)
 
 // New episodes of shows you're watching (for the dot on the Anime tab).
 route('GET', '/api/news', async (req, res) => send(res, 200, news.news()))
@@ -328,27 +610,91 @@ route('GET', '/api/local', async (req, res) => {
   const scanning = local.scan().catch(() => {})
   if (!local.titles().length) await Promise.race([scanning, new Promise((r) => setTimeout(r, 4000))])
   const metas = await Promise.all(local.titles().map((t) => media.meta(t.type, t.id).catch(() => null)))
-  send(res, 200, metas.filter(Boolean).map((m) => ({ id: m.id, type: m.type, name: m.name, year: m.year, poster: m.poster, rating: m.rating, onPC: local.videosOf(m.id).length })))
+  send(res, 200, metas.filter(Boolean).map((m) => ({ id: m.id, type: m.type, name: m.name, year: m.year, poster: m.poster, rating: m.rating, onPC: local.videosOf(m.id).length, seen: m.type === 'movie' && seen.isSeen(m) })))
+})
+
+// The phone app at home: an episode or film your PC has (on its disk, or downloading) plays from there over Wi-Fi —
+// no torrent to wait for. Away from home the PC doesn't answer, and after that it isn't asked again for a minute, so
+// Play never waits on it twice.
+let pcAwayUntil = 0
+async function pcCopy(route, body) {
+  if (!pcsync.enabled || !settings.pcLink || Date.now() < pcAwayUntil) return null
+  try {
+    const r = await pcsync.ask(route, { body: { ...body, forPhone: true }, wait: 2500, allow: [404] })
+    if (!r.ok) return null
+    const { key } = await r.json()
+    return key ? { key: null, pcKey: key, url: pcsync.pcVideo(key) } : null
+  } catch {
+    pcAwayUntil = Date.now() + 60000
+    return null
+  }
+}
+// Save line and Japanese lines for a video playing from the PC: the PC has the file, so it does them.
+route('POST', '/api/pc/save-line', async (req, res) => {
+  const b = await readBody(req)
+  try {
+    const r = await pcsync.ask('/api/save-line', { body: { ...b, key: b.pcKey }, wait: 20000 })
+    send(res, 200, await r.json())
+  } catch (error) { send(res, 200, { error: error.unlinked ? error.message : 'Your PC isn’t answering, so the line couldn’t be saved.' }) }
+})
+route('GET', /^\/api\/pc\/jimaku\/([\w-]+)$/, async (req, res, q, [key]) => {
+  try { send(res, 200, await (await pcsync.ask(`/api/jimaku/${key}`, { wait: 20000 })).json()) } catch { send(res, 200, { cues: [] }) }
+})
+route('GET', /^\/api\/pc\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
+  const lang = q.get('lang') === 'eng' ? 'eng' : 'jpn'
+  try { send(res, 200, await (await pcsync.ask(`/api/opensubs/${key}?lang=${lang}`, { wait: 30000 })).json()) } catch { send(res, 200, { cues: [] }) }
 })
 
 route('POST', '/api/local/open', async (req, res) => {
   const b = await readBody(req)
-  const filePath = local.fileFor(String(b.videoId || ''))
-  if (!filePath) return send(res, 404, { error: "That file isn't in your Movies & Shows folder any more." })
-  const opened = torrents.openLocal({ filePath, title: String(b.meta?.name || ''), kind: b.meta?.type === 'series' ? 'series' : 'movie', meta: b.meta || {} })
+  const videoId = String(b.videoId || '')
+  const filePath = local.fileFor(videoId) || downloadedFile(videoId)
+  if (!filePath) {
+    // Still downloading (kept ready ahead, say): it plays from that download.
+    const loading = downloadingNow(videoId)
+    if (loading) { readyAhead({ meta: b.meta || {}, infoHash: loading.infoHash, playing: loading.key }); return send(res, 200, { key: loading.key }) }
+    const pc = await pcCopy('/api/local/open', { videoId, meta: b.meta || {} })
+    if (pc) return send(res, 200, pc)
+    return send(res, 404, { error: "That file isn't on your PC any more." })
+  }
+  const opened = torrents.openLocal({ filePath, title: String(b.meta?.name || ''), kind: b.meta?.type === 'series' ? 'series' : 'movie', meta: b.meta || {}, forPhone: Boolean(b.forPhone) })
+  readyAhead({ meta: b.meta || {}, infoHash: fromDownload(filePath)?.infoHash || null, fileName: path.basename(filePath) })
   send(res, 200, { key: opened.key })
 })
+const downloadingNow = (videoId) => videoId && torrents.list().find((j) => j.mode === 'download' && !j.done && !j.paused && !j.error && j.meta?.videoId === videoId)
+// A file an unfinished download is still writing doesn't count as on your PC yet (playing half a file fails).
+anime.setStillWriting((filePath) => {
+  const name = path.basename(filePath)
+  return torrents.list().some((j) => j.mode === 'download' && !j.done && (j.filePath === filePath || (j.fileName && j.fileName === name)))
+})
+const fromDownload = (filePath) => torrents.list().find((j) => j.mode === 'download' && j.filePath === filePath)
 
 route('GET', '/api/streams', async (req, res, q) => {
   const list = await media.streams(q.get('type'), q.get('id'))
-  send(res, 200, { streams: list, best: pickBest(list) })
+  // The title's country, so a dub in another language isn't taken for the original (cached; never holds Play up long).
+  const m = await Promise.race([media.meta(q.get('type'), String(q.get('id') || '').split(':')[0]).catch(() => null), new Promise((r) => setTimeout(r, 1500))])
+  const options = { country: m?.country || '' }
+  send(res, 200, { streams: media.rankStreams(list, options), best: pickBest(list, options) })
 })
 
 // ----- Play and Download -----
 
+// A download's pages, kept for when there's no internet (the phone away from Wi-Fi): fetching them once now saves
+// the answers (the same saved answers every page falls back on), so its title page opens and it plays offline.
+function keepForOffline(meta = {}) {
+  if (meta.private) return
+  if (meta.anilistId && meta.type !== 'manga') {
+    anilist.media(meta.anilistId).catch(() => {})
+    anime.aniZip(Number(meta.anilistId)).catch(() => {})
+  }
+  const tt = /^(tt\d+)/.exec(meta.videoId || meta.id || '')
+  if (tt) media.meta(meta.type === 'series' || /:\d+:\d+$/.test(meta.videoId || '') ? 'series' : 'movie', tt[1]).catch(() => {})
+}
+
 route('POST', '/api/open', async (req, res) => {
   const body = await readBody(req)
   if (!/^[0-9a-f]{40}$/.test(body.infoHash || '')) return send(res, 400, { error: 'Missing stream' })
+  if (body.mode === 'download') keepForOffline(body.meta)
   if (body.meta?.private) await extras.onPrivateOpen?.() // a private video: the add-on forgets what it was showing
   const opened = torrents.open({
     infoHash: body.infoHash,
@@ -359,6 +705,7 @@ route('POST', '/api/open', async (req, res) => {
     meta: body.meta || {},
     mode: body.mode === 'download' ? 'download' : 'stream',
   })
+  if (body.mode !== 'download') readyAhead({ meta: body.meta || {}, infoHash: body.infoHash, playing: opened.key })
   send(res, 200, { key: opened.key })
 })
 
@@ -366,6 +713,10 @@ route('GET', '/api/jobs', async (req, res) => send(res, 200, [...torrents.list()
 
 route('POST', /^\/api\/jobs\/([\w-]+)\/(pause|resume|remove|close)$/, async (req, res, q, [key, action]) => {
   const body = await readBody(req)
+  if (webJobs.has(key)) {
+    if (action === 'remove' || action === 'close') { player.stop(key, true); probes.delete(key); webJobs.delete(key) }
+    return send(res, 200, { ok: true })
+  }
   if (key.startsWith('manga-')) {
     manga.removeJob(key, Boolean(body.deleteFile))
     return send(res, 200, { ok: true })
@@ -380,22 +731,11 @@ route('POST', /^\/api\/jobs\/([\w-]+)\/(pause|resume|remove|close)$/, async (req
     const watched = watchedJob?.meta
     const p = watched?.id && progress[watched.id]
     if (p?.finished && p.videoId === watched.videoId && p.updated >= (watchedJob.playingSince || Infinity)) {
-      const copies = torrents.list().filter((j) => j.mode === 'download' && j.done && j.meta?.videoId === watched.videoId)
-      const files = new Set(copies.map((j) => j.filePath).filter(Boolean))
-      if ((watchedJob.mode === 'local' || watchedJob.mode === 'download') && watchedJob.done && watchedJob.filePath) files.add(watchedJob.filePath)
-      const isAnime = watched.type === 'anime'
-      const own = episodeFileOnPC(isAnime ? null : watched.videoId, isAnime ? watched.anilistId : null, watched.episode)
-      if (own) files.add(own)
-      const hasEpisode = watched.episode !== null && watched.episode !== undefined
-      const episodeId = isAnime && hasEpisode ? `al${watched.anilistId}:${watched.episode}` : /^tt\d+:\d+:\d+$/.test(watched.videoId || '') ? watched.videoId : null
-      setTimeout(async () => {
-        for (const j of copies) await torrents.remove(j.key, false).catch(() => {})
-        // Its fingerprint is kept first, so the episodes either side of it can still be listened for.
-        const file = [...files].find((f) => fs.existsSync(f))
-        if (episodeId && file) await introdetect.remember(episodeId, file).catch(() => {})
-        for (const f of files) await recycle(f)
-      }, 2500)
+      const extra = (watchedJob.mode === 'local' || watchedJob.mode === 'download') && watchedJob.done && watchedJob.filePath ? [watchedJob.filePath] : []
+      const { copies, files } = episodeFiles(watched, extra)
+      setTimeout(() => binEpisode(watched, copies, files).catch(() => {}), 2500)
       if (files.size) {
+        const hasEpisode = watched.episode !== null && watched.episode !== undefined
         recycled = hasEpisode ? `episode ${watched.episode}` : watched.name
         note(`moved ${watched.name} ${watched.episode ?? ''} to the Recycle Bin after watching`)
       }
@@ -435,7 +775,13 @@ route('GET', /^\/raw\/([\w-]+)$/, async (req, res, q, [key]) => {
     ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
   })
   found.readers++
+  const asked = Date.now()
   const stream = await torrents.readStream(found, start, end)
+  // A slow start is nearly always ffprobe/ffmpeg waiting here for a particular part of the file: note which part.
+  stream.once('data', () => {
+    const waited = Date.now() - asked
+    if (waited > 1500) note(`${logName(found)}: waited ${waited}ms for the part at ${Math.round((start / size) * 1000) / 10}% (${Math.round((end - start + 1) / 1048576)} MB asked)`)
+  })
   res.on('close', () => {
     found.readers--
     stream.destroy()
@@ -485,6 +831,33 @@ route('GET', /^\/api\/subs\/([\w-]+)$/, async (req, res, q, [key]) => {
   send(res, 200, { cues: player.subtitlesSoFar(key, n), complete: false })
 })
 
+// A styled track (.ass) as it is, for the player to draw with its own fonts and positions: { ass, complete }.
+route('GET', /^\/api\/styled-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
+  const found = job(key)
+  const n = Number(q.get('track'))
+  if (n >= 1000) {
+    const file = sidecarSubs(found).find((s) => s.n === n)?.file
+    let ass = null
+    try { if (file && /\.(ass|ssa)$/i.test(file)) ass = player.mergeAss([fs.readFileSync(file, 'utf8').replace(/^﻿/, '')]) } catch { /* unreadable */ }
+    return send(res, 200, { ass, complete: true })
+  }
+  if (found.done && found.filePath) return send(res, 200, { ass: await player.styledWhole(key, found.filePath, n), complete: true })
+  send(res, 200, { ass: player.styledSoFar(key, n), complete: false })
+})
+
+// The fonts packed in the video, for styled subtitles: their addresses.
+route('GET', /^\/api\/sub-fonts\/([\w-]+)$/, async (req, res, q, [key]) => {
+  const found = job(key)
+  const names = await player.fonts(key, inputFor(found))
+  send(res, 200, { fonts: names.map((n) => `/api/sub-font/${key}/${encodeURIComponent(n)}`) })
+})
+route('GET', /^\/api\/sub-font\/([\w-]+)\/([^/]+)$/, async (req, res, q, [key, name]) => {
+  const file = player.fontFile(key, decodeURIComponent(name))
+  if (!file) { res.writeHead(404); return res.end() }
+  res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'max-age=3600' })
+  fs.createReadStream(file).pipe(res)
+})
+
 // ----- Anki Card Miner -----
 
 // Save bubble in the manga reader: the picture of the box you drew is read with Windows' Japanese OCR,
@@ -511,18 +884,43 @@ function readJapanese(file) {
       })
   })
 }
+// Smoothness goes in the log when frames are dropped, otherwise once every 5 minutes (every 10 s used to push the
+// rest of the log out within an hour).
+let lastSmooth = 0
+route('POST', '/api/player-stats', async (req, res) => {
+  const s = await readBody(req)
+  const dropping = Number(s.dropped) > Math.max(2, Number(s.decoded) * 0.02)
+  if (!dropping && Date.now() - lastSmooth < 5 * 60 * 1000) return send(res, 200, { ok: true })
+  lastSmooth = Date.now()
+  note(`smoothness: shown ${s.shown} fps, screen ticks ${s.refresh}/s, dropped ${s.dropped} of ${s.decoded}, video ${s.video}${s.fps ? ` ${s.fps}fps` : ''}, screen ${s.screen}${s.full ? ' full' : ''}`)
+  send(res, 200, { ok: true })
+})
+
 route('POST', '/api/save-bubble', async (req, res) => {
   const b = await readBody(req)
   const picture = String(b.picture || '')
   if (!picture.startsWith('data:image/png;base64,')) return send(res, 400, { error: 'No picture of the bubble.' })
+  // The phone app has no Japanese OCR: the picture goes to your PC, which reads it and passes it on.
+  if (pcsync.enabled) {
+    if (!settings.pcLink) return send(res, 200, { error: 'Link this phone with Kotatsu on your PC (Settings) to save bubbles: your PC reads the Japanese in them.' })
+    return send(res, 200, pcsync.queueBubble({ picture, title: String(b.title || ''), chapter: b.chapter ?? null, page: b.page ?? null, mediaId: b.mediaId ?? null, poster: String(b.poster || '') }))
+  }
+  send(res, 200, await saveBubble(b))
+})
+async function saveBubble(b) {
+  const picture = String(b.picture || '')
   const file = path.join(app.getPath('temp'), `kotatsu-bubble-${Date.now()}.png`)
   fs.writeFileSync(file, Buffer.from(picture.split(',')[1], 'base64'))
   const text = await readJapanese(file)
   fs.rm(file, { force: true }, () => {})
-  if (!/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return send(res, 200, { error: 'No Japanese was found in that box. Try drawing it around just the speech bubble.' })
-  const reply = await miner.manga({ text, picture, title: String(b.title || ''), chapter: b.chapter ?? null, page: b.page ?? null, mediaId: b.mediaId ?? null, poster: String(b.poster || '') })
-  send(res, 200, reply.error ? { error: reply.error, text } : { sentence: reply.sentence || text.replace(/\n/g, '') })
-})
+  if (!/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return { error: 'No Japanese was found in that box. Try drawing it around just the speech bubble.' }
+  const bubble = { text, picture, title: String(b.title || ''), chapter: b.chapter ?? null, page: b.page ?? null, mediaId: b.mediaId ?? null, poster: String(b.poster || '') }
+  let reply = await miner.manga(bubble)
+  // Anki Card Miner isn't open: the bubble waits, and is added when it next opens.
+  if (reply.closed) reply = miner.queueManga(bubble)
+  if (reply.waiting) return reply
+  return reply.error ? { error: reply.error, text } : { sentence: reply.sentence || text.replace(/\n/g, '') }
+}
 
 // The lines the player is showing, kept so Anki Card Miner can save lines while streaming.
 route('POST', /^\/api\/player-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
@@ -537,31 +935,41 @@ route('GET', /^\/api\/miner-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
   send(res, 200, { japanese: found.cues?.ja || [], english: found.cues?.en || [] })
 })
 
-// Japanese subtitles for a movie or show episode from OpenSubtitles (through Stremio's free service), for videos
-// with none inside. The one whose release name is most like the video's file is picked, so the timing is likeliest to match.
+// A title's logo in English (TMDB), else the one metahub has. Pages ask for /api/logo/tt…; this sends them on.
+route('GET', /^\/api\/logo\/(tt\d+)$/, async (req, res, q, [imdb]) => {
+  const english = await Promise.race([recs.englishLogo(imdb, q.get('type')).catch(() => null), new Promise((r) => setTimeout(() => r(null), 4000))])
+  res.writeHead(302, { Location: english || `https://images.metahub.space/logo/medium/${imdb}/img`, 'Cache-Control': 'max-age=86400' })
+  res.end()
+})
+
+// Subtitles for a movie or show episode from OpenSubtitles (through Stremio's free service), for videos with none
+// inside: Japanese, or English with ?lang=eng. The one whose release name is most like the video's file is picked, so
+// the timing is likeliest to match.
 const openSubs = new Map()
 route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)
   const meta = found.meta || {}
   const id = String(meta.videoId || meta.id || '')
   const type = meta.type === 'series' ? 'series' : 'movie'
+  const lang = q.get('lang') === 'eng' ? 'eng' : 'jpn'
   if (!/^tt\d+(:\d+:\d+)?$/.test(id)) return send(res, 200, { cues: [] })
-  if (!openSubs.has(key)) {
-    openSubs.set(key, (async () => {
+  const saved = `${key}:${lang}`
+  if (!openSubs.has(saved)) {
+    openSubs.set(saved, (async () => {
       const list = await fetch(`https://opensubtitles-v3.strem.io/subtitles/${type}/${id}.json`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json())
       const words = (t) => new Set(String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1))
       const mine = words(found.fileName || found.title)
       const score = (s) => [...words(`${s.movieReleaseName} ${s.subtitleFileName}`)].filter((w) => mine.has(w)).length
-      const japanese = (list.subtitles || []).filter((s) => s.lang === 'jpn').sort((a, b) => score(b) - score(a))
-      for (const s of japanese.slice(0, 3)) {
+      const picks = (list.subtitles || []).filter((s) => s.lang === lang).sort((a, b) => score(b) - score(a))
+      for (const s of picks.slice(0, 3)) {
         const text = await fetch(s.url, { signal: AbortSignal.timeout(15000) }).then((r) => r.text()).catch(() => '')
         const cues = player.parseSrt(text.replace(/^\uFEFF/, ''))
         if (cues.length > 20) return cues
       }
       return []
-    })().catch(() => { openSubs.delete(key); return [] }))
+    })().catch(() => { openSubs.delete(saved); return [] }))
   }
-  send(res, 200, { cues: await openSubs.get(key) })
+  send(res, 200, { cues: await openSubs.get(saved) })
 })
 
 route('POST', '/api/now', async (req, res) => {
@@ -586,7 +994,20 @@ route('POST', '/api/save-line', async (req, res) => {
   const body = await readBody(req)
   const found = job(body.key)
   if (body.shift !== undefined) found.subShift = Number(body.shift) || 0
-  send(res, 200, await miner.saveLine(miner.playing(found, Number(body.currentTime) || 0, Boolean(body.paused))))
+  // The phone's player sends the lines it has (Kotatsu's page player sends them as it goes, to /api/player-subs).
+  if (Array.isArray(body.cues?.ja)) found.cues = { ja: body.cues.ja, en: Array.isArray(body.cues.en) ? body.cues.en : [] }
+  const now = miner.playing(found, Number(body.currentTime) || 0, Boolean(body.paused))
+  if (pcsync.enabled) {
+    if (!found.cues?.ja?.length) return send(res, 200, { error: 'No Japanese subtitles found for this episode.' })
+    const cue = miner.lineAt(found.cues.ja, now.currentTime)
+    if (!cue) return send(res, 200, { error: "Nobody is talking right now, so there's no line to save." })
+    if (!settings.pcLink) return send(res, 200, { error: "Link this phone with Kotatsu on your PC (Settings) to save lines: your PC's Anki Card Miner makes the cards." })
+    return send(res, 200, pcsync.queueLine(found, now, cue))
+  }
+  const reply = await miner.saveLine(now)
+  if (!reply.closed || found.meta?.private) return send(res, 200, reply)
+  // Anki Card Miner isn't open: the line waits, and is added when it next opens.
+  send(res, 200, await miner.queueLine(found, now, inputFor(found), await probeFor(found).catch(() => null)))
 })
 
 // Japanese subtitles from Anki Card Miner (beside the file, or Jimaku) when the file has none inside.
@@ -603,7 +1024,7 @@ route('GET', '/api/anime/home', async (req, res) => {
   const [list, trending, season] = await Promise.all([
     anilist.myList().catch(() => null),
     anilist.browse({ sort: 'TRENDING_DESC' }).catch(() => []),
-    anilist.browse({ sort: 'POPULARITY_DESC', ...anilist.thisSeason() }).catch(() => []),
+    anilist.browse({ sort: 'TRENDING_DESC', ...anilist.thisSeason() }).catch(() => []),
   ])
   const disk = anime.onDisk()
   // The shows on your PC, with their AniList details.
@@ -645,13 +1066,21 @@ route('GET', '/api/anime/streams', async (req, res, q) => {
   if (!zip.kitsu) return send(res, 200, { streams: [], best: null })
   const list = await media.streams('series', `kitsu:${zip.kitsu}:${Number(q.get('episode'))}`)
   const english = q.get('audio') === 'en'
-  send(res, 200, { streams: english ? media.rankStreams(list, { english }) : list, best: pickBest(list, { english }) })
+  send(res, 200, { streams: media.rankStreams(list, { english }), best: pickBest(list, { english }) })
 })
 
 // Season packs: torrents holding many episodes. Torrentio names the pack and the file inside separately, so a pack is
 // a source whose torrent name isn't just the episode's file name.
 const plainName = (s) => s.toLowerCase().replace(/\.[a-z0-9]{2,4}$/, '').replace(/[^a-z0-9]/g, '')
-const isPack = (s) => s.filename && plainName(s.release) !== plainName(s.filename)
+// A file whose name starts with the release's is that same release: YTS names its files "<release>.x264.AAC5.1-[YTS.MX]",
+// and every YTS copy once counted as a pack, so Play passed over a 90-seeder for a 16-seeder (Last Breath, 2026-12-04).
+// A season pack ("Show S01 1080p") never matches its episodes' files ("Show.S01E05.1080p...").
+const isPack = (s) => {
+  if (!s.filename) return false
+  const release = plainName(s.release || '')
+  const file = plainName(s.filename)
+  return !(release && (file.startsWith(release) || release.startsWith(file)))
+}
 
 route('GET', '/api/anime/packs', async (req, res, q) => {
   const id = Number(q.get('id'))
@@ -660,7 +1089,7 @@ route('GET', '/api/anime/packs', async (req, res, q) => {
   const all = await media.streams('series', `kitsu:${zip.kitsu}:1`)
   const english = q.get('audio') === 'en'
   const packs = all.filter(isPack)
-  send(res, 200, { packs: english ? media.rankStreams(packs, { english }) : packs, best: media.bestStream(packs, { english }) })
+  send(res, 200, { packs: media.rankStreams(packs, { english }), best: media.bestStream(packs, { english }) })
 })
 
 // Downloads every episode of the season that isn't on your PC yet, all from the one pack you picked.
@@ -682,7 +1111,7 @@ route('POST', /^\/api\/anime\/(\d+)\/download-season$/, async (req, res, q, [id]
   let first = null
   // A long show (Black Clover has 170 episodes) is looked up a few episodes at a time, not one by one.
   const wanted = episodes.filter((e) => !disk[e.episode])
-  const lists = await inTurns(wanted, 8, (e) => media.streams('series', `kitsu:${zip.kitsu}:${e.episode}`).catch(() => []))
+  const lists = await inTurns(wanted, 4, (e) => streamsTried('series', `kitsu:${zip.kitsu}:${e.episode}`))
   for (const [i, e] of wanted.entries()) {
     const list = lists[i]
     others.set(e.episode, list)
@@ -701,8 +1130,7 @@ route('POST', /^\/api\/anime\/(\d+)\/download-season$/, async (req, res, q, [id]
     const files = ready ? await torrents.filesIn(b.infoHash, b.trackers || []).catch(() => []) : []
     for (const e of [...missing]) {
       const n = e.episode
-      const at = files.findIndex((f) => /\.(mkv|mp4|avi|webm|m4v)$/i.test(f.name) &&
-        new RegExp(`(?:E|EP|Episode ?|\\s-\\s|[\\s_.\\[(])0*${n}(?:v\\d)?(?=[\\s_.\\])\\-]|$)`, 'i').test(f.name.replace(/\b(?:1080|720|480|2160)p?\b|x26[45]|10.?bits?/gi, ' ')))
+      const at = animeEpisodeInPack(files, n)
       if (at < 0) continue
       queue({ infoHash: b.infoHash, fileIdx: at, trackers: b.trackers || [] }, e)
       queued.push(n)
@@ -722,11 +1150,24 @@ route('POST', /^\/api\/anime\/(\d+)\/download-season$/, async (req, res, q, [id]
 })
 
 // An episode that's already on your PC.
+// Where an episode on your PC is (for "On your PC": File Explorer opens with it picked out).
+route('GET', /^\/api\/anime\/(\d+)\/file\/(\d+)$/, async (req, res, q, [id, episode]) => {
+  const filePath = anime.fileFor(Number(id), Number(episode))
+  send(res, filePath ? 200 : 404, filePath ? { path: filePath } : { error: "That episode isn't on your PC any more." })
+})
+
 route('POST', '/api/anime/open-local', async (req, res) => {
   const b = await readBody(req)
   const filePath = anime.fileFor(Number(b.meta?.anilistId), Number(b.meta?.episode))
-  if (!filePath) return send(res, 404, { error: "That episode isn't on your PC any more." })
-  const opened = torrents.openLocal({ filePath, title: String(b.meta.name || ''), kind: 'anime', meta: b.meta })
+  if (!filePath) {
+    const loading = downloadingNow(b.meta?.videoId || `al${b.meta?.anilistId}:${b.meta?.episode}`)
+    if (loading) { readyAhead({ meta: b.meta || {}, infoHash: loading.infoHash, playing: loading.key }); return send(res, 200, { key: loading.key }) }
+    const pc = await pcCopy('/api/anime/open-local', { meta: b.meta || {} })
+    if (pc) return send(res, 200, pc)
+    return send(res, 404, { error: "That episode isn't on your PC any more." })
+  }
+  const opened = torrents.openLocal({ filePath, title: String(b.meta.name || ''), kind: 'anime', meta: b.meta, forPhone: Boolean(b.forPhone) })
+  readyAhead({ meta: b.meta || {}, infoHash: fromDownload(filePath)?.infoHash || null, fileName: path.basename(filePath) })
   send(res, 200, { key: opened.key })
 })
 
@@ -767,7 +1208,7 @@ route('GET', '/api/manga/home', async (req, res) => {
   const [list, trending, popular] = await Promise.all([
     anilist.myMangaList().catch(() => null),
     anilist.browseManga({ sort: 'TRENDING_DESC' }).catch(() => []),
-    anilist.browseManga({ sort: 'POPULARITY_DESC' }).catch(() => []),
+    anilist.browseManga({ sort: 'TRENDING_DESC', country: 'KR' }).catch(() => []),
   ])
   const ids = manga.libraryIds()
   const known = new Map((list || []).map((m) => [String(m.id), m]))
@@ -958,21 +1399,46 @@ route('POST', '/api/warm', async (req, res) => {
 
 // ----- Where you're up to -----
 
+// Watched once the end credits start (the player sends where they start, when the file's chapters, introdb or
+// AniSkip know). Otherwise near the end: anime a little earlier (long credits and preview), and shows and movies
+// also with only a few minutes left, since some end on long credits (The Mandalorian's run 5+ minutes).
+function watchedEnough(b) {
+  const position = Number(b.position), duration = Number(b.duration)
+  if (!(duration > 0)) return false
+  if (String(b.type).startsWith('manga')) return position / duration > 0.92
+  const credits = Number(b.credits)
+  if (credits > duration * 0.5 && position >= credits - 2) return true
+  const left = duration - position
+  if (b.type === 'anime') return position / duration > 0.85
+  // Shows: the last 8 minutes are often credits and a preview of the next episode (K-dramas, Netflix shows).
+  return position / duration > 0.92 || (position / duration > 0.8 && left <= (b.type === 'movie' ? 12 : 8) * 60)
+}
+
 route('GET', '/api/progress', async (req, res) => {
+  // Episodes saved as part-way through before the few-minutes-left rule, now counted as watched.
+  for (const p of Object.values(progress)) {
+    if (!p.finished && (p.type === 'series' || p.type === 'movie') && watchedEnough(p)) { p.finished = true; p.next = undefined }
+  }
   // Finished episodes saved before Kotatsu noted what comes next get it worked out once now.
   const missing = Object.values(progress).filter((p) => p.finished && p.next === undefined && (p.type === 'series' || p.type === 'anime' || p.type === 'manga'))
   if (missing.length) {
     await Promise.all(missing.map(async (p) => { p.next = await nextAfter(p).catch(() => null) }))
     saveProgress()
   }
-  send(res, 200, Object.values(progress).sort((a, b) => b.updated - a.updated))
+  // Resume, Continue watching and "next episode from the same pack" carry on with the saved source. One Kotatsu
+  // picked badly (another language, a cinema copy, below 720p) is left out, so they pick the best source again.
+  // Sources you chose yourself from the list stay.
+  const keep = (p) => (p.stream && !p.stream.picked && media.badSource(p.stream) ? { ...p, stream: null } : p)
+  send(res, 200, Object.values(progress).map(keep).sort((a, b) => b.updated - a.updated))
 })
 
 // Takes something out of Continue watching. Your AniList list isn't touched.
 route('POST', '/api/progress/remove', async (req, res) => {
   const b = await readBody(req)
   delete progress[b.id]
+  forgetProgress(b.id)
   saveProgress()
+  cloud.syncSoon()
   send(res, 200, { ok: true })
 })
 
@@ -1005,6 +1471,60 @@ async function nextAfter(b) {
   }
   return null
 }
+
+// Every file of one episode or film on your PC: Kotatsu's finished downloads of it, plus the copy in your own folders.
+function episodeFiles(watched, extra = []) {
+  const copies = torrents.list().filter((j) => j.mode === 'download' && j.done && j.meta?.videoId === watched.videoId)
+  const files = new Set([...copies.map((j) => j.filePath), ...extra].filter(Boolean))
+  const isAnime = watched.type === 'anime'
+  const own = episodeFileOnPC(isAnime ? null : watched.videoId, isAnime ? watched.anilistId : null, watched.episode)
+  if (own) files.add(own)
+  return { copies, files }
+}
+async function binEpisode(watched, copies, files) {
+  const isAnime = watched.type === 'anime'
+  const hasEpisode = watched.episode !== null && watched.episode !== undefined
+  const episodeId = isAnime && hasEpisode ? `al${watched.anilistId}:${watched.episode}` : /^tt\d+:\d+:\d+$/.test(watched.videoId || '') ? watched.videoId : null
+  for (const j of copies) await torrents.remove(j.key, false).catch(() => {})
+  // Its fingerprint is kept first, so the episodes either side of it can still be listened for.
+  const file = [...files].find((f) => fs.existsSync(f))
+  if (episodeId && file) await introdetect.remember(episodeId, file).catch(() => {})
+  for (const f of files) await recycle(f)
+}
+
+// Every episode and film you finish is remembered (finished.json: videoId -> when), so one that was missed when the
+// player closed (closed from the phone, Kotatsu quit, ...) still goes to the Recycle Bin: looked for 1 minute after
+// Kotatsu opens and every 30 minutes. Only files that were already on your PC when you finished them; one you
+// download again later (to rewatch) stays until you finish it again.
+const finishedEpisodes = loadFile('finished.json', {})
+function rememberFinished(p) {
+  if (!p?.videoId || !['series', 'movie', 'anime'].includes(p.type)) return
+  finishedEpisodes[p.videoId] = { at: p.updated || Date.now(), id: p.id, type: p.type, name: p.name, videoId: p.videoId, anilistId: p.anilistId ?? null, episode: p.episode ?? null }
+  saveFile('finished.json', finishedEpisodes)
+}
+for (const p of Object.values(progress)) if (p.finished && !finishedEpisodes[p.videoId]) rememberFinished(p)
+// Trakt gets every movie and episode finished here, and those finished on the phone (they arrive with your progress).
+trakt.useFinished(() => [...Object.values(finishedEpisodes),
+  ...Object.values(progress).filter((p) => p.finished && p.videoId).map((p) => ({ at: p.updated, type: p.type, videoId: p.videoId }))])
+const addedAt = (file, copies) => {
+  const job = copies.find((j) => j.filePath === file)
+  if (job?.added) return job.added
+  try { const s = fs.statSync(file); return Math.min(s.birthtimeMs || Infinity, s.mtimeMs) } catch { return Infinity }
+}
+async function sweepFinished() {
+  if (settings.afterFinish !== 'delete') return
+  // Finished on the phone (progress that came in through syncing) counts too.
+  for (const p of Object.values(progress)) if (p.finished && (finishedEpisodes[p.videoId]?.at || 0) < (p.updated || 0)) rememberFinished(p)
+  for (const w of Object.values(finishedEpisodes)) {
+    if (Date.now() - w.at < 10 * 60 * 1000) continue // just finished: the player's own close does it
+    const { copies, files } = episodeFiles(w)
+    const old = [...files].filter((f) => fs.existsSync(f) && addedAt(f, copies) < w.at)
+    if (!old.length) continue
+    await binEpisode(w, copies.filter((j) => old.includes(j.filePath)), new Set(old)).catch(() => {})
+    note(`moved ${w.name} ${w.episode ?? ''} to the Recycle Bin (finished ${new Date(w.at).toISOString().slice(0, 10)}, left behind)`)
+  }
+}
+setTimeout(() => { sweepFinished().catch(() => {}); setInterval(() => sweepFinished().catch(() => {}), 30 * 60 * 1000) }, 60 * 1000)
 
 // To the Recycle Bin (so a mistake can be undone), or deleted outright if Windows won't take it there.
 // Test copies (see main.js) only ever delete their own test files, outright, and never touch your Recycle Bin.
@@ -1049,8 +1569,8 @@ route('POST', '/api/progress', async (req, res) => {
   if (!/^(tt\d+|al\d+|mg(j|jc)?\d+)$/.test(b.id || '')) return send(res, 400, { error: 'Missing title' })
   const isAnime = b.type === 'anime'
   const before = progress[b.id]
-  // Anime counts as watched a little earlier, since the end credits and preview are long.
-  const finished = Number(b.duration) > 0 && Number(b.position) / Number(b.duration) > (isAnime ? 0.85 : 0.92)
+  const finished = watchedEnough(b)
+  if (planning.done(b.id)) cloud.syncSoon()
   progress[b.id] = {
     id: b.id, type: b.type, name: b.name, poster: b.poster, background: b.background, logo: b.logo,
     anilistId: b.anilistId ?? null, episodes: b.episodes ?? null,
@@ -1063,6 +1583,9 @@ route('POST', '/api/progress', async (req, res) => {
   }
   if (finished) progress[b.id].next = before?.videoId === b.videoId && before.next ? before.next : await nextAfter(b).catch(() => null)
   saveProgress()
+  if (finished && !(before?.finished && before.videoId === b.videoId)) { rememberFinished(progress[b.id]); trakt.syncSoon() }
+  pcsync.progressChanged(finished) // the phone app tells your PC by itself
+  cloud.progressChanged(finished) // and the cloud mailbox, for when the other device is off
   if (String(b.type).startsWith('manga')) {
     discord.reading({ name: b.name, chapter: b.episode, page: b.position, pages: b.duration, poster: b.poster, japanese: b.type === 'manga-raw' || b.id.startsWith('mgj') })
   }
@@ -1109,6 +1632,9 @@ route('POST', '/api/progress', async (req, res) => {
         if (!last) change = { status: 'REPEATING', progress: finished ? n : Math.max(n - 1, 0) } // watching it again
       } else if (list.status === 'REPEATING') {
         if (last) change = { status: 'COMPLETED', progress: total, repeat: (list.repeat || 0) + 1 }
+        // Set to Rewatching with the count still at every episode (AniList leaves it there): the count starts again
+        // from where the rewatch is.
+        else if (total && had >= total) change = { status: 'REPEATING', progress: finished ? n : Math.max(n - 1, 0) }
         else if (finished && n > had) change = { status: 'REPEATING', progress: n }
       } else if (last) {
         change = { status: 'COMPLETED', progress: total }
@@ -1143,9 +1669,18 @@ if (settings.omdbKey && omdbKeyOf(settings.omdbKey) !== settings.omdbKey) {
 }
 
 // The page never gets the AniList login itself.
-const safeSettings = () => ({ folders: settings.folders, keepSeeding: settings.keepSeeding, omdbKey: Boolean(settings.omdbKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), afterFinish: settings.afterFinish || 'keep',
+// main.js keeps the tray and Windows' start-up list in step with these settings.
+const settingsWatchers = []
+export const watchSettings = (fn) => settingsWatchers.push(fn)
+
+const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), folders: settings.folders, keepSeeding: settings.keepSeeding, omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
   discord: { on: Boolean(settings.discord?.on), appId: settings.discord?.appId || '' } })
 route('GET', '/api/settings', async (req, res) => send(res, 200, safeSettings()))
+// Trakt: sign in again (a new code), sign out, or send what's waiting now.
+route('POST', '/api/trakt/login', async (req, res) => send(res, 200, await trakt.startLogin()))
+route('POST', '/api/trakt/signout', async (req, res) => { trakt.signOut(); send(res, 200, trakt.status()) })
+route('POST', '/api/trakt/sync', async (req, res) => { await trakt.sync(); send(res, 200, trakt.status()) })
+route('GET', '/api/trakt', async (req, res) => send(res, 200, trakt.status()))
 
 route('POST', '/api/settings', async (req, res) => {
   const b = await readBody(req)
@@ -1161,16 +1696,216 @@ route('POST', '/api/settings', async (req, res) => {
     if (!settings.discord.on) discord.turnedOff()
   }
   if (typeof b.omdbKey === 'string') settings.omdbKey = omdbKeyOf(b.omdbKey)
+  if (typeof b.tmdbKey === 'string') {
+    const before = settings.tmdbKey
+    settings.tmdbKey = b.tmdbKey.trim()
+    try { await recs.checkKey() } catch (error) { settings.tmdbKey = before; throw error }
+    saveSettings()
+    recs.refresh({ force: true }).catch(() => {})
+  }
+  if (b.traktApp && typeof b.traktApp === 'object') {
+    trakt.setApp(b.traktApp.clientId, b.traktApp.clientSecret)
+    return send(res, 200, { ...safeSettings(), login: await trakt.startLogin() })
+  }
+  if (typeof b.letterboxd === 'string') {
+    settings.letterboxd = b.letterboxd.trim().replace(/^.*letterboxd\.com\//i, '').replace(/\/.*$/, '')
+    saveSettings()
+    await seen.refresh({ force: true })
+  }
   if (typeof b.jimakuKey === 'string') {
     settings.jimakuKey = b.jimakuKey.trim()
     miner.shareJimaku(settings.jimakuKey).then((ok) => { if (ok) { settings.jimakuShared = settings.jimakuKey; saveSettings() } })
   }
   if (['keep', 'delete'].includes(b.afterFinish)) settings.afterFinish = b.afterFinish
+  // The phone app says which kinds of video the phone can decode, so Play picks one it can play.
+  if (b.deviceCodecs && typeof b.deviceCodecs === 'object') settings.deviceCodecs = { hevc: Boolean(b.deviceCodecs.hevc), hevc10: Boolean(b.deviceCodecs.hevc10), av1: Boolean(b.deviceCodecs.av1), avc10: Boolean(b.deviceCodecs.avc10) }
+  if (!req.fromPhone && typeof b.background === 'boolean') {
+    settings.background = b.background
+    if (!b.background) settings.startWithWindows = false // starting hidden needs the tray to open it from
+  }
+  if (!req.fromPhone && typeof b.startWithWindows === 'boolean') {
+    settings.startWithWindows = b.startWithWindows
+    if (b.startWithWindows) settings.background = true
+  }
   saveSettings()
+  for (const fn of settingsWatchers) try { fn() } catch { /* the tray can wait */ }
   send(res, 200, safeSettings())
 })
 
 route('GET', '/api/discord', async (req, res) => send(res, 200, await discord.test()))
+
+// Kotatsu on your phone (Settings): turn it on or off, the code to scan, and unlinking every phone.
+route('GET', '/api/phone', async (req, res) => send(res, 200, await phone.info()))
+// ----- The phone app's link with your PC (phone side) -----
+route('GET', '/api/pc', async (req, res) => send(res, 200, pcsync.status()))
+route('POST', '/api/pc/link', async (req, res) => send(res, 200, await pcsync.linkWith(await readBody(req))))
+route('POST', '/api/pc/unlink', async (req, res) => send(res, 200, pcsync.unlink()))
+route('POST', '/api/pc/sync', async (req, res) => { const [, lan] = await Promise.all([cloud.syncNow().catch(() => {}), pcsync.syncNow()]); send(res, 200, lan) })
+route('POST', '/api/pc/sync-soon', async (req, res) => { pcsync.syncSoon(); cloud.syncSoon(); send(res, 200, { ok: true }) })
+// The cloud mailbox (Settings): how it's going, and setting it up by hand when Kaizen's Supabase isn't next to Kotatsu.
+route('GET', '/api/cloud', async (req, res) => send(res, 200, cloud.status()))
+route('POST', '/api/cloud', async (req, res) => { if (req.fromPhone) return send(res, 403, { error: 'Set this up on the PC.' }); send(res, 200, await cloud.setUp(await readBody(req))) })
+
+// The phone's player couldn't play a video: what really went wrong goes in the log here and on the PC.
+// On the PC they're also kept in user-data\phone-problems.txt, which is never trimmed. They travel through the cloud
+// mailbox (so away from home too), or straight over Wi-Fi when there's no mailbox.
+const PHONE_PROBLEMS = path.join(app.getPath('userData'), 'phone-problems.txt')
+function phoneProblem(line, at = Date.now()) {
+  line = line.slice(0, 1500)
+  note(`phone player: ${line}`)
+  const when = new Date(at).toISOString().replace('T', ' ').slice(0, 19)
+  fs.appendFile(PHONE_PROBLEMS, `${when}  ${line}\n`, () => {})
+}
+route('POST', '/api/phone/problem', async (req, res) => {
+  const b = await readBody(req)
+  if (req.fromPhone) { phoneProblem(String(b.line || ''), Number(b.at) || Date.now()); return send(res, 200, { ok: true }) }
+  if (!pcsync.enabled) return send(res, 403, { error: 'Only the phone app sends this.' })
+  const job = torrents.list().find((j) => j.key === b.key)
+  const line = `${String(b.why || '?').slice(0, 900)} | ${String(b.file || '').slice(0, 200)}`
+    + (job ? ` | ${job.done ? 'downloaded' : `${Math.round(job.progress * 100)}% ${job.peers} peers${job.error ? ` error ${job.error}` : ''}`}` : ' | no job')
+  note(`phone player: ${line}`)
+  if (cloud.on()) cloud.queueProblem(line)
+  else pcsync.ask('/api/phone/problem', { body: { line, at: Date.now() } }).catch(() => {})
+  send(res, 200, { ok: true })
+})
+
+// ----- A linked phone app (PC side) -----
+const PHONE_BUNDLE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'mobile', 'android', 'app', 'src', 'main', 'assets', 'kotatsu')
+const phoneOnly = (req, res) => { if (req.fromPhone) return true; send(res, 403, { error: 'Only for a linked phone.' }); return false }
+function phoneUpdate() {
+  let bundle = null
+  let apk = null
+  try { bundle = { built: Number(fs.readFileSync(path.join(PHONE_BUNDLE, 'built.txt'), 'utf8')) || 0 } } catch { /* not built yet */ }
+  try { apk = { versionCode: JSON.parse(fs.readFileSync(path.join(PHONE_BUNDLE, '..', '..', '..', '..', '..', '..', 'kotatsu-apk.json'), 'utf8')).versionCode } } catch { /* not built yet */ }
+  return { bundle, apk }
+}
+// Kotatsu's code changed since the phone's copy was built: build it again (in the background), so a linked phone
+// updates itself. Needs the phone app's build tools (mobile/node_modules, from build-apk.cmd).
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+let rebuilding = null
+let checkedBundle = 0
+function rebuildPhoneBundleIfOld() {
+  if (rebuilding || Date.now() - checkedBundle < 60000 || TESTING) return
+  checkedBundle = Date.now()
+  const tool = path.join(ROOT, 'mobile', 'node', 'build-node.mjs')
+  if (!fs.existsSync(path.join(ROOT, 'mobile', 'node_modules', 'esbuild'))) return
+  let built = 0
+  try { built = Number(fs.readFileSync(path.join(PHONE_BUNDLE, 'built.txt'), 'utf8')) || 0 } catch { /* never built */ }
+  const newest = (dir) => fs.readdirSync(dir).reduce((m, n) => Math.max(m, fs.statSync(path.join(dir, n)).mtimeMs), 0)
+  const changed = Math.max(newest(path.join(ROOT, 'server')), newest(path.join(ROOT, 'renderer')), newest(path.join(ROOT, 'mobile', 'node')))
+  if (changed <= built) return
+  rebuilding = new Promise((resolve) => {
+    execFile(process.execPath, [tool], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, cwd: path.dirname(tool), timeout: 180000, windowsHide: true }, (error) => {
+      note(error ? `phone copy didn't build: ${error.message.split('\n')[0]}` : 'phone copy rebuilt (a linked phone picks it up)')
+      rebuilding = null
+      resolve()
+    })
+  })
+}
+if (settings.phone?.on) setTimeout(rebuildPhoneBundleIfOld, 20000)
+
+// The log says when the phone gets in touch (at most every 10 minutes), so a problem with the link can be found.
+let phoneSeen = 0
+const notePhone = (what) => { if (Date.now() - phoneSeen > 600000) { phoneSeen = Date.now(); note(`phone: ${what}`) } }
+route('POST', '/api/phone/sync', async (req, res) => {
+  if (!phoneOnly(req, res)) return
+  notePhone('synced')
+  rebuildPhoneBundleIfOld()
+  const b = await readBody(req)
+  if (mergeProgress(b.progress, b.gone)) saveProgress()
+  for (const line of Array.isArray(b.lines) ? b.lines.slice(0, 50) : []) phoneLines.push(line)
+  finishPhoneLines()
+  for (const bubble of Array.isArray(b.bubbles) ? b.bubbles.slice(0, 10) : []) {
+    const reply = await saveBubble(bubble).catch((error) => ({ error: error.message }))
+    note(`phone bubble: ${reply.error || 'saved'}`)
+  }
+  send(res, 200, {
+    progress, gone: progressGone(), update: phoneUpdate(), cloud: cloud.forPhone(),
+    // (A test copy never hands over the AniList login: the phone would then change your real AniList.)
+    settings: { anilistClientId: settings.anilistClientId || '', anilist: TESTING ? null : settings.anilist || null, jimakuKey: settings.jimakuKey || '', omdbKey: settings.omdbKey || '', quality: settings.quality || '', letterboxd: settings.letterboxd || '' },
+  })
+})
+// The phone's copy of Kotatsu's screens and server, so it updates itself from here.
+route('GET', '/phone/bundle', async (req, res) => {
+  if (!phoneOnly(req, res)) return
+  const files = []
+  const walk = (dir, rel = '') => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name)
+      if (fs.statSync(full).isDirectory()) walk(full, `${rel}${name}/`)
+      else files.push({ path: rel + name, size: fs.statSync(full).size })
+    }
+  }
+  try { walk(PHONE_BUNDLE) } catch { /* not built */ }
+  note('phone: downloading the newer Kotatsu')
+  send(res, 200, files)
+})
+route('GET', '/phone/bundle/file', async (req, res, q) => {
+  if (!phoneOnly(req, res)) return
+  const file = path.resolve(PHONE_BUNDLE, q.get('path') || '')
+  if (!file.startsWith(path.resolve(PHONE_BUNDLE) + path.sep) || !fs.existsSync(file)) { res.writeHead(404); return res.end() }
+  res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size })
+  fs.createReadStream(file).pipe(res)
+})
+
+// Lines saved on the phone: the PC streams the same video, cuts the clip, and hands it to Anki Card Miner (straight
+// away if it's open, else when it next opens). One at a time, in the background.
+const phoneLines = []
+// Lines and bubbles from the phone that came through the cloud mailbox are finished the same way.
+cloud.handlers.lines = (lines) => { phoneLines.push(...lines.slice(0, 50)); finishPhoneLines() }
+cloud.handlers.problems = (list) => { for (const p of list.slice(0, 50)) phoneProblem(String(p.line || ''), p.at) }
+cloud.handlers.bubbles = async (bubble) => note(`phone bubble: ${(await saveBubble(bubble).catch((error) => ({ error: error.message }))).error || 'saved'}`)
+let finishingLines = false
+async function finishPhoneLines() {
+  if (finishingLines) return
+  finishingLines = true
+  try {
+    while (phoneLines.length) {
+      const line = phoneLines.shift()
+      if (!/^[0-9a-f]{40}$/.test(line?.stream?.infoHash || '')) continue
+      const opened = torrents.open({ ...line.stream, title: String(line.title || ''), kind: line.kind === 'anime' ? 'anime' : line.kind === 'series' ? 'series' : 'movie', meta: line.meta || {}, mode: 'stream' })
+      try {
+        await readyToRead(opened)
+        opened.cues = line.cues
+        const payload = { savedAt: Number(line.savedAt) || Date.now(), currentTime: Number(line.currentTime) || 0, title: line.title, episode: line.episode, mediaId: line.mediaId, path: null, streamUrl: `http://127.0.0.1:${port}/raw/${opened.key}` }
+        const reply = await miner.queueLine(opened, payload, inputFor(opened), await probeFor(opened).catch(() => null))
+        note(`phone line: ${reply.error || reply.sentence}`)
+      } catch (error) {
+        note(`phone line failed: ${error.message}`)
+      } finally {
+        if (!torrents.list().some((j) => j.key === opened.key && j.mode === 'download')) await torrents.close(opened.key).catch(() => {})
+        probes.delete(opened.key)
+      }
+    }
+  } finally {
+    finishingLines = false
+  }
+}
+
+// Casting from the phone: the TV fetches the video and the subtitle lines itself, so it's given the key in the link.
+route('GET', '/api/phone/cast-key', async (req, res) => (req.fromPhone ? send(res, 200, { key: settings.phone?.token || '' }) : send(res, 403, { error: 'Only for a linked phone.' })))
+route('GET', /^\/cast-subs\/([\w-]+)\.vtt$/, async (req, res, q, [key]) => {
+  const found = job(key)
+  const from = Number(q.get('from')) || 0
+  const stamp = (t) => { t = Math.max(t, 0); const h = Math.floor(t / 3600); const m = Math.floor((t % 3600) / 60); return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${(t % 60).toFixed(3).padStart(6, '0')}` }
+  const lines = (found.cues?.[q.get('lang') === 'ja' ? 'ja' : 'en'] || []).filter((c) => c.end > from)
+  res.writeHead(200, { 'Content-Type': 'text/vtt; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' })
+  res.end('WEBVTT\n\n' + lines.map((c) => `${stamp(c.start - from)} --> ${stamp(c.end - from)}\n${c.text}\n`).join('\n'))
+})
+// The phone app casting: opens the way for the TV, and says what kind of file the video is.
+route('POST', '/api/phone/cast-open', async (req, res) => {
+  if (!pcsync.enabled) return send(res, 403, { error: 'Only in the phone app.' })
+  const b = await readBody(req)
+  const found = torrents.get(String(b.key || ''))
+  const name = (found?.fileName || found?.filePath || '').toLowerCase()
+  const mime = /\.mp4$|\.m4v$/.test(name) ? 'video/mp4' : /\.webm$/.test(name) ? 'video/webm' : 'video/x-matroska'
+  send(res, 200, { ...(await phone.openForCast(handle)), mime })
+})
+route('POST', '/api/phone', async (req, res) => {
+  if (req.fromPhone) return send(res, 403, { error: 'Change this in Kotatsu on your PC.' })
+  const b = await readBody(req)
+  send(res, 200, b.unlink ? await phone.unlink() : await phone.turn(Boolean(b.on)))
+})
 
 // Japanese subtitles from Jimaku: which episodes of an anime have them, and the lines for a playing episode.
 route('GET', /^\/api\/anime\/(\d+)\/japanese$/, async (req, res, q, [id]) => {
@@ -1183,7 +1918,10 @@ route('GET', '/api/anime/same-as', async (req, res, q) => {
   const matches = await animeids.anilistFor(items.map(([, id]) => id)).catch(() => ({}))
   const wanted = [...new Set(Object.values(matches).flat())].slice(0, 50)
   const rest = items.filter(([, id]) => !matches[id])
-  const metas = await Promise.all(rest.map(([type, id]) => media.meta(type, id).catch(() => null)))
+  // Search waits on this, so a title whose details haven't come back within 0.8 s counts as not anime this time; the
+  // lookup carries on and is saved, so the next search sorts it right.
+  const inTime = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 800))])
+  const metas = await Promise.all(rest.map(([type, id]) => inTime(media.meta(type, id).catch(() => null))))
   const animated = rest.filter((_, i) => metas[i] && metas[i].genres.some((g) => /animation/i.test(g)) && /japan/i.test(metas[i].country)).map(([, id]) => id)
   send(res, 200, { matches, animated, media: wanted.length ? await anilist.byIds(wanted.map(String)).catch(() => []) : [] })
 })
@@ -1226,7 +1964,7 @@ function serveFile(res, name) {
 
 async function handle(req, res) {
   // Refuses anything that isn't Kotatsu's own page talking to it, so websites can't use it.
-  if (req.headers.host !== `127.0.0.1:${port}`) {
+  if (!req.fromPhone && req.headers.host !== `127.0.0.1:${port}`) {
     res.writeHead(403)
     return res.end()
   }
@@ -1251,15 +1989,20 @@ async function handle(req, res) {
 export function startServer() {
   return new Promise((resolve) => {
     server = http.createServer(handle)
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(Number(process.env.KOTATSU_PORT) || 0, '127.0.0.1', () => {
       port = server.address().port
       miner.setPort(port)
+      // Test copies stay off the network.
+      if (!TESTING || process.env.KOTATSU_PHONE_PORT) phone.start(handle)
       resolve(port)
     })
   })
 }
 
 export async function stopServer() {
+  // Where you got to goes up before closing (the other device picks it up), but closing never waits more than 5 s for it.
+  await Promise.race([cloud.syncNow().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 5000))])
   server?.close()
+  phone.stop()
   await torrents.stopAll()
 }

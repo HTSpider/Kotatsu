@@ -84,12 +84,16 @@ export function addFile(filePath, mediaId, episode) {
   saveLibrary()
 }
 
-// Files that still exist, grouped by AniList ID: { [mediaId]: { [episode]: path } }
+// Files still being written by a download (a season pack fills its episodes in bit by bit): told by server.js.
+let stillWriting = () => false
+export const setStillWriting = (check) => { stillWriting = check }
+
+// Files that still exist and are finished, grouped by AniList ID: { [mediaId]: { [episode]: path } }
 export function onDisk() {
   const out = {}
   const recap = (p) => /E\d+\.5\b/i.test(path.basename(p)) // 18.5-style recap episodes share a number with the real one
   for (const f of library.files) {
-    if (!fs.existsSync(f.path)) continue
+    if (!fs.existsSync(f.path) || stillWriting(f.path)) continue
     const eps = (out[f.mediaId] ||= {})
     if (eps[f.episode] && recap(f.path) && !recap(eps[f.episode])) continue
     eps[f.episode] = f.path

@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('kotatsu', {
   showInFolder: (target) => ipcRenderer.invoke('show-in-folder', target),
   toggleFullscreen: () => ipcRenderer.invoke('toggle-fullscreen'),
   leaveFullscreen: () => ipcRenderer.invoke('leave-fullscreen'),
+  watching: (on) => ipcRenderer.invoke('watching', on),
+  showWindow: () => ipcRenderer.invoke('show-window'),
   anilistLogin: (clientId) => ipcRenderer.invoke('anilist-login', clientId),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
 })

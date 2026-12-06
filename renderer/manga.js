@@ -1,7 +1,8 @@
 // The Manga tab, manga pages and the reader. Your AniList manga list, chapters from Mangapill / MangaBuddy / MangaDex,
 // and chapters you've downloaded to read offline.
-import { api, esc, toast, bg, hero, current, unfinished, continueRow } from './app.js'
+import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml } from './app.js'
 import { icons } from './icons.js'
+import { closeDrawer } from './motion.js'
 
 const LISTS = [['CURRENT', 'Reading'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rereading']]
 const FORMATS = { MANGA: 'Manga', NOVEL: 'Light novel', ONE_SHOT: 'One shot' }
@@ -31,7 +32,7 @@ const grid = (title, items, opts = () => ({}), count = false) => (items.length
 // ----- The Manga tab -----
 
 export async function mangaPage(params) {
-  const data = await api('/api/manga/home')
+  const [data, forYou, discover] = await Promise.all([api('/api/manga/home'), recommended(['manga']), discoverRows('manga')])
   const list = data.list || []
   const listName = params.get('list') || 'CURRENT'
   const reading = list.filter((m) => m.list.status === 'CURRENT' || m.list.status === 'REPEATING')
@@ -44,7 +45,7 @@ export async function mangaPage(params) {
         button: `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-chapter="${m.list.progress + 1}">${icons.manga}Read chapter ${m.list.progress + 1}</button>`,
       }
     : {
-        over: 'Trending now', title: m.name, background: m.background, score: score(m),
+        over: 'Popular this week', title: m.name, background: m.background, score: score(m),
         chips: [KIND[m.country] || 'Manga', m.year, ...m.genres.slice(0, 2)].filter(Boolean),
         button: `<a class="btn primary" href="#/manga/${m.id}">${icons.manga}Read</a>`,
       }))
@@ -68,8 +69,11 @@ export async function mangaPage(params) {
     </section>`
   }
   html += grid('On your PC', data.library, (m) => ({ sub: `${data.downloaded[m.id].length} chapter${data.downloaded[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
-  html += grid('Trending now', data.trending, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
-  html += grid('All-time popular', data.popular, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
+  html += recommendedRow('Recommended manga', forYou.manga)
+  html += discoverHtml('manga', discover, 'top')
+  html += grid('Popular this week', data.trending, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
+  html += grid('Manhwa popular this week', data.popular, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
+  html += discoverHtml('manga', discover, 'genres')
   return html + '</div>'
 }
 
@@ -389,7 +393,7 @@ export async function downloadChapters(numbers) {
 
 export function downloadPanel() {
   const m = current.manga
-  document.getElementById('drawer-root')?.remove()
+  closeDrawer()
   if (m.volumesMode) return volumesPanel(m)
   const missing = m.chapterList.filter((c) => !m.downloaded.includes(c.number))
   const unread = missing.filter((c) => c.number > (m.list?.progress || 0))
@@ -676,7 +680,7 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     }
     const page = Number(img.dataset.n) || state.page
     const reply = await api('/api/save-bubble', { picture, title: m.name, chapter: state.chapter, page, mediaId: m.id, poster: m.poster }).catch((error) => ({ error: error.message }))
-    toast(reply.error || `Saved: ${reply.sentence}`, reply.error ? 'bad' : 'good')
+    toast(reply.error || (reply.toPc ? 'Sent to your PC: it reads the Japanese and passes it to Anki Card Miner' : `Saved: ${reply.sentence}${reply.waiting ? ' · added when Anki Card Miner opens' : ''}`), reply.error ? 'bad' : 'good')
   }
   el.querySelector('.mode').addEventListener('change', (e) => {
     state.mode = e.target.value

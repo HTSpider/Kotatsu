@@ -1,0 +1,19 @@
+{
+  "appId": "app.kotatsu.phone",
+  "appName": "Kotatsu",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true,
+    "allowNavigation": [
+      "127.0.0.1",
+      "192.168.*.*",
+      "10.*.*.*",
+      "172.*.*.*"
+    ]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0C0C0E"
+  }
+}

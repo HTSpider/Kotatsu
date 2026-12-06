@@ -1,7 +1,8 @@
 // The Anime tab and anime pages: your AniList lists, the episodes on your PC, and everything else to stream or download.
-import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow } from './app.js'
+import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml } from './app.js'
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
+import { closeDrawer } from './motion.js'
 
 const LISTS = [['CURRENT', 'Watching'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rewatching']]
 const FORMATS = { TV: 'TV', TV_SHORT: 'TV Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }
@@ -30,12 +31,28 @@ const progressText = (m) => `${m.list.progress}${m.episodes ? ` / ${m.episodes}`
 
 // ----- The Anime tab -----
 
-// Shows on your AniList Watching list whose next episode is out.
-export const waiting = (list, hidden = {}) => (list || []).filter((m) => (m.list.status === 'CURRENT' || m.list.status === 'REPEATING') && m.list.progress < (m.aired ?? m.episodes ?? Infinity)
-  && hidden[m.id] !== m.list.progress + 1) // hidden with × until there's a later episode
+// How many episodes of a show count as watched: AniList's count, unless Kotatsu's own place is the latest word
+// (you're further on than AniList, or rewatching from earlier and AniList hasn't changed since). The anime page,
+// Up next and the banner all go by this, so a rewatch shows the same episode everywhere.
+export function seenCount(m, p, total = m.episodes || 0) {
+  const had = m.list?.progress || 0
+  const rewatchStart = m.list?.status === 'REPEATING' && total > 0 && had >= total ? 0 : had // set to Rewatching with the count left at every episode
+  if (!p || !p.episode || (p.finished && total && p.episode >= total)) return rewatchStart
+  const seen = Math.max(p.finished ? p.episode : p.episode - 1, 0)
+  const listChanged = m.list?.updatedAt || m.list?.updated
+  if (seen < had && listChanged && p.updated / 1000 < listChanged) return rewatchStart // AniList moved on since (watched elsewhere)
+  return seen
+}
+
+// Shows on your AniList Watching list whose next episode is out, counted the same way as everywhere else.
+export const waiting = (list, hidden = {}, progress = []) => (list || [])
+  .filter((m) => m.list.status === 'CURRENT' || m.list.status === 'REPEATING')
+  .map((m) => ({ ...m, list: { ...m.list, progress: seenCount(m, progress.find((p) => p.id === `al${m.id}`)) } }))
+  .filter((m) => m.list.progress < (m.aired ?? m.episodes ?? Infinity)
+    && hidden[m.id] !== m.list.progress + 1) // hidden with × until there's a later episode
 
 export function upNextCard(m, disk = {}) {
-  return `<div class="removable"><a class="resume" href="#" data-action="anime-next" data-id="${m.id}" data-episode="${m.list.progress + 1}">
+  return `<div class="removable"><a class="resume" href="#" data-action="anime-next" data-id="${m.id}" data-episode="${m.list.progress + 1}" data-filler-show="${m.id}">
       <div class="shot" ${bg(m.background || m.poster)}>
         <span class="ep">${disk[m.id]?.includes(m.list.progress + 1) ? 'On your PC' : 'Stream'}</span>
         <div class="play"><span>${icons.play}</span></div>
@@ -46,14 +63,14 @@ export function upNextCard(m, disk = {}) {
 }
 
 export async function animePage(params) {
-  const [data, progress] = await Promise.all([api('/api/anime/home'), api('/api/progress').catch(() => [])])
+  const [data, progress, forYou, discover] = await Promise.all([api('/api/anime/home'), api('/api/progress').catch(() => []), recommended(['anime']), discoverRows('anime')])
   // What you've watched most recently in Kotatsu (the same row as Home's, anime only).
   const going = unfinished(progress).filter((p) => p.type === 'anime')
   const disk = data.onDisk
   const list = data.list || []
   const listName = params.get('list') || 'CURRENT'
   // Shows you're watching where the next episode is out.
-  const upNext = waiting(list, data.hiddenNext).filter((m) => !going.some((p) => p.id === `al${m.id}`))
+  const upNext = waiting(list, data.hiddenNext, progress).filter((m) => !going.some((p) => p.id === `al${m.id}`))
   // Opening the Anime tab counts as seeing the new-episode dot.
   api('/api/news/seen', {}).then(() => { const dot = document.getElementById('anime-dot'); if (dot) dot.hidden = true }).catch(() => {})
   const slides = (upNext.length ? upNext : data.trending).filter((m) => m.background).slice(0, 5).map((m) => (upNext.length
@@ -63,7 +80,7 @@ export async function animePage(params) {
         button: `<button class="btn primary" data-action="anime-next" data-id="${m.id}" data-episode="${m.list.progress + 1}">${icons.play}Play episode ${m.list.progress + 1}</button>`,
       }
     : {
-        over: 'Trending now', title: m.name, background: m.background, score: score(m),
+        over: 'Popular this week', title: m.name, background: m.background, score: score(m),
         chips: [FORMATS[m.format] || m.format, m.year, ...m.genres.slice(0, 2)].filter(Boolean),
         button: `<a class="btn primary" href="#/anime/${m.id}">${icons.play}Watch</a>`,
       }))
@@ -89,8 +106,11 @@ export async function animePage(params) {
     </section>`
   }
   html += grid('On your PC', data.library, (m) => ({ sub: `${disk[m.id].length} episode${disk[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
-  html += grid('Popular this season', data.season, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
-  html += grid('Trending now', data.trending, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
+  html += recommendedRow('Recommended anime', forYou.anime)
+  html += discoverHtml('anime', discover, 'top')
+  html += grid('This season, popular this week', data.season, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
+  html += grid('Popular this week', data.trending, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
+  html += discoverHtml('anime', discover, 'genres')
   return html + '</div>'
 }
 
@@ -100,17 +120,16 @@ export async function animeTitle(params, [id]) {
   const [m, progress] = await Promise.all([api(`/api/anime/${id}`), api('/api/progress')])
   current.anime = m
   current.animeProgress = progress.find((p) => p.id === `al${id}`) || null
-  const watched = m.list?.progress || 0
+  const watched = watchedCount(m)
   const chips = [
     ...(score(m) ? [`<span class="chip score">★ ${score(m)}</span>`] : []),
     ...[FORMATS[m.format] || m.format, m.episodes ? `${m.episodes} episodes` : '', STATUS[m.status], [m.season && m.season[0] + m.season.slice(1).toLowerCase(), m.year].filter(Boolean).join(' '), ...m.genres.slice(0, 3)]
       .filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`),
   ]
-  // Completed on AniList: Play carries on with the episode you're rewatching (or starts again from episode 1).
-  const rewatch = current.animeProgress
-  const next = m.list?.status === 'COMPLETED' && m.episodeList.length
-    ? (rewatch && !rewatch.finished ? rewatch.episode : rewatch && rewatch.episode < m.episodeList.length ? rewatch.episode + 1 : 1)
-    : Math.min(watched + 1, m.episodeList.length || 1)
+  // Play carries on from where you are in Kotatsu (on a rewatch, the episode you're rewatching), else after the last
+  // episode AniList has; a show you've watched all of starts again from episode 1.
+  const mine = ownPlace(m)
+  const next = mine && !mine.finished ? mine.episode : watched >= m.episodeList.length ? 1 : watched + 1
   current.animeNext = { id: m.id, episode: next }
   // Head start for the next episode (unless it's on your PC): meets the people sharing it, downloads nothing.
   if (m.kitsu && m.episodeList.length) {
@@ -150,6 +169,17 @@ export async function animeTitle(params, [id]) {
   return html + '</div>'
 }
 
+// Where you are in this show in Kotatsu itself, when that's the latest word (see seenCount). null when AniList is the
+// one to follow.
+function ownPlace(m) {
+  const p = current.animeProgress?.id === `al${m.id}` ? current.animeProgress : null
+  if (!p || !p.episode) return null
+  const seen = seenCount(m, p, m.episodeList.length)
+  const mine = Math.max(p.finished ? p.episode : p.episode - 1, 0)
+  return seen === mine && !(p.finished && p.episode >= m.episodeList.length) ? { episode: p.episode, finished: p.finished, seen } : null
+}
+const watchedCount = (m) => seenCount(m, current.animeProgress?.id === `al${m.id}` ? current.animeProgress : null, m.episodeList.length)
+
 // Long anime (more than 26 episodes) get small numbered tiles in tabs of 100, like manga chapters, so there's
 // no scrolling through big cards. Short ones keep the cards with pictures.
 const EP_RANGE = 100
@@ -182,17 +212,23 @@ export function showEpisodeRange(i) {
   const m = current.anime
   pickedEpisodes.set(m.id, Number(i))
   const box = document.getElementById('episode-section')
-  if (box) box.innerHTML = episodeSection(m, m.list?.progress || 0)
+  if (box) box.innerHTML = episodeSection(m, watchedCount(m))
   markJapanese(m)
   markFiller(m)
 }
 
 // Episodes that are all filler (not from the manga or story): a small "Filler" on them.
 async function markFiller(m) {
-  const r = current.filler?.id === m.id ? current.filler : { id: m.id, ...(await api(`/api/anime/${m.id}/filler`).catch(() => ({}))) }
-  current.filler = r
+  const is = await fillerOf(m.id)
   if (current.anime?.id !== m.id) return
-  const is = new Set(r.episodes || [])
+  // The Filler switch beside Audio, only for shows that have filler: Skip leaves filler out of Next episode and Home.
+  const buttons = document.querySelector('#page .buttons')
+  if (is.size && buttons && !buttons.querySelector('.filler-pick')) {
+    const skip = skipsFiller(m.id)
+    const pick = `<div class="audio-pick filler-pick" role="group" aria-label="Filler"><span>Filler</span><button class="${skip ? '' : 'on'}" data-action="anime-filler" data-filler="watch" aria-pressed="${!skip}">Watch</button><button class="${skip ? 'on' : ''}" data-action="anime-filler" data-filler="skip" aria-pressed="${skip}">Skip</button></div>`
+    const audio = buttons.querySelector('.audio-pick')
+    audio ? audio.insertAdjacentHTML('afterend', pick) : buttons.insertAdjacentHTML('beforeend', pick)
+  }
   for (const el of document.querySelectorAll('#episode-section [data-episode]')) {
     const tile = el.closest('.ch-tile, .episode')
     if (!tile || !is.has(Number(el.dataset.episode)) || tile.querySelector('.filler')) continue
@@ -238,7 +274,7 @@ function animeEpisodeCard(m, e, watched) {
     ${e.overview ? `<p>${esc(e.overview)}</p>` : ''}
     <div class="buttons">
       <button class="btn small primary" data-action="anime-play" data-episode="${e.episode}">${icons.play}${watching ? `Resume ${clock(p.position)}` : 'Play'}</button>
-      ${local ? '<span class="btn small" aria-disabled="true">On your PC</span>' : `<button class="btn small" data-action="anime-download" data-episode="${e.episode}">${icons.download}Download</button>`}
+      ${local ? `<button class="btn small" data-action="anime-reveal" data-episode="${e.episode}" title="Show it in File Explorer">On your PC</button>` : `<button class="btn small" data-action="anime-download" data-episode="${e.episode}">${icons.download}Download</button>`}
       <button class="btn small" data-action="anime-sources" data-episode="${e.episode}">Choose source</button>
     </div>
   </div>`
@@ -259,10 +295,38 @@ function describe(m, episode) {
 }
 
 // The episode after this one, for the player's Next episode (only if it has aired).
-function nextOf(m, episode) {
-  const n = Number(episode) + 1
-  const out = m.episodeList.some((e) => e.episode === n) && (m.aired == null || n <= m.aired)
-  return out ? { label: `Episode ${n}`, play: () => playAnime(m.id, n) } : null
+// Filler episodes per show (from animefillerlist.com, via the server's saved copy). Asked once per show per run.
+const fillerSets = new Map()
+export function fillerOf(id) {
+  id = Number(id)
+  if (!fillerSets.has(id)) {
+    fillerSets.set(id, api(`/api/anime/${id}/filler`).then((r) => new Set(r?.episodes || []))
+      .catch(() => { fillerSets.delete(id); return new Set() }))
+  }
+  return fillerSets.get(id)
+}
+// The list if it's here within a moment, so Play never waits on animefillerlist.
+const fillerSoon = (id) => Promise.race([fillerOf(id), new Promise((ok) => setTimeout(() => ok(new Set()), 1500))])
+export const skipsFiller = (id) => { try { return localStorage.getItem(`filler:${id}`) === 'skip' } catch { return false } }
+// The first episode from n on that isn't filler (n itself when it isn't).
+const pastFiller = (n, filler) => { while (filler.has(n)) n++; return n }
+// The episode to play from Home: with Skip on for the show, filler is passed over.
+export async function homeEpisode(id, episode) {
+  episode = Number(episode)
+  return skipsFiller(id) ? pastFiller(episode, await fillerSoon(id)) : episode
+}
+
+function nextOf(m, episode, filler = new Set()) {
+  const has = (n) => m.episodeList.some((e) => e.episode === n) && (m.aired == null || n <= m.aired)
+  const after = Number(episode) + 1
+  const skip = skipsFiller(m.id)
+  const n = skip ? pastFiller(after, filler) : after
+  if (!has(n)) return null
+  const out = { label: `Episode ${n}`, play: () => playAnime(m.id, n), filler: filler.has(n) }
+  // The next one is filler: Skip filler plays the first one after it that isn't.
+  const real = pastFiller(n, filler)
+  if (out.filler && has(real)) out.skipFiller = { label: `Episode ${real}`, play: () => playAnime(m.id, real) }
+  return out
 }
 
 async function load(id) {
@@ -278,14 +342,17 @@ export async function playAnime(id, episode, mode = 'stream', chosen = null) {
   // The latest progress (the episode just watched may have finished since this show's page was opened).
   current.animeProgress = (await api('/api/progress').catch(() => null))?.find((p) => p.id === `al${m.id}`) || current.animeProgress
   const info = describe(m, episode)
+  const filler = await fillerSoon(m.id)
   const saved = current.animeProgress
   const resumeAt = saved?.videoId === info.videoId && !saved.finished ? saved.position : 0
-  // Episodes on your PC play from there (and can be mined), unless you picked a source.
-  if (mode === 'stream' && !chosen && m.onDisk.includes(info.episode)) {
-    const { key } = await api('/api/anime/open-local', { meta: info })
-    return openPlayer({ key, info, stream: null, resumeAt, next: nextOf(m, episode), onClose: () => window.dispatchEvent(new HashChangeEvent('hashchange')) })
+  // Episodes on your PC play from there (and can be mined), unless you picked a source. Asked fresh every time, so
+  // Next episode (also from the phone remote) finds episodes downloaded after this page opened; streams otherwise.
+  const opened = mode === 'stream' && !chosen ? await api('/api/anime/open-local', { meta: info }).catch(() => null) : null
+  if (opened) {
+    const { key, url, pcKey } = opened // url: your PC's copy, when the phone plays it over Wi-Fi
+    return openPlayer({ key, url, pcKey, info, stream: null, resumeAt, next: nextOf(m, episode, filler), onClose: () => window.dispatchEvent(new HashChangeEvent('hashchange')) })
   }
-  let stream = chosen
+  let stream = chosen ? { ...chosen, picked: true } : null // picked yourself: Resume keeps it even if it looks bad
   // Carrying on with the source it started on, unless you've since switched this show to English audio.
   const dubbed = (s) => /\bdub(bed|s)?\b|english[ ._-]?(audio|dub)|\beng[ ._-]?dub|dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b/i.test(`${s.release || ''} ${s.filename || ''}`)
   // Picking a source yourself sets the show's audio, the same as the Audio switch on its page: an English dub means
@@ -299,24 +366,30 @@ export async function playAnime(id, episode, mode = 'stream', chosen = null) {
       info.dub = choice === 'en'
     }
   }
-  if (!stream && mode === 'stream' && saved?.videoId === info.videoId && saved.stream && (!info.dub || dubbed(saved.stream))) stream = saved.stream
-  if (!stream) {
-    const { streams, best } = await api(`/api/anime/streams?id=${m.id}&episode=${info.episode}${audioQuery(m.id)}`)
-    if (!best) return toast('No sources found for this episode.', 'bad')
-    // Keep the same format as the last episode: the next one from the same release (a pack with every episode),
-    // as long as it has the audio this show is set to.
-    const samePack = saved?.stream && streams.find((s) => s.infoHash === saved.stream.infoHash && (!info.dub || dubbed(s)))
-    stream = samePack || best
+  // Finding the source and starting it. Play runs this inside the player, so its loading screen shows straight away.
+  const prepare = async (skip = []) => {
+    if (skip.length) stream = null // the player gave up on that one (nobody connected)
+    if (!stream && !skip.length && mode === 'stream' && saved?.videoId === info.videoId && saved.stream && (!info.dub || dubbed(saved.stream))) stream = saved.stream
+    if (!stream) {
+      const { streams, best } = await api(`/api/anime/streams?id=${m.id}&episode=${info.episode}${audioQuery(m.id)}`)
+      if (!best) throw new Error("Couldn't find any sources for this episode.")
+      // Keep the same format as the last episode: the next one from the same release (a pack with every episode),
+      // as long as it has the audio this show is set to.
+      const samePack = !skip.length && saved?.stream && streams.find((s) => s.infoHash === saved.stream.infoHash && (!info.dub || dubbed(s)))
+      stream = samePack || (best && !skip.includes(best.infoHash) ? best : streams.find((s) => !skip.includes(s.infoHash) && s.seeders >= 5))
+      if (!stream) throw new Error("Couldn't find any sources for this episode.")
+    }
+    // Watching an English dub (however it was started) sets the show to English from now on, so the next episode,
+    // Continue watching and Up next all stay English. (Japanese is already what a show starts on.)
+    if (mode === 'stream' && !info.dub && dubbed(stream) && !/dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b/i.test(`${stream.release || ''} ${stream.filename || ''}`)) {
+      try { localStorage.setItem(`audio:${m.id}`, 'en') } catch { /* private window */ }
+      info.dub = true
+    }
+    const { key } = await api('/api/open', { ...stream, title: m.name, kind: 'anime', mode, meta: info })
+    return { key, stream }
   }
-  // Watching an English dub (however it was started) sets the show to English from now on, so the next episode,
-  // Continue watching and Up next all stay English. (Japanese is already what a show starts on.)
-  if (mode === 'stream' && !info.dub && dubbed(stream) && !/dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b/i.test(`${stream.release || ''} ${stream.filename || ''}`)) {
-    try { localStorage.setItem(`audio:${m.id}`, 'en') } catch { /* private window */ }
-    info.dub = true
-  }
-  const { key } = await api('/api/open', { ...stream, title: m.name, kind: 'anime', mode, meta: info })
-  if (mode === 'download') return toast(`Downloading ${m.name} episode ${info.episode}`, 'good')
-  openPlayer({ key, info, stream, resumeAt, next: nextOf(m, episode), otherSource: () => animeSources(m.id, Number(episode)), onClose: () => window.dispatchEvent(new HashChangeEvent('hashchange')) })
+  if (mode === 'download') { await prepare(); return toast(`Downloading ${m.name} episode ${info.episode}`, 'good') }
+  openPlayer({ prepare, info, resumeAt, next: nextOf(m, episode, filler), otherSource: () => animeSources(m.id, Number(episode)), onClose: () => window.dispatchEvent(new HashChangeEvent('hashchange')) })
 }
 
 export function animeSources(id, episode) {
@@ -332,7 +405,8 @@ export function animeSources(id, episode) {
 export async function setStatus(status) {
   const m = current.anime
   if (!status) return toast('To take it off your list, use AniList itself.', 'bad')
-  await api(`/api/anime/${m.id}/list`, { status, progress: m.list?.progress || 0 })
+  // A rewatch starts counting again from the first episode.
+  await api(`/api/anime/${m.id}/list`, { status, progress: status === 'REPEATING' ? 0 : m.list?.progress || 0 })
   toast(`Saved to your AniList: ${LISTS.find(([s]) => s === status)[1]}`, 'good')
 }
 
@@ -357,13 +431,13 @@ function packRow(s, n, best) {
         ${s.tags.length ? `<div class="tags">${s.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
       </div>
     </button>
-    <span class="dl" aria-hidden="true">${icons.download}</span>
+    <button class="dl" data-action="season-pack" data-n="${n}" title="Download the whole season from this pack" aria-label="Download">${icons.download}</button>
   </div>`
 }
 
 export async function downloadPanel() {
   const m = current.anime
-  document.getElementById('drawer-root')?.remove()
+  closeDrawer()
   const missing = m.episodeList.filter((e) => !m.onDisk.includes(e.episode))
   const root = document.createElement('div')
   root.id = 'drawer-root'
@@ -423,7 +497,7 @@ export function downloadTab(tab) {
 // One episode's sources in the Download panel: like the season packs, the whole row downloads it.
 
 function sourceRow(s, n, best) {
-  return packRow(s, n, best).replace('data-action="season-pack"', 'data-action="episode-source"').replace('title="Download the whole season from this pack"', 'title="Download this source"')
+  return packRow(s, n, best).replaceAll('data-action="season-pack"', 'data-action="episode-source"').replaceAll('title="Download the whole season from this pack"', 'title="Download this source"')
     .replace(/<span>[^<]* per episode<\/span>/, s.size ? `<span>${esc(s.size)}</span>` : '')
 }
 async function episodeSources(list, e, withBack) {
@@ -451,14 +525,14 @@ export async function downloadSource(n, list) {
   const stream = list?.streams?.[n]
   const episode = Number(list?.dataset.picked)
   if (!stream || !episode) return
-  document.getElementById('drawer-root')?.remove()
+  closeDrawer()
   await playAnime(m.id, episode, 'download', stream)
 }
 
 export async function downloadSeason(n) {
   const m = current.anime
   const pack = current.packs[n]
-  document.getElementById('drawer-root')?.remove()
+  closeDrawer()
   toast(`Adding ${m.name} to Downloads…`)
   const { queued, elsewhere, missing } = await api(`/api/anime/${m.id}/download-season`, { infoHash: pack.infoHash, trackers: pack.trackers, english: wantsDub(m.id) }, { wait: 300000 })
   if (queued.length) {
@@ -467,4 +541,26 @@ export async function downloadSeason(n) {
     if (missing.length) text += `. No source found for: ${missing.join(', ')}`
     toast(text, 'good')
   } else toast(missing.length ? 'No sources found for the episodes you\'re missing.' : 'Every episode is already on your PC.', missing.length ? 'bad' : 'good')
+}
+
+// Home and Anime tab cards (Continue watching, Up next): a "Filler" on a filler episode. With Skip on for that show the
+// card shows the episode after the filler instead (the one Play starts).
+export async function markFillerCards() {
+  await Promise.all([...document.querySelectorAll('[data-filler-show]:not([data-filler-done])')].map(async (card) => {
+    card.dataset.fillerDone = '1'
+    const id = card.dataset.fillerShow
+    const episode = Number(card.dataset.episode || card.dataset.fillerEpisode)
+    const filler = await fillerOf(id)
+    if (!filler.has(episode) || !card.isConnected) return
+    const line = card.querySelector('.line b')
+    if (skipsFiller(id)) {
+      const real = pastFiller(episode, filler)
+      if (card.dataset.episode) card.dataset.episode = real
+      card.dataset.fillerEpisode = real
+      const badge = card.querySelector('.ep')
+      if (badge && /^Episode \d+$/.test(badge.textContent)) badge.textContent = `Episode ${real}`
+      // Its own name no longer fits; "/ 24" (Up next) stays.
+      if (line) line.innerHTML = line.innerHTML.replace(/^Episode \d+( <span>- [^<]*<\/span>)?/, `Episode ${real}`)
+    } else if (line && !line.querySelector('.filler')) line.insertAdjacentHTML('beforeend', '<i class="filler">Filler</i>')
+  }))
 }

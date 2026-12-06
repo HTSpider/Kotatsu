@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kotatsu's notification icon: a bowl with steam. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M3,11h18c0,4.4 -3.6,8 -8,8h-2c-4.4,0 -8,-3.6 -8,-8z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M8,20h8v1.5h-8z"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round" android:pathData="M9,8c0,-1.2 1,-1.2 1,-2.4M13,8c0,-1.2 1,-1.2 1,-2.4"/>
+</vector>

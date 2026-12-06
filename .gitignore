@@ -1,12 +1,32 @@
 # Installed and built things (npm install and npm run make-app make them again)
 node_modules/
-app/
+/app/
 
 # Your own data: settings, keys, progress, caches
 user-data/
 user-data-test/
 *.log
 
+# JASSUB, bundled by tools/vendor-jassub.cjs after npm install
+renderer/vendor/
+
 # Local add-ons that are kept off GitHub
 server/private.js
 renderer/private.js
+server/private-*.js
+renderer/private-*.js
+
+# The phone app: installed and built things (build-apk.cmd makes them again)
+mobile/node_modules/
+mobile/kotatsu.apk
+mobile/android/local.properties
+mobile/kotatsu-apk.json
+mobile/android/app/libnode/
+mobile/android/app/src/main/jniLibs/
+mobile/android/app/wireproxy-version.txt
+mobile/.tools/
+mobile/android/app/src/main/assets/kotatsu/
+mobile/android/app/.cxx/
+mobile/kotatsu.keystore
+mobile/keystore.properties
+dist/

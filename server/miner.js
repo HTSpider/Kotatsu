@@ -1,6 +1,18 @@
 // Talks to Anki Card Miner the same way its Seanime plugin does: the same port and the same messages.
 // /status every second while something plays, /save when Save line is pressed, /japanese for Japanese subtitles.
-const MINER = 'http://127.0.0.1:8770'
+import fs from 'node:fs'
+import path from 'node:path'
+import { app } from 'electron'
+import * as player from './player.js'
+
+// (KOTATSU_MINER points test runs somewhere else, so they never save into the real one.)
+const MINER = process.env.KOTATSU_MINER || 'http://127.0.0.1:8770'
+// Lines saved while Anki Card Miner is closed wait in this folder; it adds them the next time it opens.
+// (Test copies of Kotatsu keep theirs to themselves.)
+const QUEUE = process.env.ANKI_CARD_MINER_QUEUE
+  || (process.env.KOTATSU_SHOTS || process.env.KOTATSU_NO_WINDOW || !process.env.LOCALAPPDATA
+    ? path.join(app.getPath('userData'), 'miner-queue')
+    : path.join(process.env.LOCALAPPDATA, 'AnkiCardMiner', 'queue'))
 
 async function post(route, body, timeout = 5000) {
   const response = await fetch(MINER + route, {
@@ -52,7 +64,81 @@ export async function saveLine(payload) {
     await post('/save', payload)
     return { ok: true }
   } catch {
-    return { error: "Anki Card Miner isn't open." }
+    return { error: "Anki Card Miner isn't open.", closed: true }
+  }
+}
+
+// The same choice of line Anki Card Miner makes: the one showing now (the newest, if a sign overlaps it), or the one
+// that ended in the last 2.5 seconds.
+export function lineAt(cues, t, grace = 2.5) {
+  const showing = cues.filter((c) => c.start <= t && t <= c.end)
+  if (showing.length) return showing.reduce((a, b) => (b.start > a.start ? b : a))
+  const ended = cues.filter((c) => c.end < t && t <= c.end + grace)
+  return ended.length ? ended.reduce((a, b) => (b.end > a.end ? b : a)) : null
+}
+function linesBetween(cues, start, end) {
+  const texts = cues.filter((c) => c.start < end && c.end > start && Math.min(end, c.end) - Math.max(start, c.start) >= 0.2).map((c) => c.text.replace(/\n/g, ' '))
+  return [...new Set(texts)].join(' ')
+}
+
+function putInQueue(name, data) {
+  fs.mkdirSync(QUEUE, { recursive: true })
+  // Written under another name first, so Anki Card Miner never reads half a file.
+  fs.writeFileSync(path.join(QUEUE, `${name}.tmp`), JSON.stringify(data))
+  fs.renameSync(path.join(QUEUE, `${name}.tmp`), path.join(QUEUE, `${name}.json`))
+}
+
+// Anki Card Miner isn't open: Kotatsu cuts a short clip of the line itself and keeps it, with the lines around it, for
+// Anki Card Miner to turn into a saved line when it next opens (the video may be gone by then).
+const queued = new Set()
+export async function queueLine(job, payload, input, info) {
+  const ja = job.cues?.ja || []
+  const en = job.cues?.en || []
+  if (!ja.length) return { error: 'No Japanese subtitles found for this episode.' }
+  const cue = lineAt(ja, payload.currentTime)
+  if (!cue) return { error: "Nobody is talking right now, so there's no line to save." }
+  const sentence = cue.text.replace(/\n/g, '')
+  const mark = `${payload.title}|${payload.episode}|${cue.start.toFixed(2)}`
+  if (queued.has(mark)) return { error: `Already saved: ${sentence}` }
+  queued.add(mark)
+  try {
+    const at = ja.indexOf(cue)
+    // 20 seconds either side, so Previous / Next line still work later (the episode may be gone by then).
+    const clipStart = Math.max(cue.start - 20, 0)
+    const length = Math.min(cue.end + 20 - clipStart, 120)
+    const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    fs.mkdirSync(QUEUE, { recursive: true })
+    const japaneseTrack = (info?.audio || []).find((a) => /^(jpn|ja|jp)$/.test(a.language))
+    const audio = info?.audio?.length ? (japaneseTrack || info.audio[0]).n : null
+    if (!await player.cutClip(input, clipStart, length, audio, path.join(QUEUE, `${name}.mkv`))) {
+      queued.delete(mark)
+      return { error: "Couldn't keep the line for Anki Card Miner." }
+    }
+    putInQueue(name, {
+      kind: 'line', clip: `${name}.mkv`,
+      cue: { start: cue.start - clipStart, end: cue.end - clipStart, text: cue.text },
+      previousEnd: at > 0 ? ja[at - 1].end - clipStart : null,
+      nextStart: at + 1 < ja.length ? ja[at + 1].start - clipStart : null,
+      english: linesBetween(en, cue.start, cue.end),
+      japanese: ja, englishLines: en,
+      video: payload.path || payload.streamUrl || null, start: cue.start,
+      title: payload.title, episode: payload.episode, mediaId: payload.mediaId, savedAt: payload.savedAt || Date.now(),
+      clipFrom: clipStart, clipLength: length,
+    })
+    return { ok: true, waiting: true, sentence }
+  } catch (error) {
+    queued.delete(mark)
+    return { error: `Couldn't keep the line for Anki Card Miner: ${error.message}` }
+  }
+}
+
+// A speech bubble saved in the manga reader while Anki Card Miner is closed.
+export function queueManga(payload) {
+  try {
+    putInQueue(`${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, { kind: 'manga', ...payload, savedAt: Date.now() })
+    return { waiting: true, sentence: String(payload.text || '').replace(/\n/g, '') }
+  } catch (error) {
+    return { error: `Couldn't keep the bubble for Anki Card Miner: ${error.message}` }
   }
 }
 
@@ -69,7 +155,7 @@ export async function manga(payload) {
   try {
     return await post('/manga', payload, 15000)
   } catch {
-    return { error: "Anki Card Miner isn't open." }
+    return { error: "Anki Card Miner isn't open.", closed: true }
   }
 }
 

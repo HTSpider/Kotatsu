@@ -3,6 +3,8 @@ import { openPlayer } from './player.js'
 import * as anime from './anime.js'
 import * as manga from './manga.js'
 import { icons } from './icons.js'
+import { isPhone } from './phone.js'
+import { closeDrawer, watchBanner } from './motion.js'
 
 const page = document.getElementById('page')
 
@@ -77,10 +79,39 @@ const pageButton = (p) => `<a class="forget to-page" href="${pageOf(p)}" aria-la
 // The × that takes something out of Continue watching (shown on hover).
 const forgetButton = (p) => `<button class="forget" data-action="forget" data-id="${esc(p.id)}" data-name="${esc(p.name)}" aria-label="Remove ${esc(p.name)} from Continue watching" title="Remove from Continue watching">${icons.close}</button>`
 
-function posterCard(item, { tag, sub, pct, removable } = {}) {
+// Movies you've seen (your Letterboxd, finished in Kotatsu, or marked here) carry the eye; it's also the button that
+// marks one seen or not seen (on hover; a long press on the phone).
+const seenLabel = (on) => (on ? 'Mark as not seen' : 'Mark as seen')
+const seenId = (item) => (item.type === 'anime' ? `al${item.id}` : item.type === 'manga' ? `mg${item.id}` : item.id)
+const seenButton = (item) => `<button class="seen-toggle" data-action="seen" data-id="${esc(seenId(item))}" data-seen="${Boolean(item.seen)}" aria-pressed="${Boolean(item.seen)}" aria-label="${seenLabel(item.seen)}: ${esc(item.name)}" title="${seenLabel(item.seen)}">${icons.seen}</button>`
+
+// Planning: movies and shows you want to watch later. The bookmark on a poster (on hover, like the eye) or on a
+// title page adds one; it sits in the Planning row on Home and Film & TV until you start it or mark it seen.
+const planned = new Set()
+let plannedReady = null
+export const loadPlanned = () => (plannedReady = api('/api/planning').then((list) => {
+  planned.clear()
+  for (const m of list) planned.add(m.id)
+  return list
+}).catch(() => []))
+const isScreen = (item) => item.type === 'movie' || item.type === 'series'
+const planLabel = (on) => (on ? 'Remove from Planning' : 'Add to Planning')
+const planItem = (m) => esc(JSON.stringify({ id: m.id, type: m.type, name: m.name, poster: m.poster, background: m.background, logo: m.logo, year: m.year }))
+const planButton = (item) => (isScreen(item) && !item.seen ? `<button class="plan-toggle" data-action="plan" data-id="${esc(item.id)}" data-item="${planItem(item)}" aria-pressed="${planned.has(item.id)}" aria-label="${planLabel(planned.has(item.id))}: ${esc(item.name)}" title="${planLabel(planned.has(item.id))}">${icons.plan}</button>` : '')
+const planBig = (m) => `<button class="btn plan-btn" data-action="plan" data-id="${esc(m.id)}" data-item="${planItem(m)}" aria-pressed="${planned.has(m.id)}" title="${planLabel(planned.has(m.id))}">${icons.plan}<span>${planned.has(m.id) ? 'In Planning' : 'Add to Planning'}</span></button>`
+
+// Any card with the eye around it (movies and shows everywhere; anime and manga in Recommended).
+const seenCard = (item, card) => `<div class="removable seenable${item.seen ? ' is-seen' : ''}${planned.has(item.id) ? ' is-planned' : ''}">${card}${seenButton(item)}${planButton(item)}</div>`
+
+// The Planning row (Home has anime from your AniList Planning list in it too), newest first.
+const planningRow = (items) => (items.length ? `<section class="section"><div class="section-head"><h2>Planning <span class="count">${items.length}</span></h2></div>
+  <div class="posters">${items.map((m) => (m.type === 'anime' ? anime.animeCard(m, { sub: m.year }) : posterCard(m, { sub: m.year }))).join('')}</div></section>` : '')
+
+function posterCard(item, { tag, sub, pct, removable, plain } = {}) {
   const href = item.type === 'anime' ? `#/anime/${item.anilistId || String(item.id).replace(/^al/, '')}`
     : item.type === 'manga' ? `#/manga/${item.anilistId || String(item.id).replace(/^mg/, '')}` : `#/title/${item.type}/${item.id}`
   if (removable) return `<div class="removable">${posterCard(item, { tag, sub, pct })}${forgetButton(item)}</div>`
+  if ((item.type === 'movie' || item.type === 'series') && !plain) return seenCard(item, posterCard(item, { tag, sub, pct, plain: true }))
   return `<a class="poster" href="${href}">
     <div class="art" ${bg(item.poster)}>
       <div class="play"><span>${icons.play}</span></div>
@@ -96,11 +127,13 @@ function posterCard(item, { tag, sub, pct, removable } = {}) {
 const kindTag = (type) => ({ series: 'Show', anime: 'Anime', manga: 'Manga' }[type] || 'Movie')
 
 export function resumeCard(p) {
-  const line = p.type === 'movie' ? `<b>Movie <span>- ${esc(p.name)}</span></b>`
+  const line = p.type === 'movie' ? '<b>Movie</b>'
     : p.type === 'manga' ? `<b>Chapter ${p.episode}</b>` : p.type === 'manga-raw' ? `<b>Volume ${p.episode} <span>- Japanese</span></b>`
     : `<b>Episode ${p.episode} <span>- ${esc(p.episodeName || p.name)}</span></b>`
   const badge = p.type === 'series' ? episodeLabel(p.season, p.episode) : p.type === 'anime' ? `Episode ${p.episode}` : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `第${p.episode}巻` : ''
-  return `<div class="removable"><a class="resume" href="#" data-action="resume" data-id="${esc(p.id)}">
+  // Anime episodes get "Filler" on them (or, with Skip on for the show, the episode after) once the list is in.
+  const filler = p.type === 'anime' ? ` data-filler-show="${esc(p.anilistId || String(p.id).replace(/^al/, ''))}" data-filler-episode="${p.episode}"` : ''
+  return `<div class="removable"><a class="resume" href="#" data-action="resume" data-id="${esc(p.id)}"${filler}>
     <div class="shot" ${bg(p.background || p.poster)}>
       ${badge ? `<span class="ep">${badge}</span>` : ''}
       <div class="play"><span>${icons.play}</span></div>
@@ -151,7 +184,7 @@ function heroWords(s) {
     ${s.button ? `<div class="buttons">${s.button}</div>` : ''}`
 }
 
-function showSlide(n) {
+function showSlide(n, swiped = false) {
   const el = document.getElementById('hero')
   if (!el || !current.slides?.length) return
   current.slide = (n + current.slides.length) % current.slides.length
@@ -165,12 +198,14 @@ function showSlide(n) {
     words.innerHTML = heroWords(current.slides[current.slide])
     words.style.animation = 'none'
     void words.offsetWidth
-    words.style.animation = 'rise .45s ease-out both'
+    // Swiped: motion.js slides the new words in from the side instead of rising.
+    if (!swiped) words.style.animation = 'rise .45s ease-out both'
   }
 }
 setInterval(() => {
   if (current.slides?.length > 1 && !document.getElementById('player-root').innerHTML) showSlide(current.slide + 1)
 }, 9000)
+watchBanner((step) => showSlide(current.slide + step, true), () => current.slides?.length || 0)
 
 const skeleton = `<div class="skeleton skeleton-hero"></div><div class="content">
   <div class="skeleton skeleton-line"></div>
@@ -181,8 +216,64 @@ export const unfinished = (list) => list
   .filter((p) => (!p.finished && (String(p.type).startsWith('manga') ? p.position >= 1 : p.position > 5)) || (p.finished && p.next))
   .map((p) => (p.finished ? { ...p, ...p.next, position: 0, upNext: true } : p))
 
-const popularSlides = (movies, shows) => [...movies.slice(0, 3), ...shows.slice(0, 2)].filter((m) => m.background).map((m) => ({
-  over: 'Popular right now', title: m.name, background: m.background, logo: m.logo, score: m.rating,
+// Popular rows and banners leave out movies and shows you've seen (search still finds them, last; Continue watching shows a
+// rewatch as usual, since it comes from where you are, not from what you've seen).
+const unseen = (list) => list.filter((m) => !m.seen)
+// Recommended for you (server/recs.js): kinds -> { kind: [cards] }; a page shows nothing until there are picks.
+export async function recommended(kinds) {
+  const lists = await Promise.all(kinds.map((k) => api(`/api/recommended?kind=${k}`).catch(() => [])))
+  return Object.fromEntries(kinds.map((k, i) => [k, lists[i]]))
+}
+// Because you watched X, genre rows and genre chips for Film & TV, Anime or Manga (/api/discover). Each tab's own.
+// (Looked up when drawn: the genre lists are further down.) The same genres as the search filter.
+const genreChips = (tab) => (tab === 'film' ? SCREEN_GENRES : ANIME_GENRES)
+const DISCOVER_TAB = { film: 'movies', anime: 'anime', manga: 'manga' }
+// The page never waits for these: discoverRows gives two empty boxes at once (top and genres) and fills them when the
+// rows arrive (the very first time they're still being worked out, so it asks again every few seconds for a while).
+export function discoverRows(tab) {
+  const id = `discover-${tab}-${Date.now()}`
+  const fill = (d) => {
+    for (const part of ['top', 'genres']) {
+      const box = document.getElementById(`${id}-${part}`)
+      if (!box) return false
+      box.outerHTML = discoverHtml(tab, d, part)
+    }
+    makeCarousels(document.getElementById('page'))
+    return true
+  }
+  const ask = (left) => api(`/api/discover?tab=${tab}`).then((d) => {
+    if (d?.pending && left > 0) return setTimeout(() => ask(left - 1), 4000)
+    if (d && !fill(d) && left > 0) setTimeout(() => ask(left - 1), 300) // the page isn't drawn yet
+  }).catch(() => {})
+  setTimeout(() => ask(15), 0)
+  return { boxes: true, id }
+}
+// part 'top': Because you watched X and New this year (under Recommended); 'genres': the chips and genre rows (lower down).
+export function discoverHtml(tab, d, part) {
+  if (!d) return ''
+  if (d.boxes) return `<div id="${d.id}-${part}"></div>`
+  const page = DISCOVER_TAB[tab]
+  const watched = tab === 'manga' ? 'read' : 'watched'
+  const row = (title, items, more = '') => recommendedRow(title, items, more)
+  let html = ''
+  if (part === 'top') {
+    for (const b of d.because) html += row(`Because you ${watched} <span class="because-name">${esc(b.name)}</span>`, b.list)
+    for (const x of d.extra) html += row(esc(x.title), x.list, x.more)
+    return html
+  }
+  html += `<section class="section"><div class="section-head"><h2>Genres</h2></div><div class="genre-chips">${genreChips(tab).map(([g]) => `<a class="pill" href="#/${page}?genre=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}</div></section>`
+  for (const g of d.genres) html += row(esc(g.genre), g.list, `#/${page}?genre=${encodeURIComponent(g.genre)}${tab === 'film' ? '' : '&sort=POPULARITY_DESC'}`)
+  return html
+}
+
+export const recommendedRow = (title, items, more = '') => (items.length
+  ? `<section class="section"><div class="section-head"><h2>${title}</h2>${more ? `<a class="see-all" href="${more}">See all</a>` : ''}</div><div class="posters">${items.map((m) => (m.type === 'anime' ? seenCard(m, anime.animeCard(m, { sub: m.year }))
+    : m.type === 'manga' ? seenCard(m, manga.mangaCard(m, { sub: m.year })) : posterCard(m, { sub: m.year }))).join('')}</div></section>`
+  : '')
+
+
+const popularSlides = (movies, shows) => [...unseen(movies).slice(0, 3), ...unseen(shows).slice(0, 2)].filter((m) => m.background).map((m) => ({
+  over: 'Popular this week', title: m.name, background: m.background, logo: m.logo, score: m.rating,
   chips: [m.year, ...m.genres.slice(0, 2)].filter(Boolean), blurb: m.description,
   button: `<a class="btn primary" href="#/title/${m.type}/${m.id}">${icons.play}Watch</a>`,
 }))
@@ -208,11 +299,14 @@ const SCREEN_GENRES = named(['Action', 'Adventure', 'Animation', 'Biography', 'C
 const SHARED_GENRES = named(['Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mystery', 'Romance', 'Sci-Fi', 'Thriller'])
 const LIST_STATUS = [['RELEASING', 'Airing'], ['FINISHED', 'Finished'], ['NOT_YET_RELEASED', 'Upcoming'], ['HIATUS', 'On hiatus'], ['CANCELLED', 'Cancelled']]
 const ANILIST_SORT = [['POPULARITY_DESC', 'Most popular'], ['SCORE_DESC', 'Top rated'], ['TRENDING_DESC', 'Trending'], ['START_DATE_DESC', 'Newest'], ['START_DATE', 'Oldest'], ['TITLE_ROMAJI', 'A to Z']]
+// Home and Movies & Shows order every row themselves (AniList's own orders are on Anime and Manga).
+const SCREEN_SORT = [['rating', 'Top rated'], ['newest', 'Newest'], ['oldest', 'Oldest']]
 const FILTERS = {
   home: [
     { key: 'kind', label: 'Everything', options: [['anime', 'Anime'], ['manga', 'Manga'], ['movies', 'Movies'], ['shows', 'Shows']] },
     { key: 'genre', label: 'Genre', options: SHARED_GENRES },
     { key: 'year', label: 'Year', options: YEARS },
+    { key: 'sort', label: 'Order', options: SCREEN_SORT },
   ],
   anime: [
     { key: 'genre', label: 'Genre', options: ANIME_GENRES },
@@ -231,10 +325,10 @@ const FILTERS = {
     { key: 'sort', label: 'Order', options: ANILIST_SORT },
   ],
   movies: [
-    { key: 'kind', label: 'Movies and shows', options: [['movies', 'Movies'], ['shows', 'Shows']] },
+    { key: 'kind', label: 'Type', options: [['movies', 'Movies'], ['shows', 'Shows']] },
     { key: 'genre', label: 'Genre', options: SCREEN_GENRES },
     { key: 'year', label: 'Year', options: YEARS },
-    { key: 'sort', label: 'Order', options: [['rating', 'Top rated'], ['newest', 'Newest']] },
+    { key: 'sort', label: 'Order', options: SCREEN_SORT },
   ],
 }
 const filtersFor = (tab) => (extraTabs[tab] ? extraTabs[tab].filters?.() || [] : FILTERS[tab] || [])
@@ -277,8 +371,8 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   const pick = (keys) => keys.filter((k) => params.get(k)).map((k) => `&${k}=${encodeURIComponent(params.get(k))}`).join('')
   const none = Promise.resolve([])
   let [animeFound, mangaFound, movies, shows] = await Promise.all([
-    want('anime') ? api(`/api/anime/browse?search=${enc}${pick(['genre', 'year', 'season', 'format', 'status', 'sort'])}`).catch(() => []) : none,
-    want('manga') ? api(`/api/manga/browse?search=${enc}${pick(['genre', 'year', 'format', 'country', 'status', 'sort'])}`).catch(() => []) : none,
+    want('anime') ? api(`/api/anime/browse?search=${enc}${pick(['genre', 'year', 'season', 'format', 'status', ...(tab === 'home' ? [] : ['sort'])])}`).catch(() => []) : none,
+    want('manga') ? api(`/api/manga/browse?search=${enc}${pick(['genre', 'year', 'format', 'country', 'status', ...(tab === 'home' ? [] : ['sort'])])}`).catch(() => []) : none,
     want('movie') ? api(`/api/catalog?type=movie&search=${enc}${pick(['genre', 'year', 'sort'])}`).catch(() => []) : none,
     want('series') ? api(`/api/catalog?type=series&search=${enc}${pick(['genre', 'year', 'sort'])}`).catch(() => []) : none,
   ])
@@ -327,8 +421,17 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   movies = movies.filter((m) => !sameAsAnime(m))
   shows = shows.filter((m) => !sameAsAnime(m))
   animeFound = animeFound.filter((m) => !m.catalogue || !sameAsAnime(m))
-  // Oldest first, unless an order was picked in the filters (then it's kept as it came).
-  const byYear = (list) => (params.get('sort') ? list : [...list].sort((a, b) => (yearOf(a.year) || 9999) - (yearOf(b.year) || 9999)))
+  // Top rated / Newest / Oldest (Home and Movies & Shows) orders every row; ratings on one scale (AniList's are out of
+  // 100, IMDb's out of 10). Otherwise anime and manga are oldest first, unless AniList's own order was picked.
+  const rate = (m) => (m.score != null ? m.score / 10 : Number(m.rating) || 0)
+  const ORDER = {
+    rating: (a, b) => rate(b) - rate(a),
+    newest: (a, b) => yearOf(b.year) - yearOf(a.year),
+    oldest: (a, b) => (yearOf(a.year) || 9999) - (yearOf(b.year) || 9999),
+  }
+  const order = ORDER[params.get('sort')]
+  const byYear = (list) => (order ? [...list].sort(order) : params.get('sort') ? list : [...list].sort(ORDER.oldest))
+  if (order) { movies = [...movies].sort(order); shows = [...shows].sort(order) }
   const kinds = (list, groups) => groups.map(([title, formats]) => [title, byYear(list.filter((m) => formats.includes(m.format || 'OTHER')))])
   const animeSub = (m) => [m.year, m.format === 'MOVIE' || !m.episodes ? '' : `${m.episodes} episode${m.episodes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
   const mangaSub = (m) => [m.year, m.chapters ? `${m.chapters} chapters` : ''].filter(Boolean).join(' · ')
@@ -346,15 +449,53 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
 
 // ----- Pages -----
 
+// Settings › Trakt: add your Trakt app, sign in with a code, then it runs by itself.
+function traktSection(t) {
+  let body
+  if (!t.app) {
+    body = `<div class="setting"><div class="label" style="flex:1 1 420px"><b>Send the movies and episodes you finish to Trakt</b>
+        <span>Trakt needs an app of your own (free): on trakt.tv, Settings › Your API Apps › New Application. Any name; Redirect URI:
+        <code>urn:ietf:wg:oauth:2.0:oob</code>. Then paste its Client ID and Client Secret here. Movies you've watched on Trakt count as seen too.</span></div>
+        <div class="buttons"><button class="btn small" data-action="external" data-url="https://trakt.tv/oauth/applications/new">Make the app</button>
+        <input class="field" name="trakt-id" placeholder="Client ID" aria-label="Trakt Client ID">
+        <input class="field" name="trakt-secret" placeholder="Client Secret" aria-label="Trakt Client Secret" type="password">
+        <button class="btn small primary" data-action="trakt-app">Connect</button></div></div>`
+  } else if (t.login) {
+    body = `<div class="setting"><div class="label" style="flex:1 1 420px"><b>On trakt.tv/activate, type <span class="trakt-code">${esc(t.login.code)}</span></b>
+        <span>Kotatsu is let in as soon as you've done it (this page updates by itself).</span></div>
+        <div class="buttons"><button class="btn small primary" data-action="external" data-url="${esc(t.login.url || 'https://trakt.tv/activate')}">Open trakt.tv/activate</button></div></div>`
+  } else if (!t.connected) {
+    body = `<div class="setting"><div class="label" style="flex:1 1 420px"><b>Your Trakt app is added</b><span>Sign in to start sending what you watch.</span></div>
+        <div class="buttons"><button class="btn small primary" data-action="trakt-login">Sign in</button></div></div>`
+  } else {
+    body = `<div class="setting"><div class="label" style="flex:1 1 420px"><b>Movies and episodes you finish go to ${t.user ? `${esc(t.user)}'s` : 'your'} Trakt</b>
+        <span>${t.problem ? esc(t.problem) : `${t.sent} sent so far · ${t.seenFilms} watched movies from Trakt count as seen`}</span></div>
+        <div class="buttons"><button class="btn small" data-action="trakt-sync">Send now</button><button class="btn small" data-action="trakt-signout">Sign out</button></div></div>`
+  }
+  return `<section class="section"><div class="section-head"><h2>Trakt</h2></div>${body}</section>`
+}
+// While a Trakt code is showing: Settings is drawn again once you've typed it (or it ran out).
+let traktWaiting = null
+function waitForTrakt() {
+  clearInterval(traktWaiting)
+  traktWaiting = setInterval(async () => {
+    const t = await api('/api/trakt').catch(() => null)
+    if (!t || t.login) return
+    clearInterval(traktWaiting)
+    if (location.hash.startsWith('#/settings')) show()
+    if (t.connected) toast('Signed in to Trakt', 'good')
+  }, 3000)
+}
+
 const pages = {
   async home() {
-    const [progress, movies, shows, popularAnime, animeHome] = await Promise.all([
+    const [progress, movies, shows, popularAnime, animeHome, forYou, plan] = await Promise.all([
       api('/api/progress'), api('/api/catalog?type=movie'), api('/api/catalog?type=series'), api('/api/anime/browse').catch(() => []),
-      api('/api/anime/home').catch(() => null),
+      api('/api/anime/home').catch(() => null), recommended(['anime', 'movies', 'shows']), loadPlanned(),
     ])
     const going = unfinished(progress)
     // AniList shows with a new episode waiting, except ones already in Continue watching.
-    const upNext = anime.waiting(animeHome?.list, animeHome?.hiddenNext).filter((m) => !going.some((p) => p.id === `al${m.id}`))
+    const upNext = anime.waiting(animeHome?.list, animeHome?.hiddenNext, progress).filter((m) => !going.some((p) => p.id === `al${m.id}`))
     // The banner: what you're watching first, then what's popular.
     let html = hero([...continueSlides(going), ...popularSlides(movies, shows)].slice(0, 6))
     html += '<div class="content">'
@@ -364,15 +505,21 @@ const pages = {
     if (watching.length) html += `<section class="section"><div class="section-head"><h2>Continue watching</h2></div>${continueRow(watching)}</section>`
     if (reading.length) html += `<section class="section"><div class="section-head"><h2>Continue reading</h2></div>${continueRow(reading)}</section>`
     if (upNext.length) html += `<section class="section"><div class="section-head"><h2>Up next</h2></div><div class="resume-row">${upNext.slice(0, 6).map((m) => anime.upNextCard(m, animeHome.onDisk)).join('')}</div></section>`
-    if (popularAnime.length) html += `<section class="section"><div class="section-head"><h2>Popular anime</h2></div><div class="posters">${popularAnime.slice(0, 14).map((m) => anime.animeCard(m, { sub: m.year })).join('')}</div></section>`
-    html += `<section class="section"><div class="section-head"><h2>Popular movies</h2></div><div class="posters">${movies.slice(0, 14).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
-    html += `<section class="section"><div class="section-head"><h2>Popular shows</h2></div><div class="posters">${shows.slice(0, 14).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    const animePlan = (animeHome?.list || []).filter((m) => m.list?.status === 'PLANNING').map((m) => ({ ...m, type: 'anime', at: (m.list.updated || 0) * 1000 }))
+    html += planningRow([...plan, ...animePlan].sort((a, b) => b.at - a.at))
+    // Recommended for you: anime, movies and shows taking turns.
+    const mixed = Array.from({ length: 17 }, (_, i) => [forYou.anime[i], forYou.movies[i], forYou.shows[i]]).flat().filter(Boolean)
+    html += recommendedRow('Recommended for you', mixed)
+    if (popularAnime.length) html += `<section class="section"><div class="section-head"><h2>Anime popular this week</h2></div><div class="posters">${popularAnime.map((m) => anime.animeCard(m, { sub: m.year })).join('')}</div></section>`
+    html += `<section class="section"><div class="section-head"><h2>Movies popular this week</h2></div><div class="posters">${unseen(movies).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    html += `<section class="section"><div class="section-head"><h2>Shows popular this week</h2></div><div class="posters">${unseen(shows).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
     return html + '</div>'
   },
 
   async movies() {
-    const [progress, jobs, movies, shows, found] = await Promise.all([
+    const [progress, jobs, movies, shows, found, forYou, plan, discover] = await Promise.all([
       api('/api/progress'), api('/api/jobs'), api('/api/catalog?type=movie'), api('/api/catalog?type=series'), api('/api/local').catch(() => []),
+      recommended(['movies', 'shows']), loadPlanned(), discoverRows('film'),
     ])
     const going = unfinished(progress).filter((p) => p.type === 'movie' || p.type === 'series')
     // One poster per title you've downloaded, even if several episodes are saved.
@@ -381,12 +528,17 @@ const pages = {
     for (const m of found) if (!saved.has(m.id)) saved.set(m.id, m)
     let html = hero([...continueSlides(going), ...popularSlides(movies, shows)].slice(0, 6)) + '<div class="content">'
     html += continueRow(going)
+    html += planningRow(plan)
     if (saved.size) {
       html += `<section class="section"><div class="section-head"><h2>On your PC <span class="count">${saved.size}</span></h2></div>
         <div class="posters">${[...saved.values()].map((m) => posterCard(m, { tag: 'On your PC' })).join('')}</div></section>`
     }
-    html += `<section class="section"><div class="section-head"><h2>Popular movies</h2></div><div class="posters">${movies.map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
-    html += `<section class="section"><div class="section-head"><h2>Popular shows</h2></div><div class="posters">${shows.map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    html += recommendedRow('Recommended movies', forYou.movies)
+    html += recommendedRow('Recommended shows', forYou.shows)
+    html += discoverHtml('film', discover, 'top')
+    html += `<section class="section"><div class="section-head"><h2>Movies popular this week</h2></div><div class="posters">${unseen(movies).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    html += `<section class="section"><div class="section-head"><h2>Shows popular this week</h2></div><div class="posters">${unseen(shows).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    html += discoverHtml('film', discover, 'genres')
     return html + '</div>'
   },
 
@@ -447,6 +599,8 @@ const pages = {
         <button class="btn primary" data-action="play" data-video="${esc(id)}">${icons.play}${resume ? `Resume from ${clock(p.position)}` : 'Play'}</button>
         ${meta.onPC?.includes(id) ? '<span class="btn" aria-disabled="true">On your PC</span>' : `<button class="btn" data-action="download" data-video="${esc(id)}">${icons.download}Download</button>`}
         <button class="btn" data-action="sources" data-video="${esc(id)}">Choose source</button>
+        ${meta.seen ? '' : planBig(meta)}
+        <button class="btn seen-btn" data-action="seen" data-id="${esc(id)}" data-seen="${Boolean(meta.seen)}" aria-pressed="${Boolean(meta.seen)}">${icons.seen}<span>${meta.seen ? 'Seen' : 'Mark as seen'}</span></button>
         <button class="btn" data-action="external" data-url="https://letterboxd.com/imdb/${esc(id)}/">Letterboxd</button>
       </div>`
     } else {
@@ -455,12 +609,13 @@ const pages = {
       const season = Number(params.get('season')) || (p?.season) || seasons[0] || 1
       current.season = season
       html += `<div class="seasons" role="tablist">${seasons.map((s) => `<button role="tab" aria-selected="${s === season}" class="${s === season ? 'on' : ''}" data-action="season" data-season="${s}">Season ${s}</button>`).join('')}</div>`
-      html += `<div class="buttons"><button class="btn small" data-action="download-season" data-season="${season}">${icons.download}Download season ${season}</button></div>`
+      html += `<div class="buttons">${p ? '' : planBig(meta).replace('class="btn ', 'class="btn small ')}<button class="btn small" data-action="download-season" data-season="${season}">${icons.download}Download season ${season}</button></div>`
       const inSeason = meta.episodes.filter((e) => e.season === season)
       html += inSeason.length > 26 ? `<div class="chapter-grid">${inSeason.map((e) => episodeTile(e, p)).join('')}</div>` : `<div class="episodes">${inSeason.map((e) => episodeCard(e, p)).join('')}</div>`
     }
     return html + '</div>'
   },
+
 
   async downloads() {
     const jobs = (await api('/api/jobs')).filter((j) => j.mode === 'download')
@@ -469,9 +624,12 @@ const pages = {
   },
 
   async settings() {
-    const [s, miner, al] = await Promise.all([api('/api/settings'), api('/api/miner'), api('/api/anilist/account')])
+    const s = await api('/api/settings')
+    // The phone app: its own Kotatsu, linked with the one on your PC. PC-only settings are left out.
+    const app = s.phoneApp
+    const [miner, al, phone, pc] = await Promise.all([app ? null : api('/api/miner'), api('/api/anilist/account'), app ? null : api('/api/phone').catch(() => null), app ? api('/api/pc').catch(() => null) : null])
     const folder = (kind, label) => `<div class="setting"><div class="label"><b>${label}</b><span>${esc(s.folders[kind])}</span></div>
-      <button class="btn small" data-action="folder" data-kind="${kind}">Change</button></div>`
+      ${app ? '' : `<button class="btn small" data-action="folder" data-kind="${kind}">Change</button>`}</div>`
     const anilistBox = al.loggedIn
       ? `<div class="setting"><div class="label" style="flex-direction:row;align-items:center;gap:14px">
           ${al.avatar ? `<img src="${esc(al.avatar)}" alt="" style="width:44px;height:44px;border-radius:50%">` : ''}<b>Logged in as ${esc(al.name)}</b></div>
@@ -486,23 +644,40 @@ const pages = {
           <input class="field" name="client-id" inputmode="numeric" placeholder="Client ID" aria-label="AniList Client ID" value="${esc(al.clientId || '')}">
           <button class="btn small primary" data-action="anilist-login-id">Log in</button></div></div>`
     return `<div class="content"><h1 class="page-title">Settings</h1>
+      ${app ? `<section class="section" id="pc-section">${pcSection(pc)}</section>` : ''}
       <section class="section"><div class="section-head"><h2>AniList</h2></div>${anilistBox}</section>
-      <section class="section"><div class="section-head"><h2>Anime on your PC</h2></div>
+      ${app ? '' : `<section class="section"><div class="section-head"><h2>Anime on your PC</h2></div>
         <div class="setting"><div class="label"><b>${al.libraryEpisodes} episode${al.libraryEpisodes === 1 ? '' : 's'} on your PC</b></div>
-          ${al.seanime ? '<button class="btn small" data-action="seanime-import">Bring in episodes from Seanime</button>' : ''}</div></section>
+          ${al.seanime ? '<button class="btn small" data-action="seanime-import">Bring in episodes from Seanime</button>' : ''}</div></section>`}
       <section class="section"><div class="section-head"><h2>Japanese subtitles for anime</h2></div>
         <div class="setting"><div class="label" style="flex:1 1 420px"><b>Japanese subtitles come from Jimaku${s.jimakuKey ? ', using your key' : ''}</b>
           <span>${s.jimakuKey ? 'Anime pages show which episodes have them; every episode gets them in the player.' : 'No key needed. A free Jimaku key is optional: make an account at jimaku.cc and paste the API key from your account page here.'}</span></div>
           <div class="buttons">${s.jimakuKey ? '' : '<button class="btn small" data-action="external" data-url="https://jimaku.cc/login">Open Jimaku</button>'}
           <input class="field" name="jimaku-key" placeholder="${s.jimakuKey ? 'Key saved' : 'Jimaku key'}" aria-label="Jimaku key">
           <button class="btn small primary" data-action="jimaku-save">Save</button></div></div></section>
+      <section class="section"><div class="section-head"><h2>Letterboxd</h2></div>
+        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.letterboxd?.user ? `Movies you've seen come from ${esc(s.letterboxd.user)}'s Letterboxd` : 'Add your Letterboxd name to mark the movies you\'ve seen'}</b>
+          <span>${s.letterboxd?.problem ? esc(s.letterboxd.problem) : `${s.letterboxd?.films || 0} films`}</span></div>
+          <div class="buttons"><input class="field" name="letterboxd" placeholder="${s.letterboxd?.user ? 'Letterboxd name saved' : 'Letterboxd name'}" aria-label="Letterboxd name">
+          <button class="btn small primary" data-action="letterboxd-save">Save</button></div></div>
+        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.letterboxd?.exported ? 'Your Letterboxd export is in' : 'Bring in every film you\'ve logged'}</b>
+          <span>On Letterboxd: Settings › Data › Export your data. Kotatsu picks the file up from Downloads by itself, or add it here.</span></div>
+          <div class="buttons"><button class="btn small" data-action="external" data-url="https://letterboxd.com/settings/data/">Open Letterboxd</button>
+          <button class="btn small" data-action="letterboxd-file">Add export</button><input type="file" name="letterboxd-file" accept=".zip,.csv" hidden></div></div></section>
+      ${traktSection(s.trakt || {})}
+      <section class="section"><div class="section-head"><h2>Recommended movies and shows</h2></div>
+        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.tmdbKey ? 'Recommended movies and shows are on' : 'Add a free TMDB key for recommended movies and shows'}</b>
+          ${s.tmdbKey ? '' : '<span>Make an account at themoviedb.org, then Settings › API › create an API key, and paste it here. Recommended anime and manga come from your AniList and need nothing.</span>'}</div>
+          <div class="buttons">${s.tmdbKey ? '' : '<button class="btn small" data-action="external" data-url="https://www.themoviedb.org/settings/api">Get a key</button>'}
+          <input class="field" name="tmdb-key" placeholder="${s.tmdbKey ? 'Key saved' : 'TMDB key'}" aria-label="TMDB key">
+          <button class="btn small primary" data-action="tmdb-save">Save</button></div></div></section>
       <section class="section"><div class="section-head"><h2>Metacritic scores</h2></div>
         <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.omdbKey ? 'Metacritic scores are on' : 'Add a free OMDb key to show Metacritic scores'}</b>
           ${s.omdbKey ? '' : '<span>Get one at omdbapi.com (free, sent by email), then paste it here.</span>'}</div>
           <div class="buttons">${s.omdbKey ? '' : '<button class="btn small" data-action="external" data-url="https://www.omdbapi.com/apikey.aspx">Get a key</button>'}
           <input class="field" name="omdb-key" placeholder="${s.omdbKey ? 'Key saved' : 'OMDb key'}" aria-label="OMDb key">
           <button class="btn small primary" data-action="omdb-save">Save</button></div></div></section>
-      <section class="section"><div class="section-head"><h2>Download folders</h2></div>
+      <section class="section"><div class="section-head"><h2>${app ? 'Downloads on this phone' : 'Download folders'}</h2></div>
         ${folder('anime', 'Anime')}${folder('movies', 'Movies &amp; Shows')}${folder('manga', 'Manga')}</section>
       <section class="section"><div class="section-head"><h2>Quality</h2></div>
         <div class="setting"><div class="label"><b>What Play picks</b></div>
@@ -511,7 +686,7 @@ const pages = {
       <section class="section"><div class="section-head"><h2>Torrents</h2></div>
         <div class="setting"><div class="label"><b>Keep sharing finished downloads</b></div>
           <button class="switch" role="switch" aria-label="Keep sharing finished downloads" aria-checked="${s.keepSeeding}" data-action="seeding"></button></div></section>
-      <section class="section"><div class="section-head"><h2>Discord</h2></div>
+      ${app ? '' : `<section class="section"><div class="section-head"><h2>Discord</h2></div>
         <div class="setting"><div class="label"><b>Show what you're watching or reading on Discord</b>
           <span>${s.discord.appId ? (s.discord.on ? '<span id="discord-state">Checking Discord…</span>' : 'Off. Turn it on with the Discord button in the side bar.') : 'Set up once below, then use the Discord button in the side bar to turn it on or off.'}</span></div></div>
         <div class="setting" id="discord-app"><div class="label" style="flex:1 1 420px">
@@ -519,17 +694,71 @@ const pages = {
           <span>On Discord's developer site: New Application, name it Kotatsu, then copy the Application ID from General Information and paste it here.</span></div>
           <div class="buttons"><button class="btn small" data-action="external" data-url="https://discord.com/developers/applications">Open Discord developers</button>
           <input class="field" name="discord-app" inputmode="numeric" placeholder="Application ID" aria-label="Discord Application ID" value="${esc(s.discord.appId)}">
-          <button class="btn small primary" data-action="discord-save">Save</button></div></div></section>
+          <button class="btn small primary" data-action="discord-save">Save</button></div></div></section>`}
       <section class="section"><div class="section-head"><h2>Storage</h2></div>
-        <div class="setting"><div class="label"><b>After you finish a download</b><span>Everything you finish goes to the Recycle Bin, downloaded or from your own folders: episodes and movies when you close the player, chapters when you move on to the next one, Japanese volumes after their last chapter.</span></div>
+        <div class="setting"><div class="label"><b>After you finish a download</b><span>${app ? 'Everything you finish on this phone is deleted: episodes and movies when you close the player, chapters when you move on to the next one, Japanese volumes after their last chapter.' : 'Everything you finish goes to the Recycle Bin, downloaded or from your own folders: episodes and movies when you close the player, chapters when you move on to the next one, Japanese volumes after their last chapter.'}</span></div>
           <div class="seasons" role="radiogroup" aria-label="After you finish a download">${[['keep', 'Keep it'], ['delete', 'Delete it']].map(([v, label]) =>
             `<button role="radio" aria-checked="${s.afterFinish === v}" class="${s.afterFinish === v ? 'on' : ''}" data-action="after-finish" data-v="${v}">${label}</button>`).join('')}</div></div>
         <div class="setting"><div class="label"><b>Cache</b><span id="cache-size">Working it out…</span></div>
           <button class="btn small" data-action="clear-cache">Clear cache</button></div></section>
-      <section class="section"><div class="section-head"><h2>Anki Card Miner</h2></div>
-        <div class="setting"><div class="label"><b><span class="dot ${miner.connected ? 'on' : ''}"></span>${miner.connected ? 'Connected' : 'Not open'}</b></div></div></section>
+      ${app ? '' : `<section class="section"><div class="section-head"><h2>Anki Card Miner</h2></div>
+        <div class="setting"><div class="label"><b><span class="dot ${miner.connected ? 'on' : ''}"></span>${miner.connected ? 'Connected' : 'Not open'}</b></div></div></section>`}
+      ${isPhone ? '' : `<section class="section" id="running-section">${runningSection(s)}</section>`}
+      ${phone && !isPhone ? `<section class="section" id="phone-section">${phoneSection(phone)}</section>` : ''}
+      ${app ? '' : `<section class="section" id="cloud-section">${cloudSection(s.cloud)}</section>`}
     </div>`
   },
+}
+
+// Settings › Your PC (the phone app): link with Kotatsu on your PC, and how it's going.
+function pcSection(p) {
+  if (!p) return ''
+  const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return !t ? 'not yet' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago` }
+  const waiting = p.lines + p.bubbles
+  const appUpdate = p.update?.apk?.versionCode && window.KotatsuPhone?.appVersion && p.update.apk.versionCode > window.KotatsuPhone.appVersion()
+  return `<div class="section-head"><h2>Your PC</h2></div>
+    ${p.linked ? `<div class="setting"><div class="label"><b>Linked with Kotatsu on your PC</b>
+        <span>${p.cloud ? `Synced through your cloud, so it keeps up even when your PC is off · last swapped ${ago(p.lastSync)}` : `last swapped ${ago(p.lastSync)}`}${waiting ? ` · ${waiting} saved line${waiting === 1 ? '' : 's'} waiting for your PC` : ''}</span>
+        <span>Your PC on Wi-Fi (${esc(p.address)}): last reached ${ago(p.lanSync ?? p.lastSync)}</span>${p.problem ? `<span>${esc(p.problem)}</span>` : ''}</div>
+        <div class="buttons"><button class="btn small" data-action="pc-sync">Sync now</button><button class="btn small" data-action="pc-unlink">Unlink</button></div></div>
+      ${p.update?.ready ? '<div class="setting"><div class="label"><b>A newer Kotatsu came from your PC</b><span>It switches over by itself next time you leave the app.</span></div></div>' : ''}
+      ${appUpdate ? `<div class="setting"><div class="label"><b>Your PC has a newer version of this app</b></div><button class="btn small primary" data-action="pc-app-update" data-pc="http://${esc(p.address)}">Update the app</button></div>` : ''}`
+    : `<div class="setting"><div class="label" style="flex:1 1 100%"><b>Link with Kotatsu on your PC</b>
+        <span>Then the two swap where you are in everything whenever this phone is on your home Wi-Fi, this phone uses your PC's logins, lines and bubbles you save go to your PC's Anki Card Miner, and Kotatsu updates itself from your PC. On your PC: Settings › Phone, switch it on.</span></div>
+        <div class="buttons"><button class="btn small primary" data-action="pc-scan">Scan the code</button></div>
+        <div class="buttons"><input class="field" name="pc-address" inputmode="url" placeholder="Address, like 192.168.1.20:8787" aria-label="Your PC's address"><input class="field" name="pc-digits" inputmode="numeric" maxlength="6" placeholder="6-digit code" aria-label="6-digit code"><button class="btn small" data-action="pc-link">Link</button></div></div>`}`
+}
+
+// Settings › Cloud sync (PC): the mailbox in your own Supabase that keeps the phone and this PC in step, even when only
+// one of them is on. Set up by itself when Kaizen's Supabase is found; otherwise from here.
+function cloudSection(c) {
+  const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return !t ? 'not yet' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago` }
+  return `<div class="section-head"><h2>Cloud sync</h2></div>
+    ${c?.on ? `<div class="setting"><div class="label"><b>On, through your Supabase</b><span>Encrypted, with a key only your devices have. Your phone and this PC stay in step even when only one of them is on · last ${ago(c.lastOk)}${c.problem ? ` · ${esc(c.problem)}` : ''}</span></div></div>`
+    : `<div class="setting"><div class="label" style="flex:1 1 100%"><b>Off</b><span>Paste your Supabase Project URL and publishable key (the project needs Kaizen's kaizen_sync table).</span></div>
+        <div class="buttons"><input class="field" name="cloud-url" placeholder="Project URL" aria-label="Supabase Project URL"><input class="field" name="cloud-key" placeholder="Publishable key" aria-label="Supabase publishable key"><button class="btn small primary" data-action="cloud-save">Save</button></div></div>`}`
+}
+
+// Settings › When you close Kotatsu.
+function runningSection(s) {
+  return `<div class="section-head"><h2>When you close Kotatsu</h2></div>
+    <div class="setting"><div class="label"><b>Keep running in the tray</b></div>
+      <button class="switch" role="switch" aria-label="Keep running in the tray" aria-checked="${s.background}" data-action="running" data-key="background"></button></div>
+    <div class="setting"><div class="label"><b>Start with Windows</b></div>
+      <button class="switch" role="switch" aria-label="Start with Windows" aria-checked="${s.startWithWindows}" data-action="running" data-key="startWithWindows"></button></div>`
+}
+
+// Settings › Phone: the switch, and (when it's on) the code a phone scans to link itself.
+function phoneSection(p) {
+  return `<div class="section-head"><h2>Phone</h2></div>
+    <div class="setting"><div class="label" style="flex:1 1 420px"><b>Link the Kotatsu phone app</b>
+      <span>${p.problem ? esc(p.problem) : "The phone app works on its own, anywhere. When it's on your home Wi-Fi with Kotatsu open here, the two swap where you are in everything, the phone uses this PC's logins, lines and bubbles saved on the phone go to Anki Card Miner, and the app updates itself from here."}</span></div>
+      <button class="switch" role="switch" aria-label="Link the Kotatsu phone app" aria-checked="${p.on}" data-action="phone-on"></button></div>
+    ${p.qr ? `<div class="setting phone-link"><div class="qr">${p.qr}</div>
+      <div class="label" style="flex:1 1 320px"><b>Scan this in the phone app</b>
+        <span>In the app: Settings › Your PC › Scan the code.${p.hasApp ? " No app yet? Scan this with your phone's camera: it opens Kotatsu in the browser, with a button to get the app." : ''}</span>
+        <span>Or type this in the app: <b class="mono">${esc(p.address)}:${p.port}</b> and the code <b class="mono">${esc(p.digits)}</b></span></div>
+      <button class="btn small" data-action="phone-unlink">Unlink every phone</button></div>` : ''}`
 }
 
 // A long season: small numbered tiles (click to play), like anime and manga chapters.
@@ -652,7 +881,7 @@ function downloadRow(j, inGroup = false) {
       <div class="meter"><i style="width:${(j.progress * 100).toFixed(1)}%"></i></div><span class="stats">${stats}</span></div>
     <div class="actions">
       ${j.done ? `<button class="btn small primary" data-action="play-download" data-key="${esc(j.key)}">${isManga || isRaw ? `${icons.manga}Read` : `${icons.play}Play`}</button>
-        <button class="btn small" data-action="show-file" data-path="${esc(j.filePath)}">Show in folder</button>`
+        ${isPhone ? '' : `<button class="btn small" data-action="show-file" data-path="${esc(j.filePath)}">Show in folder</button>`}`
         : isManga ? ''
         : j.error ? `<button class="btn small" data-action="job" data-do="resume" data-key="${esc(j.key)}">Try again</button>`
         : j.paused ?`<button class="btn small" data-action="job" data-do="resume" data-key="${esc(j.key)}">Resume</button>`
@@ -670,11 +899,24 @@ export const current = { meta: null, progress: null, season: null, ticket: 0, la
 const visits = new Map() // page address -> where it was scrolled to when you left
 const lastSearch = {} // tab -> its last search address
 const searchCache = new Map() // search address -> { html, at }
+// Back (or Forward) to any page shows it where you left it, rows scrolled sideways too (user asked, 2026-11-29). Each
+// step in the history gets its own mark, so clicking through to a page anew still starts at the top.
+const steps = new Map() // history step -> { top, rows }
+let stepCount = 0
+const whereNow = () => ({ top: page.scrollTop, rows: [...page.querySelectorAll('.slides')].map((r) => r.scrollLeft) })
 
 async function show() {
   if (current.hash && current.hash !== location.hash) {
-    visits.set(current.hash, { top: page.scrollTop, rows: [...page.querySelectorAll('.slides')].map((r) => r.scrollLeft) })
+    visits.set(current.hash, whereNow())
   }
+  if (current.step) steps.set(current.step, whereNow())
+  let step = history.state?.kotatsuStep
+  const returning = Boolean(step) // a step you've been on before: Back, Forward, or the page drawn again
+  if (!step) {
+    step = `${Date.now()}-${++stepCount}`
+    history.replaceState({ ...(history.state || {}), kotatsuStep: step }, '')
+  }
+  current.step = step
   const hash = location.hash
   current.hash = hash
   const [pathPart, query = ''] = location.hash.slice(2).split('?')
@@ -706,6 +948,8 @@ async function show() {
   }
   let html
   try {
+    if (!plannedReady) loadPlanned()
+    await plannedReady
     html = await draw(params, rest)
     if (searchable) html = searchBox(searchable, q, params) + html
   } catch (error) {
@@ -723,10 +967,25 @@ async function show() {
   }
   current.drawn = pathPart
   makeCarousels(page)
-  const back = searching && visits.get(hash)
+  anime.markFillerCards()
+  const back = (returning && steps.get(step)) || (searching && visits.get(hash))
   if (back) {
-    page.scrollTop = back.top
-    page.querySelectorAll('.slides').forEach((r, i) => { r.scrollLeft = back.rows[i] || 0 })
+    const put = () => {
+      page.scrollTop = back.top
+      page.querySelectorAll('.slides').forEach((r, i) => { r.scrollLeft = back.rows[i] || 0 })
+    }
+    put()
+    // Rows that fill in a moment later (pictures, the add-on tabs): put it back again once they have, unless you've
+    // scrolled since.
+    let tries = 0
+    let left = page.scrollTop
+    const again = () => {
+      if (ticket !== current.ticket || ++tries > 15 || page.scrollTop !== left || Math.abs(page.scrollTop - back.top) < 2) return
+      put()
+      left = page.scrollTop
+      setTimeout(again, 100)
+    }
+    setTimeout(again, 100)
   } else page.scrollTop = draw === pages.title && current.drawn === pathPart ? scroll : 0
   if (searchable && q && !back) page.querySelector('.top-search input')?.focus({ preventScroll: true })
   const cacheLabel = page.querySelector('#cache-size')
@@ -794,29 +1053,38 @@ async function start(videoId, mode, chosen) {
   const saved = current.progress
   const onPC = current.meta.onPC?.includes(videoId)
   if (onPC && mode === 'download') return toast('Already on your PC', 'good')
-  if (onPC && !chosen) {
-    const { key } = await api('/api/local/open', { videoId, meta: info })
+  // On your PC (your folder, or downloaded by Kotatsu): plays from the file. Asked fresh every time, so Next episode
+  // (also from the phone remote) finds episodes that finished downloading after this page opened; streams otherwise.
+  const opened = chosen || mode === 'download' ? null : await api('/api/local/open', { videoId, meta: info }).catch(() => null)
+  if (opened) {
+    const { key, url, pcKey } = opened // url: your PC's copy, when the phone plays it over Wi-Fi
     const resumeAt = saved?.videoId === videoId && !saved.finished ? saved.position : 0
-    return openPlayer({ key, info, stream: null, resumeAt, next: nextVideo(videoId), otherSource: () => showSources(videoSources(videoId)), onClose: () => show() })
+    return openPlayer({ key, url, pcKey, info, stream: null, resumeAt, next: nextVideo(videoId), otherSource: () => showSources(videoSources(videoId)), onClose: () => show() })
   }
-  let stream = chosen
-  // Resuming uses the same source as last time, so the spot matches.
-  if (!stream && mode === 'stream' && saved?.videoId === videoId && saved.stream) stream = saved.stream
-  if (!stream) {
-    const { best } = await api(`/api/streams?type=${info.type}&id=${encodeURIComponent(videoId)}`)
-    if (!best) return toast('No sources found for this one.', 'bad')
-    stream = best
+  // Finding the source and starting it. Play runs this inside the player, so its loading screen shows straight away.
+  // skip: sources the player already gave up on (nobody connected), so the next best one is used.
+  const prepare = async (skip = []) => {
+    let stream = chosen && !skip.length ? { ...chosen, picked: true } : null // picked yourself: Resume keeps it even if it looks bad
+    // Resuming uses the same source as last time, so the spot matches.
+    if (!stream && !skip.length && mode === 'stream' && saved?.videoId === videoId && saved.stream) stream = saved.stream
+    if (!stream) {
+      const { streams, best } = await api(`/api/streams?type=${info.type}&id=${encodeURIComponent(videoId)}`)
+      stream = best && !skip.includes(best.infoHash) ? best : streams.find((s) => !skip.includes(s.infoHash) && s.seeders >= 5)
+      if (!stream) throw new Error("Couldn't find any sources for this one.")
+    }
+    const { key } = await api('/api/open', {
+      ...stream, title: info.name, kind: info.type, mode, meta: info,
+    })
+    return { key, stream }
   }
-  const { key } = await api('/api/open', {
-    ...stream, title: info.name, kind: info.type, mode, meta: info,
-  })
   if (mode === 'download') {
+    await prepare()
     toast(`Downloading ${info.episode ? `${info.name} ${episodeLabel(info.season, info.episode)}` : info.name}`, 'good')
     updateBadge()
     return
   }
   const resumeAt = saved?.videoId === videoId && !saved.finished ? saved.position : 0
-  openPlayer({ key, info, stream, resumeAt, next: nextVideo(videoId), otherSource: () => showSources(videoSources(videoId)), onClose: () => show() })
+  openPlayer({ prepare, info, resumeAt, next: nextVideo(videoId), otherSource: () => showSources(videoSources(videoId)), onClose: () => show() })
 }
 
 // ----- Sources panel, like Stremio's: every Torrentio source, with the best 1080p pick on top -----
@@ -832,7 +1100,7 @@ function qualityGroup(s) {
 const qualityName = (s) => ({ '4k': '4K', 1080: '1080p', 720: '720p' }[qualityGroup(s)] || s.quality.split(/[\s|]/)[0] || '?')
 
 function closeSources() {
-  document.getElementById('drawer-root')?.remove()
+  closeDrawer()
 }
 
 // The panel for a movie or a show's episode.
@@ -931,7 +1199,7 @@ document.addEventListener('click', async (event) => {
       if (a.action === 'download-source') updateBadge()
     } else if (a.action === 'close-sources') closeSources()
     // Anime
-    else if (a.action === 'anime-next') await anime.playAnime(a.id, a.episode)
+    else if (a.action === 'anime-next') await anime.playAnime(a.id, await anime.homeEpisode(a.id, a.episode))
     else if (a.action === 'anime-play') await anime.playAnime(current.anime.id, a.episode)
     else if (a.action === 'anime-download') {
       await anime.playAnime(current.anime.id, a.episode, 'download')
@@ -942,7 +1210,7 @@ document.addEventListener('click', async (event) => {
     else if (a.action === 'anime-download-panel') await anime.downloadPanel()
     // Manga
     else if (a.action === 'manga-read') {
-      document.getElementById('drawer-root')?.remove()
+      closeDrawer()
       await manga.openReader(a.id, a.chapter, a.page, a.lang === 'ja' ? 'ja' : 'en')
     } else if (a.action === 'raw-read') await manga.openReader(current.manga.id, a.volume, 1, true)
     else if (a.action === 'raw-download') {
@@ -960,7 +1228,7 @@ document.addEventListener('click', async (event) => {
       updateBadge()
       el.outerHTML = '<span class="dl" title="Downloading" style="color:#7EE2A0">✓</span>'
     } else if (a.action === 'manga-download-all' || a.action === 'manga-download-unread') {
-      document.getElementById('drawer-root')?.remove()
+      closeDrawer()
       await manga.downloadChapters(manga.missingChapters(a.action === 'manga-download-unread'))
       updateBadge()
     }
@@ -969,6 +1237,10 @@ document.addEventListener('click', async (event) => {
       try { localStorage.setItem(`audio:${current.anime.id}`, a.audio) } catch { /* private window */ }
       el.parentElement.querySelectorAll('button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) })
       page.classList.toggle('english-audio', a.audio === 'en') // the Japanese subtitles chip only shows with Japanese audio
+    }
+    else if (a.action === 'anime-filler') {
+      try { localStorage.setItem(`filler:${current.anime.id}`, a.filler) } catch { /* private window */ }
+      el.parentElement.querySelectorAll('button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) })
     }
     else if (a.action === 'episode-pick') anime.pickEpisode(a.episode)
     else if (a.action === 'episode-source') {
@@ -1018,7 +1290,7 @@ document.addEventListener('click', async (event) => {
       const p = (await api('/api/progress')).find((x) => x.id === a.id)
       if (p.finished && p.next) {
         // Finished: play the next episode from the start.
-        if (p.type === 'anime') return await anime.playAnime(p.anilistId, p.next.episode)
+        if (p.type === 'anime') return await anime.playAnime(p.anilistId, await anime.homeEpisode(p.anilistId, p.next.episode))
         if (p.type === 'manga') return await manga.openReader(p.anilistId, p.next.episode, 1, String(p.id).startsWith('mgjc') ? 'ja' : 'en')
         current.meta = await api(`/api/meta?type=${p.type}&id=${p.id}`)
         current.progress = p
@@ -1053,6 +1325,12 @@ document.addEventListener('click', async (event) => {
       await api(`/api/jobs/${a.key}/remove`, { deleteFile: true })
       refreshDownloads()
     } else if (a.action === 'show-file') window.kotatsu.showInFolder(a.path)
+    else if (a.action === 'anime-reveal') {
+      // "On your PC" under an episode: File Explorer opens with that episode's file picked out.
+      const found = await api(`/api/anime/${current.anime.id}/file/${Number(a.episode)}`).catch(() => null)
+      if (found?.path) window.kotatsu.showInFolder(found.path)
+      else toast("That episode isn't on your PC any more.", 'bad')
+    }
     else if (a.action === 'play-download') {
       const j = (await api('/api/jobs')).find((x) => x.key === a.key)
       if (j.meta?.japanese) return location.hash = `#/manga/${j.meta.anilistId}?lang=ja`
@@ -1068,7 +1346,9 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'download-season') {
       el.disabled = true
       const r = await api('/api/series/download-season', { id: current.meta.id, season: Number(a.season) }, { wait: 300000 }).finally(() => { el.disabled = false })
-      toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? '' : 's'} of season ${a.season}` : 'Every episode of this season is already on your PC or downloading', r.queued ? 'good' : '')
+      const missing = r.missing || []
+      if (r.queued) toast(`Downloading ${r.queued} episode${r.queued === 1 ? '' : 's'} of season ${a.season}${missing.length ? `. No source found for: ${missing.join(', ')}` : ''}`, 'good')
+      else toast(missing.length ? 'No sources found for the episodes you\'re missing.' : 'Every episode of this season is already on your PC or downloading', missing.length ? 'bad' : '')
       updateBadge()
     } else if (a.action === 'discord-rail') {
       const s = await api('/api/settings')
@@ -1091,6 +1371,40 @@ document.addEventListener('click', async (event) => {
       const d = el.previousElementSibling
       const open = d.classList.toggle('open')
       el.textContent = open ? 'Less' : 'More'
+    } else if (a.action === 'letterboxd-save') {
+      const value = document.querySelector('[name="letterboxd"]').value.trim()
+      if (!value) return toast('Type your Letterboxd name first.', 'bad')
+      el.disabled = true
+      await api('/api/settings', { letterboxd: value }, { wait: 120000 }).finally(() => { el.disabled = false })
+      show()
+    } else if (a.action === 'trakt-app') {
+      const clientId = document.querySelector('[name="trakt-id"]').value.trim()
+      const clientSecret = document.querySelector('[name="trakt-secret"]').value.trim()
+      if (!clientId || !clientSecret) return toast('Paste both the Client ID and the Client Secret.', 'bad')
+      el.disabled = true
+      await api('/api/settings', { traktApp: { clientId, clientSecret } }, { wait: 30000 }).finally(() => { el.disabled = false })
+      show()
+      waitForTrakt()
+    } else if (a.action === 'trakt-login') {
+      await api('/api/trakt/login', {}, { wait: 30000 })
+      show()
+      waitForTrakt()
+    } else if (a.action === 'trakt-sync') {
+      el.disabled = true
+      const st = await api('/api/trakt/sync', {}, { wait: 60000 }).finally(() => { el.disabled = false })
+      toast(st.problem ? st.problem : 'Sent to Trakt', st.problem ? 'bad' : 'good')
+      show()
+    } else if (a.action === 'trakt-signout') {
+      await api('/api/trakt/signout', {})
+      show()
+    } else if (a.action === 'tmdb-save') {
+      const value = document.querySelector('[name="tmdb-key"]').value.trim()
+      if (!value) return toast('Paste your TMDB key first.', 'bad')
+      await api('/api/settings', { tmdbKey: value }, { wait: 30000 })
+      toast('TMDB key saved', 'good')
+      show()
+    } else if (a.action === 'letterboxd-file') {
+      el.nextElementSibling.click()
     } else if (a.action === 'jimaku-save') {
       const value = document.querySelector('[name="jimaku-key"]').value.trim()
       if (!value) return toast('Paste your Jimaku key first.', 'bad')
@@ -1109,6 +1423,48 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'quality') {
       await api('/api/settings', { quality: a.q })
       el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-checked', String(b === el)) })
+    } else if (a.action === 'pc-scan') {
+      window.kotatsuScan = async (code) => {
+        window.kotatsuScan = null
+        if (!code) return
+        try {
+          document.getElementById('pc-section').innerHTML = pcSection(await api('/api/pc/link', { code }, { wait: 60000 }))
+          toast('Linked with Kotatsu on your PC', 'good')
+        } catch (error) { toast(error.message, 'bad') }
+      }
+      window.KotatsuPhone.scan()
+    } else if (a.action === 'pc-link') {
+      const box = el.closest('.setting')
+      try {
+        const p = await api('/api/pc/link', { address: box.querySelector('[name=pc-address]').value, digits: box.querySelector('[name=pc-digits]').value }, { wait: 60000 })
+        document.getElementById('pc-section').innerHTML = pcSection(p)
+        toast('Linked with Kotatsu on your PC', 'good')
+      } catch (error) { toast(error.message, 'bad') }
+    } else if (a.action === 'pc-sync') {
+      el.disabled = true
+      const p = await api('/api/pc/sync', {}, { wait: 90000 }).catch(() => null)
+      if (p) document.getElementById('pc-section').innerHTML = pcSection(p)
+      toast(p && Date.now() - p.lastSync < 10000 ? 'Swapped with your PC' : "Couldn't reach Kotatsu on your PC. Is it open, and is this phone on the same Wi-Fi?", p && Date.now() - p.lastSync < 10000 ? 'good' : 'bad')
+    } else if (a.action === 'pc-unlink') {
+      document.getElementById('pc-section').innerHTML = pcSection(await api('/api/pc/unlink', {}))
+    } else if (a.action === 'pc-restart') {
+      window.KotatsuPhone?.restart?.()
+    } else if (a.action === 'pc-app-update') {
+      toast('Getting the new app from your PC…')
+      window.KotatsuPhone?.installUpdate(a.pc)
+    } else if (a.action === 'cloud-save') {
+      const box = el.closest('.setting')
+      try {
+        const c = await api('/api/cloud', { url: box.querySelector('[name=cloud-url]').value, anon: box.querySelector('[name=cloud-key]').value }, { wait: 30000 })
+        document.getElementById('cloud-section').innerHTML = cloudSection(c)
+      } catch (error) { toast(error.message, 'bad') }
+    } else if (a.action === 'running') {
+      const s = await api('/api/settings', { [a.key]: el.getAttribute('aria-checked') !== 'true' })
+      document.getElementById('running-section').innerHTML = runningSection(s)
+    } else if (a.action === 'phone-on' || a.action === 'phone-unlink') {
+      const p = await api('/api/phone', a.action === 'phone-unlink' ? { unlink: true } : { on: el.getAttribute('aria-checked') !== 'true' })
+      document.getElementById('phone-section').innerHTML = phoneSection(p)
+      if (a.action === 'phone-unlink') toast('Every phone is unlinked. Scan the new code to link one again.', 'good')
     } else if (a.action === 'seeding') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { keepSeeding: on })
@@ -1119,6 +1475,19 @@ document.addEventListener('click', async (event) => {
       await api('/api/anime/hide-next', { id: a.id, episode: a.episode })
       toast(`Hid ${a.name} until episode ${Number(a.episode) + 1}`, 'good')
       show()
+    } else if (a.action === 'seen') {
+      const on = a.seen !== 'true'
+      await api('/api/seen', { id: a.id, seen: on })
+      showSeen(a.id, on)
+    } else if (a.action === 'plan') {
+      const on = el.getAttribute('aria-pressed') !== 'true'
+      const item = JSON.parse(a.item)
+      await api('/api/planning', { item, on })
+      if (on) planned.add(item.id)
+      else planned.delete(item.id)
+      searchCache.clear()
+      showPlanned(item.id, on)
+      toast(on ? `Added ${item.name} to Planning` : `Removed ${item.name} from Planning`, 'good')
     } else if (a.action === 'forget') {
       await api('/api/progress/remove', { id: a.id })
       toast(`Removed ${a.name} from Continue watching`, 'good')
@@ -1127,6 +1496,52 @@ document.addEventListener('click', async (event) => {
   } catch (error) {
     toast(error.message, 'bad')
   }
+})
+
+// In Planning or not, everywhere that title is on the page.
+function showPlanned(id, on) {
+  for (const b of document.querySelectorAll(`[data-action="plan"][data-id="${CSS.escape(id)}"]`)) {
+    b.setAttribute('aria-pressed', String(on))
+    b.title = planLabel(on)
+    b.closest('.seenable')?.classList.toggle('is-planned', on)
+    if (b.classList.contains('plan-toggle')) b.setAttribute('aria-label', b.getAttribute('aria-label').replace(/^[^:]+/, planLabel(on)))
+    else b.querySelector('span').textContent = on ? 'In Planning' : 'Add to Planning'
+  }
+}
+
+// Seen or not, everywhere that movie is on the page (it moves to the end of its row next time the page opens).
+function showSeen(id, on) {
+  for (const b of document.querySelectorAll(`[data-action="seen"][data-id="${CSS.escape(id)}"]`)) {
+    b.dataset.seen = String(on)
+    b.setAttribute('aria-pressed', String(on))
+    b.closest('.seenable')?.classList.toggle('is-seen', on)
+    if (on) { planned.delete(id); showPlanned(id, false) }
+    if (b.classList.contains('seen-toggle')) {
+      b.title = seenLabel(on)
+      b.setAttribute('aria-label', b.getAttribute('aria-label').replace(/^[^:]+/, seenLabel(on)))
+    } else b.querySelector('span').textContent = on ? 'Seen' : 'Mark as seen'
+  }
+}
+// The Letterboxd export, from Settings.
+document.addEventListener('change', async (event) => {
+  const input = event.target.closest('[name="letterboxd-file"]')
+  if (!input?.files?.[0]) return
+  try {
+    const bytes = new Uint8Array(await input.files[0].arrayBuffer())
+    let text = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    const r = await api('/api/seen/import', { data: btoa(text) }, { wait: 60000 })
+    toast(`${r.films} films from Letterboxd`, 'good')
+    show()
+  } catch (error) { toast(error.message, 'bad') }
+})
+
+// On the phone there's no hover: a long press on a movie's poster marks it.
+document.addEventListener('contextmenu', (event) => {
+  const card = event.target.closest('.seenable')
+  if (!card || !document.documentElement.classList.contains('phone')) return
+  event.preventDefault()
+  card.querySelector('.seen-toggle').click()
 })
 
 document.addEventListener('submit', (event) => {
@@ -1243,3 +1658,4 @@ document.addEventListener('change', async (event) => {
 
 // A local add-on, if there is one (see addTab). Kotatsu works the same without it.
 import('./private.js').catch(() => {})
+import('./remote.js').catch(() => {}) // the PC window, steered from the phone app

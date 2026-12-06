@@ -1,6 +1,7 @@
 // Kotatsu's side of the torrent engine. The engine itself runs in its own process (server/engine.mjs), so downloading
 // fast never holds up the pages or the player. This module keeps a copy of every job (updated twice a second) and
 // passes requests through, so the rest of Kotatsu uses it the same way as before.
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -157,8 +158,11 @@ export function open({ infoHash, fileIdx, trackers = [], title, kind, meta, mode
 }
 
 // A file that's already on your PC (an anime episode in your library). No torrent; it just plays.
-export function openLocal({ filePath, title, kind, meta }) {
-  const key = 'local-' + Buffer.from(filePath).toString('base64url').slice(-40)
+export function openLocal({ filePath, title, kind, meta, forPhone = false }) {
+  // From the whole path: episodes of one pack end the same way (Bloodhounds 7 and 8 both end "1080p.WEB-DL.DV.HDR10....mkv"),
+  // and when they shared a key, closing one for Next episode closed the other. A phone carrying on from the PC gets its
+  // own, so closing the PC's player doesn't cut the phone off.
+  const key = (forPhone ? 'local-p' : 'local-') + crypto.createHash('sha1').update(filePath).digest('hex').slice(0, 24)
   let job = jobs.get(key)
   if (!job) {
     const size = fs.statSync(filePath).size

@@ -1,10 +1,16 @@
 // Cinemeta for finding movies and shows, Torrentio for the streams.
 import { loadFile, saveFile, settings } from './store.js'
+import { bestGuess, wholeLikeness } from './lenient.js'
 const CINEMETA = 'https://v3-cinemeta.strem.io'
 // Leave out camera recordings and screeners; Torrentio's own order (best quality, then most seeders) is kept.
 const TORRENTIO = 'https://torrentio.strem.fun/qualityfilter=scr,cam,unknown'
 
 const cache = new Map()
+// Logos go through Kotatsu, which picks the English one (metahub's is sometimes French or German).
+const logoOf = (meta) => {
+  const id = meta.imdb_id || meta.id || ''
+  return meta.logo && /^tt\d+$/.test(id) ? `/api/logo/${id}?type=${meta.type === 'series' ? 'series' : 'movie'}` : meta.logo || null
+}
 // Cinemeta's answers (lists and title details) saved on disk: shown at once next time, refreshed in the background.
 const saved = loadFile('cinemeta-last.json', {})
 let saveLater = null
@@ -50,7 +56,10 @@ const TYPES = new Set(['movie', 'series'])
 
 // Popular movies or shows, or a search. Filters (genre, year, order) work with or without words: Cinemeta lists by
 // genre or by year, so the other filter is applied to that list (a few pages of it, so there's plenty left).
-export async function catalog(type, { search, genre, year, sort } = {}) {
+// Names that are (almost exactly) the words typed first, in their own order; the rest keep theirs.
+const exactFirst = (list, words) => { const hit = (m) => wholeLikeness(words, m.name) >= 0.97; return [...list.filter(hit), ...list.filter((m) => !hit(m))] }
+
+export async function catalog(type, { search, genre, year, sort, loose = true } = {}) {
   if (!TYPES.has(type)) throw new Error('Unknown type')
   year = /^(19|20)\d\d$/.test(year || '') ? String(year) : ''
   const list = sort === 'rating' && !search && !year ? 'imdbRating' : 'top'
@@ -58,15 +67,38 @@ export async function catalog(type, { search, genre, year, sort } = {}) {
   if (search) pages = [`/${list}/search=${encodeURIComponent(search)}`]
   else if (year) pages = [0, 50, 100, 150].map((skip) => `/year/genre=${year}${skip ? `&skip=${skip}` : ''}`)
   else if (genre) pages = [0, 50, 100].map((skip) => `/${list}/genre=${encodeURIComponent(genre)}${skip ? `&skip=${skip}` : ''}`)
-  else pages = [`/${list}`]
+  else pages = [0, 50, 100].map((skip) => `/${list}${skip ? `/skip=${skip}` : ''}`) // ~150, so plenty are left after seen ones
   const found = (await Promise.all(pages.map((p) => getSaved(`${CINEMETA}/catalog/${type}${p}.json`).catch(() => ({ metas: [] })))))
     .flatMap((d) => (d.metas || []).map(brief))
   const seen = new Set()
   let out = found.filter((m) => !seen.has(m.id) && seen.add(m.id))
+  // Cinemeta's search results come without genres, and a genre picked with words typed used to leave nothing ("breath"
+  // with Drama: no Last Breath). Each one's genres come from its details (saved, so only the first time costs anything).
+  if (genre && search) {
+    out = await Promise.all(out.slice(0, 30).map(async (m) => {
+      if (m.genres.length || !/^tt\d+$/.test(m.id)) return m
+      const full = await Promise.race([meta(m.type || type, m.id).catch(() => null), new Promise((r) => setTimeout(r, 3000))])
+      return full?.genres?.length ? { ...m, genres: full.genres } : m
+    }))
+  }
   if (genre && (search || year)) out = out.filter((m) => m.genres.includes(genre))
   if (year) out = out.filter((m) => String(m.year).startsWith(year))
   if (sort === 'rating') out.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0))
   if (sort === 'newest') out.sort((a, b) => String(b.year).localeCompare(String(a.year)))
+  if (search && loose) {
+    // A misspelling (nothing named like the words typed): the closest well-known title from the shorter words is searched
+    // as well, and its results come first ("the godfater" finds The Godfather, "interstelar" Interstellar). lenient.js.
+    if (out.length < 3 || !out.slice(0, 8).some((m) => wholeLikeness(search, m.name) >= 0.9)) {
+      const guess = await bestGuess((words) => catalog(type, { search: words, genre, year, sort, loose: false }), search, (m) => m.name)
+      if (guess) {
+        const fixed = exactFirst(await catalog(type, { search: guess, genre, year, sort, loose: false }), guess)
+        const had = new Set(fixed.map((m) => m.id))
+        out = [...fixed, ...out.filter((m) => !had.has(m.id))]
+      }
+    }
+    // A title named exactly what you typed goes first (Cinemeta can put The Godfather Part II above The Godfather).
+    if (!sort) out = exactFirst(out, search)
+  }
   return out
 }
 
@@ -78,13 +110,22 @@ function brief(meta) {
     year: meta.releaseInfo || meta.year || '',
     poster: meta.poster || null,
     background: meta.background || null,
-    logo: meta.logo || null,
+    logo: logoOf(meta),
     rating: meta.imdbRating || '',
     description: meta.description || '',
     genres: meta.genres || meta.genre || [],
   }
 }
 
+// Cinemeta's search results come without IMDb ratings: these are filled in from each title's details (saved, so only the
+// first time costs anything; a title that takes over 2.5 s keeps no rating). Used for "Top rated" after a search.
+export async function withRatings(list, max = 40) {
+  return Promise.all(list.map(async (m, i) => {
+    if (m.rating || i >= max || !/^tt\d+$/.test(m.id)) return m
+    const full = await Promise.race([meta(m.type, m.id).catch(() => null), new Promise((r) => setTimeout(r, 2500))])
+    return full?.rating ? { ...m, rating: full.rating } : m
+  }))
+}
 export async function meta(type, id) {
   if (!TYPES.has(type) || !/^tt\d+$/.test(id)) throw new Error('Unknown title')
   const { meta: m } = await getSaved(`${CINEMETA}/meta/${type}/${id}.json`, 6 * 3600 * 1000)
@@ -103,7 +144,7 @@ export async function meta(type, id) {
     .sort((a, b) => a.season - b.season || a.episode - b.episode)
   return {
     ...brief(m),
-    logo: m.logo || null,
+    logo: logoOf(m),
     description: m.description || '',
     runtime: m.runtime || '',
     genres: m.genres || m.genre || [],
@@ -221,41 +262,90 @@ const gigabytes = (size) => {
 }
 // options.english: you chose English audio for this show, so dubbed (or dual-audio) releases come first.
 export const DUBBED = /\bdub(bed|s)?\b|english[ ._-]?(audio|dub)|\beng[ ._-]?dub|dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b/i
-export function rankStreams(list, { english = false } = {}) {
+// Releases in another language only (a Spanish or Italian dub, say), or a copy filmed in a cinema.
+const OTHER_LANGUAGE = /\b(castellano|latino|espa[ñn]ol|spanish|truefrench|vff|vf2|vfq|french|ita|italian|german|deutsch|russian|hindi|tamil|telugu|dublado|portugu[eê]s|turkish|polish|czech)\b/i
+// Names the original audio. (SWESUB, NLSUB: original audio with local subtitles. German "DL": German and English.)
+const HAS_ORIGINAL = /\b(eng|english|multi|dual|vo|vost\w*|original|jpn?|japanese|(swe|nor|nl|dk|dan|fin)[ ._-]?subs?)\b|\ben(?=[\/,+&-])|ingl[eé]s|(?<!web[ ._-]?)\bdl\b/i
+const CAM = /\b(cam|hdcam|camrip|ts|hdts|telesync|tc|telecine|scr|screener|dvdscr)\b/i
+export function otherLanguageOnly(s) {
+  // A release naming the original audio, or several tracks (MULTi, DUAL), has it even when its flag shows one country.
+  const text = `${s.release || ''} ${s.filename || ''}`
+  if (HAS_ORIGINAL.test(text)) return false
+  if (s.flags) return !/English|Japanese|Multi/i.test(s.flags)
+  return OTHER_LANGUAGE.test(text)
+}
+// A source Kotatsu should never land on by itself (you can still choose one from the list).
+export function badSource(s) {
+  if (otherLanguageOnly(s)) return true
+  if (CAM.test(`${s.quality || ''} ${s.release || ''}`)) return true
+  const q = `${s.quality || ''} ${s.release || ''}`.toLowerCase()
+  const sharp = /4k|2160|1080|720/.test(q)
+  return (settings.quality || '1080') !== 'small' && !sharp
+}
+
+// The language a country's own films and shows are made in (as Torrentio's flags name it), to tell a dub from the original.
+const ORIGINAL_OF = [[/korea/i, 'Korean'], [/japan/i, 'Japanese'], [/china|taiwan|hong kong/i, 'Chinese'], [/france|belgium/i, 'French'],
+  [/spain|mexico|argentina|colombia/i, 'Spanish'], [/germany|austria/i, 'German'], [/italy/i, 'Italian'], [/brazil|portugal/i, 'Portuguese'],
+  [/india/i, 'Hindi'], [/russia/i, 'Russian'], [/turkey/i, 'Turkish'], [/poland/i, 'Polish'], [/denmark/i, 'Danish'], [/sweden/i, 'Swedish'],
+  [/norway/i, 'Norwegian'], [/thailand/i, 'Thai'], [/netherlands/i, 'Dutch']]
+export const originalOf = (country) => ORIGINAL_OF.find(([re]) => re.test(country || ''))?.[1] || null
+// A dub release: its flags name only other languages (no English, no "Multi Audio", not the title's own language).
+// Bloodhounds once downloaded as "Cães de Caça ... DUAL": Brazilian Portuguese plus Korean, and DUAL made it win.
+export function foreignDub(s, country) {
+  const flags = String(s.flags || '').split(' · ').filter(Boolean)
+  if (!flags.length || flags.some((f) => /English|Multi/i.test(f))) return false
+  const own = originalOf(country)
+  return !(own && flags.some((f) => f.startsWith(own)))
+}
+
+export function rankStreams(list, options = {}) {
+  return [...list].sort((a, b) => scoreStream(b, options) - scoreStream(a, options))
+}
+
+export function scoreStream(s, { english = false, country = '' } = {}) {
   const want = settings.quality || '1080'
-  const score = (s) => {
-    const q = s.quality.toLowerCase()
-    const is4k = q.includes('4k') || q.includes('2160')
-    let points = Math.min(s.seeders, 200)
-    if (want === '4k') {
-      if (is4k) points += 350
-      else if (q.includes('1080')) points += 300
-      else if (q.includes('720')) points += 100
-    } else if (want === '720') {
-      if (q.includes('720')) points += 300
-      else if (q.includes('1080')) points += 200
-      else if (is4k) points += 20
-    } else if (want === 'small') {
-      const gb = gigabytes(s.size)
-      if (!q.includes('480') && !/\b(360|240)p\b/.test(q)) points += 150
-      if (gb !== null) points += Math.max(0, 300 - gb * 60)
-    } else {
-      if (q.includes('1080')) points += 300
-      else if (q.includes('720')) points += 150
-      else if (is4k) points += 60
-    }
-    if (want !== '4k' && /hdr|dolby ?vision|\bdv\b/i.test(q + s.release)) points -= 100
-    if (s.seeders < 3) points -= 500
-    // Releases marked only with other countries' flags (a Russian or Italian dub, say) usually lack the original audio.
-    if (s.flags && !/English|Japanese|Multi/i.test(s.flags)) points -= 250
-    // So you can choose in the player: both English and Japanese audio, and more than one language of subtitles.
-    // (Raws, with no subtitles at all, come last among the rest.)
-    const text = `${s.release || ''} ${s.filename || ''}`
-    if (/dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b|jpn?[ ._+&/-]*eng|eng[ ._+&/-]*jpn?|japanese[ ._+&/-]*english|english[ ._+&/-]*japanese/i.test(text) || (/English/i.test(s.flags || '') && /Japanese/i.test(s.flags || ''))) points += 120
-    if (/multi[ ._-]?subs?|multiple[ ._-]subtitle|jpn?[ ._-]?subs?|japanese[ ._-]subs?/i.test(text)) points += 60
-    if (/(?<!erai-)\braws?\b/i.test(text) && !/sub/i.test(text)) points -= 150
-    if (english) points += DUBBED.test(text) ? 400 : -200
-    return points
+  const q = s.quality.toLowerCase()
+  const is4k = q.includes('4k') || q.includes('2160')
+  let points = Math.min(s.seeders, 200)
+  if (want === '4k') {
+    if (is4k) points += 350
+    else if (q.includes('1080')) points += 300
+    else if (q.includes('720')) points += 100
+  } else if (want === '720') {
+    if (q.includes('720')) points += 300
+    else if (q.includes('1080')) points += 200
+    else if (is4k) points += 20
+  } else if (want === 'small') {
+    const gb = gigabytes(s.size)
+    if (!q.includes('480') && !/\b(360|240)p\b/.test(q)) points += 150
+    if (gb !== null) points += Math.max(0, 300 - gb * 60)
+  } else {
+    if (q.includes('1080')) points += 300
+    else if (q.includes('720')) points += 150
+    else if (is4k) points += 60
   }
-  return [...list].sort((a, b) => score(b) - score(a))
+  if (want !== '4k' && /hdr|dolby ?vision|\bdv\b/i.test(q + s.release)) points -= 100
+  if (s.seeders < 3) points -= 500
+  // Another language only (marked by flags or named in the release), or filmed in a cinema: always last.
+  if (otherLanguageOnly(s) || CAM.test(`${s.quality || ''} ${s.release || ''}`)) points -= 1000
+  // So you can choose in the player: both English and Japanese audio, and more than one language of subtitles.
+  // (Raws, with no subtitles at all, come last among the rest.)
+  const text = `${s.release || ''} ${s.filename || ''}`
+  const dub = foreignDub(s, country)
+  if (dub) points -= 400
+  if (!dub && /dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b|jpn?[ ._+&/-]*eng|eng[ ._+&/-]*jpn?|japanese[ ._+&/-]*english|english[ ._+&/-]*japanese/i.test(text) || (/English/i.test(s.flags || '') && /Japanese/i.test(s.flags || ''))) points += 120
+  if (/multi[ ._-]?subs?|multiple[ ._-]subtitle|jpn?[ ._-]?subs?|japanese[ ._-]subs?/i.test(text)) points += 60
+  if (/(?<!erai-)\braws?\b/i.test(text) && !/sub/i.test(text)) points -= 150
+  if (english) points += DUBBED.test(text) ? 400 : -200
+  // The phone app: videos this phone can't decode go to the back (it says which it can, see settings.deviceCodecs).
+  const can = settings.deviceCodecs
+  if (can) {
+    const hevc = /\b(x265|h\.?265|hevc)\b/i.test(text)
+    const tenBit = /10[ ._-]?bits?|hi10|main ?10/i.test(text) || (hevc && /\b(bd|bluray|bdrip)\b/i.test(text))
+    if (hevc && !can.hevc) points -= 600
+    else if (hevc && !can.hevc10) points -= tenBit ? 600 : 400 // many HEVC releases are 10-bit without saying so
+    if (/\bav1\b/i.test(text) && !can.av1) points -= 600
+    if (tenBit && !hevc && !/\bav1\b/i.test(text) && !can.avc10) points -= 300 // 10-bit H.264 (Hi10P): rarely decoded in hardware
+  }
+  return points
 }

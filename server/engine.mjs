@@ -234,7 +234,9 @@ setInterval(() => {
 async function finish(job) {
   if (job.finishing) return
   job.finishing = true
-  if (job.mode === 'download' && job.folder !== job.destination) {
+  // Its file is in the cache: Download was pressed while it played, or it came from a torrent that was already open for
+  // streaming (the next episode of a pack). Either way it's moved to your folder.
+  if (job.mode === 'download' && (job.folder !== job.destination || job.filePath?.startsWith(CACHE))) {
     // Started as Play, then Download was pressed: move the finished file out of the cache once nobody is watching it.
     while (job.readers > 0) await new Promise((r) => setTimeout(r, 3000))
     const target = path.join(job.destination, job.file.path)
@@ -268,7 +270,9 @@ function stopTorrent(job, deleteFiles) {
   if (!torrent) return Promise.resolve()
   // Another job may still need the same torrent (another episode from a season pack), including one that's still
   // starting and hasn't been handed the torrent yet (Next episode opens before the last one closes).
-  const others = [...jobs.values()].some((j) => j !== job && (j.torrent === torrent || (j.infoHash === job.infoHash && !j.done)))
+  // A download from it counts even when finished: its file is in this torrent's folder, and destroying the torrent's
+  // store would delete it (episodes 2 and 3 of a pack, kept ready while episode 1 streamed, went when 1 closed).
+  const others = [...jobs.values()].some((j) => j !== job && (j.torrent === torrent || (j.infoHash === job.infoHash && (!j.done || j.mode === 'download'))))
   if (others) {
     reselect(torrent)
     if (deleteFiles && job.filePath) fs.rmSync(job.filePath, { recursive: true, force: true })
@@ -413,7 +417,7 @@ parent.on('message', async (e) => {
 // How things stand, twice a second: every job, and the torrents that are open (for the Downloads tab and Play).
 setInterval(() => {
   const torrents = {}
-  for (const t of client.torrents) torrents[t.infoHash] = { ready: t.ready, peers: t.numPeers, found: t.foundPeers?.size || 0 }
+  for (const t of client.torrents) torrents[t.infoHash] = { ready: t.ready, peers: t.numPeers, found: t.foundPeers?.size || 0, since: t.kotatsuSince || 0 }
   send({ type: 'state', jobs: [...jobs.values()].map(snapshot), torrents })
 }, 500)
 

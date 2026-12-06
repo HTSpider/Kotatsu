@@ -11,6 +11,7 @@ import ffprobeStatic from 'ffprobe-static'
 // Inside a packaged app the binaries sit outside the archive.
 const FFMPEG = ffmpegStatic.replace('app.asar', 'app.asar.unpacked')
 const FFPROBE = ffprobeStatic.path.replace('app.asar', 'app.asar.unpacked')
+const STYLED = new Set(['ass', 'ssa'])
 const TEXT_SUBS = new Set(['subrip', 'srt', 'ass', 'ssa', 'mov_text', 'webvtt', 'text'])
 // Each copy of Kotatsu has its own (inside its user-data), so a second copy starting never trips over the first.
 const SUB_FOLDER = path.join(app.getPath('userData'), 'subs-temp')
@@ -28,10 +29,19 @@ function runProbe(args, timeout = 180000) {
   })
 }
 
+// What ffmpeg reads: a file or local address, or a video from a web address ({ url, headers, hls }) with the headers its
+// server wants (a Referer, say). HLS playlists may name their pieces with any extension.
+function inputArgs(input) {
+  if (typeof input === 'string') return ['-i', input]
+  const headers = Object.entries(input.headers || {}).map(([k, v]) => `${k}: ${v}
+`).join('')
+  return [...(headers ? ['-headers', headers] : []), ...(input.hls ? ['-allowed_extensions', 'ALL'] : []), '-i', input.url]
+}
+
 export async function probe(input) {
   const out = await runProbe(['-v', 'error', '-probesize', '2000000', '-analyzeduration', '2000000', '-show_chapters', '-show_entries',
     'format=duration:stream=index,codec_type,codec_name,profile,pix_fmt,channels,color_transfer:stream_tags=language,title:stream_disposition=default,forced',
-    '-of', 'json', input])
+    '-of', 'json', ...inputArgs(input)])
   const data = JSON.parse(out)
   const streams = data.streams || []
   const video = streams.find((s) => s.codec_type === 'video' && s.codec_name !== 'mjpeg' && s.codec_name !== 'png')
@@ -105,10 +115,13 @@ export function stream(key, input, info, { start, audio, can, onDisk = false }) 
   // The MP4 still starts at zero, so a tiny second output notes the real time of the first video packet.
   // From the very start there's nothing to jump to; a jump would make ffmpeg read the end of the file first (slow on a torrent).
   const seek = start >= 1 ? ['-ss', String(start)] : []
-  const args = ['-v', 'error', '-nostdin', '-y', '-noaccurate_seek', '-copyts', ...seek, '-i', input, '-map', '0:v:0']
+  const args = ['-v', 'error', '-nostdin', '-y', '-noaccurate_seek', '-copyts', ...seek, ...inputArgs(input), '-map', '0:v:0']
   if (audioTrack) {
     args.push('-map', `0:a:${audioTrack.n}`)
-    args.push(...(audioTrack.codec === 'aac' && audioTrack.channels <= 2 ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-ac', '2', '-b:a', '192k']))
+    // HLS audio (AAC in ADTS frames) is re-encoded rather than copied: copied, the MP4's header is written before the
+    // audio's setup is known, and the player can't read the feed at all ("stream parsing failed", 2026-11-27).
+    const copyAudio = audioTrack.codec === 'aac' && audioTrack.channels <= 2 && !input?.hls
+    args.push(...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-ac', '2', '-b:a', '192k']))
   }
   args.push(...videoArgs(info, can), '-sn', '-dn', '-map_chapters', '-1', '-map_metadata', '-1',
     '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1')
@@ -121,6 +134,13 @@ export function stream(key, input, info, { start, audio, can, onDisk = false }) 
     const file = path.join(SUB_FOLDER, `${run}-${sub.n}.srt`)
     subFiles.push({ n: sub.n, file })
     args.push('-map', `0:s:${sub.n}`, '-c:s', 'srt', '-flush_packets', '1', '-f', 'srt', file)
+    // Styled tracks (.ass, as fansubs make them) are also kept as they are, for the player to draw with their fonts,
+    // colours and positions (signs, songs). ignore_readorder: otherwise a feed started mid-file writes nothing until the end.
+    if (STYLED.has(sub.codec)) {
+      const styled = path.join(SUB_FOLDER, `${run}-${sub.n}.ass`)
+      subFiles.push({ n: sub.n, file: styled, styled: true })
+      args.push('-map', `0:s:${sub.n}`, '-c:s', 'copy', '-flush_packets', '1', '-ignore_readorder', '1', '-f', 'ass', styled)
+    }
   }
   const child = spawn(FFMPEG, args, { windowsHide: true })
   child.stderr.on('data', (d) => console.error('ffmpeg:', String(d).trim()))
@@ -144,6 +164,16 @@ async function firstVideoTime(file, child) {
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   return null
+}
+
+// A short clip (picture and one audio track) cut exactly from `start`, for a line saved while Anki Card Miner is closed.
+export function cutClip(input, start, length, audioN, out) {
+  return new Promise((resolve) => {
+    const args = ['-v', 'error', '-nostdin', '-y', '-ss', start.toFixed(3), ...inputArgs(input), '-t', length.toFixed(3), '-map', '0:v:0']
+    if (audioN !== null) args.push('-map', `0:a:${audioN}`, '-c:a', 'aac', '-ac', '2', '-b:a', '192k')
+    args.push('-vf', "scale='min(1280,iw)':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-sn', '-dn', '-map_chapters', '-1', out)
+    execFile(FFMPEG, args, { timeout: 120000, windowsHide: true }, (error) => resolve(!error && fs.existsSync(out)))
+  })
 }
 
 export function stop(key, forget = false) {
@@ -238,10 +268,92 @@ export function subtitlesSoFar(key, n) {
   const entry = running.get(key)
   if (!entry) return []
   const cues = []
-  for (const part of entry.files.filter((f) => f.n === n)) {
+  for (const part of entry.files.filter((f) => f.n === n && !f.styled)) {
     try {
       cues.push(...parseSrt(fs.readFileSync(part.file, 'utf8')))
     } catch { /* not written yet */ }
   }
   return merge(cues)
+}
+
+// ----- Styled subtitles -----
+// A styled track as one .ass file: the header (styles, video size) from the first part, then every line once. While
+// streaming each start writes its own part, so they're put together.
+export function mergeAss(texts) {
+  let head = ''
+  const lines = new Set()
+  for (const text of texts) {
+    const at = text.search(/^\[Events\]/m)
+    if (at < 0) continue
+    const events = text.slice(at).replace(/\r/g, '').split('\n')
+    const format = events.find((l) => /^Format:/i.test(l))
+    if (!head && format) head = text.slice(0, at).replace(/\r/g, '') + '[Events]\n' + format + '\n'
+    for (const l of events) if (/^(Dialogue|Comment):/i.test(l)) lines.add(l)
+  }
+  return head ? head + [...lines].join('\n') + '\n' : null
+}
+
+// While streaming, the styled lines ffmpeg has reached so far.
+export function styledSoFar(key, n) {
+  const entry = running.get(key)
+  if (!entry) return null
+  const texts = []
+  for (const part of entry.files.filter((f) => f.n === n && f.styled)) {
+    try { texts.push(fs.readFileSync(part.file, 'utf8')) } catch { /* not written yet */ }
+  }
+  return mergeAss(texts)
+}
+
+// A finished file's styled track, read once.
+const wholeStyled = new Map()
+export function styledWhole(key, filePath, n) {
+  const id = `${key}:${n}`
+  if (!wholeStyled.has(id)) {
+    wholeStyled.set(id, new Promise((resolve) => {
+      execFile(FFMPEG, ['-v', 'error', '-nostdin', '-i', filePath, '-map', `0:s:${n}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'],
+        { maxBuffer: 64 * 1024 * 1024, timeout: 120000, windowsHide: true }, (error, stdout) => resolve(error ? null : mergeAss([String(stdout)])))
+    }))
+  }
+  return wholeStyled.get(id)
+}
+
+// The fonts packed inside the video (Matroska attachments: fansubs bring their own). They sit at the start of the file,
+// so only that much is read, even from a torrent. Returns the font file names; fontFile() gives one's path.
+// Each is saved under a name Kotatsu picks (font0.ttf...): the name stored in the video could hold a folder path, and
+// ffmpeg would write there.
+const FONT_FILE = /\.(ttf|otf|ttc|woff2?)$/i
+const FONT_TYPE = /font|truetype|opentype/i
+const fontJobs = new Map()
+export function fonts(key, input) {
+  if (typeof input !== 'string') return Promise.resolve([]) // web videos (HLS) have none
+  if (!fontJobs.has(key)) {
+    const folder = path.join(SUB_FOLDER, `fonts-${key}`)
+    fs.mkdirSync(folder, { recursive: true })
+    fontJobs.set(key, (async () => {
+      let attachments = []
+      try {
+        const out = await runProbe(['-v', 'error', '-select_streams', 't', '-show_entries', 'stream_tags=filename,mimetype', '-of', 'json', input], 60000)
+        attachments = JSON.parse(out).streams || []
+      } catch { return [] }
+      const args = ['-v', 'error', '-nostdin', '-y']
+      const names = []
+      attachments.forEach((a, i) => {
+        const file = String(a.tags?.filename || '')
+        if (!FONT_FILE.test(file) && !FONT_TYPE.test(a.tags?.mimetype || '')) return
+        const name = `font${i}${(file.match(FONT_FILE)?.[0] || '.ttf').toLowerCase()}`
+        names.push(name)
+        args.push(`-dump_attachment:t:${i}`, path.join(folder, name))
+      })
+      if (!names.length || names.length > 200) return []
+      // ffmpeg writes the attachments as it opens the file, then stops (no output asked for).
+      await new Promise((resolve) => execFile(FFMPEG, [...args, '-i', input], { timeout: 90000, windowsHide: true }, () => resolve()))
+      return names.filter((n) => fs.existsSync(path.join(folder, n)))
+    })())
+  }
+  return fontJobs.get(key)
+}
+export function fontFile(key, name) {
+  if (!FONT_FILE.test(name) || name !== path.basename(name)) return null
+  const file = path.join(SUB_FOLDER, `fonts-${key}`, name)
+  return fs.existsSync(file) ? file : null
 }

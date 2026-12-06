@@ -34,6 +34,19 @@ Or double-click `Start Kotatsu.bat`.
 `npm run make-app` makes `app\Kotatsu.exe`, a copy with Kotatsu's own name and icon that you can pin to the taskbar.
 It still runs the code in this folder, so code changes show up without running it again.
 
+## Kotatsu on your phone
+
+The phone app (Android) is a whole Kotatsu of its own: it runs the same server as the PC inside the app, so it works anywhere, with or without your PC.
+
+- **Watch and read anywhere.** Streaming, sources, manga and search all work on mobile data or any Wi-Fi. Videos play in Android's own player (MKV, hardware decoding), with Skip opening, Next episode, and Japanese subtitles: hold the screen to see the Japanese line. Double-tap the left or right side to jump 10 seconds.
+- **Downloads go to the phone** and carry on in the background (a notification shows how they're going). Played from the Downloads tab or the show's page, with no internet needed.
+- **Offline.** Anything you download keeps its pages on the phone, and with no internet the app answers straight away from what it has.
+- **Cast to a TV.** The cast button in the player sends the video to a Chromecast or a TV with Chromecast built in; the phone's controls then work the TV.
+- **Linked with your PC.** In Kotatsu on your PC, open Settings › Phone and switch it on. In the app, open Settings › Your PC and scan the code (or type the address and 6 digits). From then on, whenever the phone is on your home Wi-Fi and Kotatsu is open on the PC, the two swap where you are in everything; the phone uses the PC's AniList login and keys; lines saved with Save line and bubbles saved in the reader go to your PC, which turns them into Anki Card Miner lines; and the app updates itself from your PC.
+- **Synced through your own cloud.** If the PC has a Supabase project set up (Settings › Cloud sync; it's picked up by itself from Kaizen when Kaizen sits next to Kotatsu), the PC hands it to the phone when they link. From then on the two keep in step through it, encrypted with a key only your devices have, even when only one of them is on and wherever you are. New versions of Kotatsu itself still come over home Wi-Fi.
+
+To build the app, run `build-apk.cmd` once on the PC (it needs JDK 21 and the Android SDK, and downloads Node.js for Android the first time). It makes `mobile/kotatsu.apk`. Install it on the phone (or scan the PC's code with the phone's camera: the page that opens has a "Get the app" button). After that, changes to Kotatsu reach a linked phone by themselves; only changes to the app's own Android parts need `build-apk.cmd` again, and the app then offers "Update the app" in Settings.
+
 ## Your own integrations
 
 Kotatsu works without any accounts. Each integration is optional, set up once in **Settings**, and each one has a

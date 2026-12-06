@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kotatsu</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0C0C0E; color: #F4F4F5; font: 16px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; }
+  .logo { width: 84px; height: 84px; border-radius: 22px; background: linear-gradient(145deg, #6E5CF0, #4A3BC4); display: grid; place-items: center; font-size: 42px; box-shadow: 0 10px 30px rgba(91,75,219,.45); }
+  .bar { width: 120px; height: 3px; border-radius: 3px; background: #24242A; overflow: hidden; }
+  .bar i { display: block; width: 40%; height: 100%; background: #7C6CF2; animation: go 1.1s ease-in-out infinite; }
+  @keyframes go { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+</style>
+</head>
+<body>
+<!-- Shown for the second or two while Kotatsu's server starts inside the app; the app then opens Kotatsu itself. -->
+<div class="logo" aria-hidden="true">🍜</div>
+<div class="bar" role="progressbar" aria-label="Starting Kotatsu"><i></i></div>
+</body>
+</html>
