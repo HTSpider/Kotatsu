@@ -33,6 +33,7 @@ import * as planning from './planning.js'
 import * as recs from './recs.js'
 import * as remote from './remote.js'
 import * as trakt from './trakt.js'
+import { withSources, standAside, without, heard } from './available.js'
 import { mergeProgress, gone as progressGone, forget as forgetProgress } from './progress-merge.js'
 import { note } from './log.js'
 import { settings, saveSettings, progress, saveProgress, loadFile, saveFile } from './store.js'
@@ -226,7 +227,13 @@ route('GET', '/api/catalog', async (req, res, q) => {
     await media.catalog(q.get('type'), { search: q.get('search'), genre: q.get('genre'), year: q.get('year'), sort: q.get('sort') })
   // Searches carry no ratings, so "Top rated" fills them in and orders by them.
   if (q.get('search') && q.get('sort') === 'rating') list = (await media.withRatings(list)).sort((x, y) => (Number(y.rating) || 0) - (Number(x.rating) || 0))
-  send(res, 200, seen.decorate(list, { keepOrder: Boolean(q.get('search')) }))
+  send(res, 200, seen.decorate(withSources(list), { keepOrder: Boolean(q.get('search')) }))
+})
+
+// Posters already on the page whose titles turned out to have no sources (see available.js).
+route('POST', '/api/no-sources', async (req, res) => {
+  const ids = (await readBody(req)).ids
+  send(res, 200, without(Array.isArray(ids) ? ids.slice(0, 500).map(String) : []))
 })
 
 // The search filters, checked (AniList only takes its own words for these).
@@ -274,12 +281,15 @@ route('POST', '/api/planning', async (req, res) => {
   send(res, 200, { id: b.item?.id, on: Boolean(b.on) })
 })
 // Recommended for you (Home, Film & TV, Anime, Manga): saved picks, worked out in the background (recs.js).
-route('GET', '/api/recommended', async (req, res, q) => send(res, 200, seen.decorate(await recs.forPage(q.get('kind')))))
+route('GET', '/api/recommended', async (req, res, q) => send(res, 200, seen.decorate(withSources(await recs.forPage(q.get('kind'))))))
 // Because you watched X, genre rows and more for one tab (film, anime or manga): see discover.js.
 route('GET', '/api/discover', async (req, res, q) => {
   const r = await discover.forTab(q.get('tab'))
   if (!r) return send(res, 404, { error: 'Unknown tab' })
-  const mark = (rows) => rows.map((row) => ({ ...row, list: seen.decorate(row.list) }))
+  // Every row's titles checked together (one wait, not one per row); titles with no sources leave, and so do emptied rows.
+  const all = [...r.because, ...r.genres, ...r.extra].flatMap((row) => row.list)
+  const kept = new Set(withSources(all))
+  const mark = (rows) => rows.map((row) => ({ ...row, list: seen.decorate(row.list.filter((m) => kept.has(m))) })).filter((row) => row.list.length)
   send(res, 200, { ...r, because: mark(r.because), genres: mark(r.genres), extra: mark(r.extra) })
 })
 
@@ -670,7 +680,9 @@ anime.setStillWriting((filePath) => {
 const fromDownload = (filePath) => torrents.list().find((j) => j.mode === 'download' && j.filePath === filePath)
 
 route('GET', '/api/streams', async (req, res, q) => {
+  standAside()
   const list = await media.streams(q.get('type'), q.get('id'))
+  heard(String(q.get('id') || ''), list.length)
   // The title's country, so a dub in another language isn't taken for the original (cached; never holds Play up long).
   const m = await Promise.race([media.meta(q.get('type'), String(q.get('id') || '').split(':')[0]).catch(() => null), new Promise((r) => setTimeout(r, 1500))])
   const options = { country: m?.country || '' }

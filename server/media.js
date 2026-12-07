@@ -298,6 +298,24 @@ export function foreignDub(s, country) {
   return !(own && flags.some((f) => f.startsWith(own)))
 }
 
+// A local release with the original audio plus another language, and no English: Brazilian "DUAL" (Portuguese and
+// Korean), Spanish and Japanese, and so on. The subtitles are usually only in that other language too, so it isn't what
+// you want, even though it has the original audio (Hope's "O Primeiro Impacto ... DUAL" was the best pick over AMZN and YTS).
+export function localDual(s, country) {
+  const flags = String(s.flags || '').split(' · ').filter(Boolean)
+  const text = `${s.release || ''} ${s.filename || ''}`
+  if (flags.some((f) => /English|Multi/i.test(f)) || /\b(eng|english|multi)\b|(?<!web[ ._-]?)\bdl\b/i.test(text)) return false // German "DL": German and English
+  const own = originalOf(country)
+  const others = flags.filter((f) => !(own && f.startsWith(own)) && !/Japanese/i.test(f))
+  return others.length > 0 || OTHER_LANGUAGE.test(text)
+}
+
+export function localFirst(s, country) {
+  const own = originalOf(country)
+  if (own === 'Russian') return false
+  return /[Ѐ-ӿ]/.test(s.release || '') || /\bdub\s*\+\s*original\b/i.test(`${s.release || ''} ${s.filename || ''}`)
+}
+
 export function rankStreams(list, options = {}) {
   return [...list].sort((a, b) => scoreStream(b, options) - scoreStream(a, options))
 }
@@ -332,8 +350,14 @@ export function scoreStream(s, { english = false, country = '' } = {}) {
   // (Raws, with no subtitles at all, come last among the rest.)
   const text = `${s.release || ''} ${s.filename || ''}`
   const dub = foreignDub(s, country)
+  const local = !dub && localDual(s, country)
   if (dub) points -= 400
-  if (!dub && /dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b|jpn?[ ._+&/-]*eng|eng[ ._+&/-]*jpn?|japanese[ ._+&/-]*english|english[ ._+&/-]*japanese/i.test(text) || (/English/i.test(s.flags || '') && /Japanese/i.test(s.flags || ''))) points += 120
+  if (local) points -= 300
+  else if (/English/i.test(s.flags || '') && !localFirst(s, country)) points += 40 // English audio or subtitles named
+  // A release made for another country first (a Russian name, a Russian dub as the first track, "Dub + Original"):
+  // English is in there, but it isn't what plays or shows by default.
+  if (!dub && !local && localFirst(s, country)) points -= 80
+  if (!dub && !local && /dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b|jpn?[ ._+&/-]*eng|eng[ ._+&/-]*jpn?|japanese[ ._+&/-]*english|english[ ._+&/-]*japanese/i.test(text) || (/English/i.test(s.flags || '') && /Japanese/i.test(s.flags || ''))) points += 120
   if (/multi[ ._-]?subs?|multiple[ ._-]subtitle|jpn?[ ._-]?subs?|japanese[ ._-]subs?/i.test(text)) points += 60
   if (/(?<!erai-)\braws?\b/i.test(text) && !/sub/i.test(text)) points -= 150
   if (english) points += DUBBED.test(text) ? 400 : -200

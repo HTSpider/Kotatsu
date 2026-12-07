@@ -122,8 +122,8 @@ new MutationObserver((changes) => {
 // showSlide(n, from) is app.js's own slide change; from = 1 when the new slide comes from the right, -1 from the left.
 export function bannerSwipe(showSlide, slideCount) {
   const hero = document.getElementById('hero')
-  if (!hero || hero.classList.contains('short') || slideCount() < 2 || hero.dataset.swipe) return
-  hero.dataset.swipe = '1'
+  if (!hero || hero.classList.contains('short') || slideCount() < 2 || hero.kotatsuSwipe) return
+  hero.kotatsuSwipe = true // not a data- mark: a page put back by Back has the same HTML but none of the handlers
   let start = 0, dx = 0, dragging = false, pointer = null, anim = null, swallowClick = false
   const track = tracker()
   const parts = () => [hero.querySelector('.hero-words'), hero.querySelector('.slide.on')]

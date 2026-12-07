@@ -104,7 +104,7 @@ const planBig = (m) => `<button class="btn plan-btn" data-action="plan" data-id=
 const seenCard = (item, card) => `<div class="removable seenable${item.seen ? ' is-seen' : ''}${planned.has(item.id) ? ' is-planned' : ''}">${card}${seenButton(item)}${planButton(item)}</div>`
 
 // The Planning row (Home has anime from your AniList Planning list in it too), newest first.
-const planningRow = (items) => (items.length ? `<section class="section"><div class="section-head"><h2>Planning <span class="count">${items.length}</span></h2></div>
+const planningRow = (items) => (items.length ? `<section class="section planning"><div class="section-head"><h2>Planning <span class="count">${items.length}</span></h2></div>
   <div class="posters">${items.map((m) => (m.type === 'anime' ? anime.animeCard(m, { sub: m.year }) : posterCard(m, { sub: m.year }))).join('')}</div></section>` : '')
 
 function posterCard(item, { tag, sub, pct, removable, plain } = {}) {
@@ -904,12 +904,44 @@ const searchCache = new Map() // search address -> { html, at }
 const steps = new Map() // history step -> { top, rows }
 let stepCount = 0
 const whereNow = () => ({ top: page.scrollTop, rows: [...page.querySelectorAll('.slides')].map((r) => r.scrollLeft) })
+// The main tabs are also kept as they were drawn, so Back shows the very same page at once and the spot is still there
+// (drawing it again filled rows in later, after the spot had been given up on, and you landed at the top). Kept for 10
+// minutes, and dropped whenever something plays (Continue watching changes then).
+const SNAPSHOT_TABS = new Set(['home', 'movies', 'anime', 'manga'])
+const snapshots = new Map() // history step -> { html, at, spot }
+// The same tab opened again from the side bar (Home after a movie's page, say) comes back the same way, where you were.
+const tabSnapshots = new Map() // tab -> { html, at, spot }
+const forgetSnapshots = () => { snapshots.clear(); tabSnapshots.clear() }
+window.addEventListener('kotatsu-played', forgetSnapshots)
+
+// Movies and shows still being checked for sources when the page was drawn: posters whose titles turn out to have none
+// are taken away a little later (Planning keeps what you put there). A few looks, while the page stays the same.
+function dropNoSources(ticket, looks = [4000, 15000, 40000, 90000]) {
+  if (!looks.length) return
+  setTimeout(async () => {
+    if (ticket !== current.ticket) return
+    const cards = [...page.querySelectorAll('a.poster[href^="#/title/"]')].filter((a) => !a.closest('.planning'))
+    const ids = [...new Set(cards.map((a) => a.getAttribute('href').split('/')[3]).filter(Boolean))]
+    if (!ids.length) return
+    const none = new Set(await api('/api/no-sources', { ids }).catch(() => []))
+    if (ticket !== current.ticket) return
+    for (const a of cards) if (none.has(a.getAttribute('href').split('/')[3])) (a.closest('.seenable') || a).remove()
+    dropNoSources(ticket, looks.slice(1))
+  }, looks[0])
+}
 
 async function show() {
   if (current.hash && current.hash !== location.hash) {
     visits.set(current.hash, whereNow())
   }
   if (current.step) steps.set(current.step, whereNow())
+  // Only a page you're leaving is kept: one drawn again where it is (after removing something, say) must really redraw.
+  const leaving = current.step && current.step !== history.state?.kotatsuStep
+  if (leaving && current.snapshot && current.ticket === current.drawnTicket) {
+    const kept = { html: page.innerHTML, at: Date.now(), spot: whereNow(), slides: current.slides, slide: current.slide }
+    snapshots.set(current.step, kept)
+    tabSnapshots.set(current.snapshot, kept)
+  }
   let step = history.state?.kotatsuStep
   const returning = Boolean(step) // a step you've been on before: Back, Forward, or the page drawn again
   if (!step) {
@@ -934,8 +966,13 @@ async function show() {
   const searching = searchable && (q || filtersOn(name, params))
   if (searching) lastSearch[name] = hash
   else if (searchable) delete lastSearch[name]
-  const cached = searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null
-  const draw = searching
+  current.snapshot = !searching && !rest[0] && SNAPSHOT_TABS.has(name) ? name : null
+  const redraw = returning && !leaving // the same page drawn again: never from a kept copy
+  const snap = current.snapshot && !redraw && (returning ? snapshots.get(step) : tabSnapshots.get(name))
+  const kept = snap?.at > Date.now() - 600000 ? snap.html : null
+  if (kept) { current.slides = snap.slides; current.slide = snap.slide || 0 } // the banner goes on from the same slide
+  const cached = kept ?? (searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null)
+  const draw = kept ? async () => kept : searching
     ? async () => cached ?? searchPage(name, q, params).then((h) => { if (!extra) searchCache.set(hash, { html: h, at: Date.now() }); return h })
     : pages[name] || extra?.page || pages.home
   const keepScroll = (draw === pages.title && current.drawn === pathPart) || Boolean(cached)
@@ -951,7 +988,7 @@ async function show() {
     if (!plannedReady) loadPlanned()
     await plannedReady
     html = await draw(params, rest)
-    if (searchable) html = searchBox(searchable, q, params) + html
+    if (searchable && !kept) html = searchBox(searchable, q, params) + html
   } catch (error) {
     html = `<div class="content"><p class="empty">Couldn't load this page: ${esc(error.message)}</p><div><button class="btn" data-action="retry">Try again</button></div></div>`
   }
@@ -966,9 +1003,11 @@ async function show() {
     if (art) page.insertAdjacentHTML('afterbegin', `<div class="ambient" id="ambient" style="background-image:${art.replace(/"/g, "'")}"></div>`)
   }
   current.drawn = pathPart
+  current.drawnTicket = ticket
+  dropNoSources(ticket)
   makeCarousels(page)
   anime.markFillerCards()
-  const back = (returning && steps.get(step)) || (searching && visits.get(hash))
+  const back = (returning && steps.get(step)) || (kept && snap.spot) || (searching && visits.get(hash))
   if (back) {
     const put = () => {
       page.scrollTop = back.top
@@ -997,15 +1036,20 @@ async function show() {
 // Rows that slide sideways, like Seanime's: one line of cards, with arrows when there are more than fit.
 // Every row of cards on the tabs (Continue watching, Up next, Popular…), not grids like Your list or search results.
 export function makeCarousels(root) {
-  const rows = [...root.querySelectorAll('.resume-row, .section > .posters')]
-    .filter((row) => !row.closest('.carousel') && !row.closest('.list-section'))
+  const rows = [...root.querySelectorAll('.resume-row, .section > .posters, .section > .carousel > .posters')].filter((row) => !row.closest('.list-section'))
   for (const row of rows) {
-    const wrap = document.createElement('div')
-    wrap.className = 'carousel'
-    row.before(wrap)
-    wrap.append(row)
-    row.classList.add('slides')
-    wrap.insertAdjacentHTML('beforeend', `<button class="slide-arrow prev" aria-label="Back" hidden>${icons.back}</button><button class="slide-arrow next" aria-label="More" hidden>${icons.back}</button>`)
+    if (row.kotatsuCarousel) continue
+    row.kotatsuCarousel = true
+    // A page put back as it was (Back) already has its rows wrapped, but its arrows have no clicks yet.
+    let wrap = row.closest('.carousel')
+    if (!wrap) {
+      wrap = document.createElement('div')
+      wrap.className = 'carousel'
+      row.before(wrap)
+      wrap.append(row)
+      row.classList.add('slides')
+      wrap.insertAdjacentHTML('beforeend', `<button class="slide-arrow prev" aria-label="Back" hidden>${icons.back}</button><button class="slide-arrow next" aria-label="More" hidden>${icons.back}</button>`)
+    }
     const prev = wrap.querySelector('.prev')
     const next = wrap.querySelector('.next')
     const update = () => {
@@ -1478,11 +1522,13 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'seen') {
       const on = a.seen !== 'true'
       await api('/api/seen', { id: a.id, seen: on })
+      forgetSnapshots()
       showSeen(a.id, on)
     } else if (a.action === 'plan') {
       const on = el.getAttribute('aria-pressed') !== 'true'
       const item = JSON.parse(a.item)
       await api('/api/planning', { item, on })
+      forgetSnapshots()
       if (on) planned.add(item.id)
       else planned.delete(item.id)
       searchCache.clear()
@@ -1490,6 +1536,7 @@ document.addEventListener('click', async (event) => {
       toast(on ? `Added ${item.name} to Planning` : `Removed ${item.name} from Planning`, 'good')
     } else if (a.action === 'forget') {
       await api('/api/progress/remove', { id: a.id })
+      forgetSnapshots()
       toast(`Removed ${a.name} from Continue watching`, 'good')
       show()
     }

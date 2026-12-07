@@ -214,6 +214,7 @@ let open = null
 const englishLogo = (url) => url.replace(/^https:\/\/images\.metahub\.space\/logo\/\w+\/(tt\d+)\/img$/, '/api/logo/$1')
 export async function openPlayer(args) {
   let { key, url = null, pcKey = null, info, stream, resumeAt, next = null, otherSource = null, onClose, prepare = null, skip = [] } = args
+  window.dispatchEvent(new Event('kotatsu-played')) // pages kept for Back are out of date once something plays
   // Another video straight away (Play now, another source): stay full screen on the same screen. Leaving full screen
   // and putting the old main display back in between moved the window to a different monitor.
   if (open) await open.close(false, true)

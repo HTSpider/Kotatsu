@@ -25,7 +25,17 @@ const note = (message) => send({ type: 'event', name: 'note', message })
 const emit = (name, job, extra = {}) => send({ type: 'event', name, key: job.key, job: snapshot(job), ...extra })
 
 // uTP and TCP both: tools/patch-webtorrent.cjs makes a failed uTP attempt switch to TCP at once.
-const client = new WebTorrent({ maxConns: 150 })
+// Every open connection takes a line in the home router's connection table, which only has room for a few thousand.
+// 150 per torrent, with a dozen warm-ups open at once, filled it, and the router then dropped everyone else's new
+// connections (Discord voice, web pages, Anki sync). 80 people at once is still plenty to stream from.
+const client = new WebTorrent({ maxConns: 80 })
+
+// Warm-ups are guesses, so they're kept small: only the newest few are open (each list of streams warms its top 5),
+// each one stops dialling new people once it has the torrent's details and keeps just a handful, and each closes after
+// 2 minutes. The people it hears about are still noted, so Play gets the same head start.
+const WARM_MAX = 5
+const WARM_KEEP = 10
+const WARM_LIFE = 2 * 60 * 1000
 client.on('error', (error) => note(`torrent engine: ${error.message}`))
 
 const jobs = new Map()
@@ -55,15 +65,26 @@ function snapshot(job) {
 function peek(infoHash, trackers = []) {
   const existing = client.torrents.find((t) => t.infoHash === infoHash)
   if (existing) return existing
+  // Make room: close the oldest warm-ups, but never one a pack's file list is waiting on.
+  const warmOnes = client.torrents.filter((t) => t.peek && !t.destroyed && !t.listing)
+  for (const old of warmOnes.slice(0, Math.max(0, warmOnes.length - WARM_MAX + 1))) old.destroy({ destroyStore: true })
   const magnet = `magnet:?xt=urn:btih:${infoHash}` + [...new Set([...(trackers || []), ...TRACKERS])].map((t) => '&tr=' + encodeURIComponent(t)).join('')
   const torrent = client.add(magnet, { path: path.join(CACHE, 'peek', infoHash), deselect: true })
   torrent.peek = true
   torrent.foundPeers = new Set()
-  torrent.on('peer', (addr) => { if (typeof addr === 'string') torrent.foundPeers.add(addr) })
+  const remember = (addr) => { if (typeof addr === 'string') torrent.foundPeers.add(addr) }
+  torrent.on('peer', remember)
+  // Once paused, the people it hears about come as 'invalidPeer' instead: still worth remembering for Play.
+  torrent.on('invalidPeer', (addr) => { if (torrent.paused) remember(addr) })
+  torrent.once('ready', () => {
+    if (torrent.destroyed || !torrent.peek) return
+    torrent.pause()
+    torrent.wires.slice(WARM_KEEP).forEach((wire) => wire.destroy())
+  })
   torrent.on('error', () => {})
   setTimeout(() => {
     if (!torrent.destroyed && torrent.peek) torrent.destroy({ destroyStore: true })
-  }, 5 * 60 * 1000)
+  }, WARM_LIFE)
   return torrent
 }
 
@@ -77,10 +98,15 @@ function warm(infoHash, trackers) {
 async function filesIn(infoHash, trackers) {
   const torrent = peek(infoHash, trackers)
   if (!torrent.ready) {
-    await Promise.race([
-      new Promise((resolve) => torrent.once('ready', resolve)),
-      new Promise((resolve, reject) => setTimeout(() => reject(new Error('Nobody is sharing this pack right now.')), 60000)),
-    ])
+    torrent.listing = true
+    try {
+      await Promise.race([
+        new Promise((resolve) => torrent.once('ready', resolve)),
+        new Promise((resolve, reject) => setTimeout(() => reject(new Error('Nobody is sharing this pack right now.')), 60000)),
+      ])
+    } finally {
+      torrent.listing = false
+    }
   }
   return torrent.files.map((f, idx) => ({ idx, name: f.name, path: f.path, length: f.length }))
 }
