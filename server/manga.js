@@ -188,27 +188,52 @@ export const JAPANESE = ['rawkuma']
 // Japanese chapters are matched and saved separately (key "ja123"), so they never mix with the English ones.
 export const keyFor = (id, japanese) => (japanese ? `ja${id}` : String(id))
 
+// The best search result for this manga on one site, or null (nothing close enough).
+async function lookOn(key, media) {
+  const titles = [...new Set([media.romaji, media.english, media.name].filter(Boolean))]
+  let best = null
+  for (const title of titles) {
+    const results = await SOURCES[key].search(title).catch(() => [])
+    for (const r of results) {
+      const score = r.anilist && Number(r.anilist) === media.id ? 2 : Math.max(...titles.map((t) => likeness(t, r.title)))
+      if (!best || score > best.score) best = { ...r, score }
+    }
+    if (best?.score >= 0.95) break
+  }
+  return best && best.score >= 0.6 ? { source: key, id: best.id, title: best.title } : null
+}
+
 export async function match(media, source, japanese = false) {
   const key = keyFor(media.id, japanese)
   const saved = sourceMap[key]
   if (saved && (!source || saved.source === source)) return saved
   const order = source ? [source] : japanese ? JAPANESE : ENGLISH
-  const titles = [media.romaji, media.english, media.name].filter(Boolean)
-  const keyOf = key
-  for (const key of order) {
-    let best = null
-    for (const title of [...new Set(titles)]) {
-      const results = await SOURCES[key].search(title).catch(() => [])
-      for (const r of results) {
-        const score = r.anilist && Number(r.anilist) === media.id ? 2 : Math.max(...titles.map((t) => likeness(t, r.title)))
-        if (!best || score > best.score) best = { ...r, score }
-      }
-      if (best?.score >= 0.95) break
-    }
-    if (best && best.score >= 0.6) {
-      sourceMap[keyOf] = { source: key, id: best.id, title: best.title }
+  for (const site of order) {
+    const found = await lookOn(site, media)
+    if (found) {
+      sourceMap[key] = found
       saveMap()
-      return sourceMap[keyOf]
+      return found
+    }
+  }
+  return null
+}
+
+// When the site a manga is matched to lets it down (no chapters, a missing chapter, pages that won't load: the site
+// is down, blocked where you are, or matched the wrong manga), the other sites are tried in turn, and the first that
+// works becomes the manga's site from then on. Gives { found, list } or null when no site has it.
+export async function anotherSite(media, japanese, works) {
+  const key = keyFor(media.id, japanese)
+  const tried = sourceMap[key]?.source
+  for (const site of japanese ? JAPANESE : ENGLISH) {
+    if (site === tried) continue
+    const found = await lookOn(site, media).catch(() => null)
+    if (!found) continue
+    const result = await works(found).catch(() => null)
+    if (result) {
+      sourceMap[key] = found
+      saveMap()
+      return { found, result }
     }
   }
   return null

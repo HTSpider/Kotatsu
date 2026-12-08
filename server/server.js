@@ -15,6 +15,7 @@ import * as anilist from './anilist.js'
 import * as anime from './anime.js'
 import * as manga from './manga.js'
 import * as raws from './raws.js'
+import * as novels from './novels.js'
 import * as rawsplit from './rawsplit.js'
 import * as local from './local.js'
 import * as news from './news.js'
@@ -1279,9 +1280,11 @@ const usesVolumes = (id) => manga.savedMatch(manga.keyFor(id, true))?.source ===
 route('GET', /^\/api\/manga\/(\d+)$/, async (req, res, q, [id]) => {
   const ja = q.get('lang') === 'ja'
   const m = await anilist.mangaMedia(id)
+  // Light novels are read from EPUB volumes (see novels.js), not from the manga chapter sites.
+  if (m.format === 'NOVEL') return send(res, 200, { ...m, novel: true, lang: 'en', source: null, sources: [], chapterList: [], downloaded: [], shelf: novels.shelf(id) })
   if (ja && q.get('source') === 'volumes') manga.setMatch(manga.keyFor(id, true), 'volumes', 'volumes', 'Your volumes')
   else if (ja && q.get('source') && usesVolumes(id)) manga.forgetMatch(manga.keyFor(id, true))
-  const found = ja && usesVolumes(id) ? null : await manga.match(m, q.get('source') || undefined, ja).catch(() => null)
+  let found = ja && usesVolumes(id) ? null : await manga.match(m, q.get('source') || undefined, ja).catch(() => null)
   if (ja && (!found || usesVolumes(id))) {
     return send(res, 200, {
       ...m, lang: 'ja', volumesMode: true, ...volumesView(id),
@@ -1290,7 +1293,12 @@ route('GET', /^\/api\/manga\/(\d+)$/, async (req, res, q, [id]) => {
       chaptersProblem: null, noChapterSite: !found,
     })
   }
-  const chapters = await manga.chapters(found).catch((error) => ({ error: error.message }))
+  let chapters = await manga.chapters(found).catch((error) => ({ error: error.message }))
+  // Its site has no chapters for it (or didn't answer): the other sites are tried, unless you picked this one yourself.
+  if (!q.get('source') && (!Array.isArray(chapters) || !chapters.length)) {
+    const other = await manga.anotherSite(m, ja, async (f) => { const list = await manga.chapters(f); return list.length ? list : null })
+    if (other) ({ found, result: chapters } = other)
+  }
   send(res, 200, {
     ...m, lang: ja ? 'ja' : 'en',
     source: found, sources: [...(ja ? manga.JAPANESE : manga.ENGLISH).map((key) => ({ key, name: manga.SOURCES[key].name })), ...(ja ? [{ key: 'volumes', name: 'Volumes (Nyaa)' }] : [])],
@@ -1299,6 +1307,40 @@ route('GET', /^\/api\/manga\/(\d+)$/, async (req, res, q, [id]) => {
     chaptersProblem: chapters.error || null,
     downloaded: Object.keys(manga.downloaded(manga.keyFor(id, ja))).map(Number),
   })
+})
+
+// ----- Light novels (EPUB volumes from Nyaa) -----
+
+route('GET', /^\/api\/novels\/(\d+)\/shelf$/, async (req, res, q, [id]) => send(res, 200, { shelf: novels.shelf(id) }))
+route('GET', /^\/api\/novels\/(\d+)\/packs$/, async (req, res, q, [id]) => {
+  send(res, 200, { packs: await novels.search(await anilist.mangaMedia(id)) })
+})
+route('GET', '/api/novels/volumes', async (req, res, q) => {
+  const hash = String(q.get('hash') || '').toLowerCase()
+  if (!/^[0-9a-f]{40}$/.test(hash)) return send(res, 400, { error: 'Unknown pack' })
+  send(res, 200, await novels.contents(hash, q.get('title') || ''))
+})
+route('POST', /^\/api\/novels\/(\d+)\/download$/, async (req, res, q, [id]) => {
+  const b = await readBody(req)
+  if (!/^[0-9a-f]{40}$/i.test(b.infoHash || '') || !Array.isArray(b.volumes)) return send(res, 400, { error: 'Unknown pack' })
+  const m = await anilist.mangaMedia(id)
+  const have = new Set(Object.keys(novels.downloaded(id)).map(Number))
+  const queued = b.volumes.filter((v) => Number.isFinite(Number(v.volume)) && Number.isInteger(Number(v.idx)) && !have.has(Number(v.volume)))
+  for (const v of queued) novels.download(m, String(b.infoHash).toLowerCase(), { volume: Number(v.volume), idx: Number(v.idx) })
+  send(res, 200, { queued: queued.map((v) => Number(v.volume)) })
+})
+route('GET', /^\/api\/novels\/(\d+)\/chapter$/, async (req, res, q, [id]) => {
+  try {
+    send(res, 200, novels.chapter(id, Number(q.get('volume')), Number(q.get('chapter')) || 0))
+  } catch (error) {
+    send(res, 404, { error: error.message })
+  }
+})
+route('GET', /^\/api\/novels\/(\d+)\/image$/, async (req, res, q, [id]) => {
+  const found = novels.image(id, Number(q.get('volume')), String(q.get('p') || ''))
+  if (!found) return send(res, 404, { error: 'Not found' })
+  res.writeHead(200, { 'Content-Type': found.type, 'Cache-Control': 'max-age=86400' })
+  res.end(found.data)
 })
 
 route('GET', '/api/manga/search', async (req, res, q) => {
@@ -1325,11 +1367,21 @@ route('GET', /^\/api\/manga\/(\d+)\/pages$/, async (req, res, q, [id]) => {
   const local = manga.localPages(manga.keyFor(id, ja), number)
   if (local) return send(res, 200, { pages: local.map((p) => `/api/manga/file?p=${encodeURIComponent(p)}`), local: true })
   const m = await anilist.mangaMedia(id)
-  const found = await manga.match(m, undefined, ja)
-  const chapter = (await manga.chapters(found)).find((c) => c.number === number)
-  if (!chapter) return send(res, 404, { error: "That chapter isn't on this source." })
-  const urls = await manga.pages(found.source, chapter.id)
-  send(res, 200, { pages: urls.map((u) => `/api/manga/image?s=${found.source}&u=${encodeURIComponent(u)}`), local: false })
+  // The chapter from the manga's site, or (when that site doesn't have it or won't open) from the next site that does.
+  const pagesOn = async (f) => {
+    const chapter = (await manga.chapters(f)).find((c) => c.number === number)
+    if (!chapter) return null
+    const urls = await manga.pages(f.source, chapter.id)
+    return urls.length ? urls : null
+  }
+  let found = await manga.match(m, undefined, ja).catch(() => null)
+  let urls = found ? await pagesOn(found).catch(() => null) : null
+  if (!urls) {
+    const other = await manga.anotherSite(m, ja, pagesOn)
+    if (other) ({ found, result: urls } = other)
+  }
+  if (!urls) return send(res, 404, { error: 'none of the manga sites could open it right now. Try again in a little while.' })
+  send(res, 200, { pages: urls.map((u) => `/api/manga/image?s=${found.source}&u=${encodeURIComponent(u)}`), local: false, source: found })
 })
 
 route('GET', '/api/manga/image', async (req, res, q) => {
@@ -1489,6 +1541,12 @@ async function nextAfter(b) {
     const out = m.aired ?? m.episodes
     return out && ep <= out ? { videoId: `al${b.anilistId}:${ep}`, season: null, episode: ep, episodeName: '' } : null
   }
+  // Light novels: the next chapter of the volume, or the start of the next volume on your PC.
+  if (b.type === 'manga-novel' && b.anilistId) {
+    const [, volume, index] = /:([\d.]+):(\d+)$/.exec(b.videoId || '') || []
+    const n = volume != null && novels.nextChapter(String(b.anilistId), Number(volume), Number(index))
+    return n ? { videoId: `mgn${b.anilistId}:${n.volume}:${n.index}`, season: null, episode: n.volume, episodeName: n.title } : null
+  }
   // Manga: the next chapter the source (or your split volumes) has.
   if (b.type === 'manga' && b.anilistId) {
     const id = String(b.anilistId)
@@ -1599,7 +1657,7 @@ async function recycleVolume(id, volume) {
 
 route('POST', '/api/progress', async (req, res) => {
   const b = await readBody(req)
-  if (!/^(tt\d+|al\d+|mg(j|jc)?\d+)$/.test(b.id || '')) return send(res, 400, { error: 'Missing title' })
+  if (!/^(tt\d+|al\d+|mg(j|jc|n)?\d+)$/.test(b.id || '')) return send(res, 400, { error: 'Missing title' })
   const isAnime = b.type === 'anime'
   const before = progress[b.id]
   const finished = watchedEnough(b)

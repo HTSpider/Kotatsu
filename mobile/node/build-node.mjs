@@ -8,9 +8,12 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const root = path.join(here, '..', '..')
+// KOTATSU_SOURCE: build from another copy of Kotatsu's code (for example a clean checkout of a release) instead of
+// this folder's, which may have unfinished changes in it.
+const root = process.env.KOTATSU_SOURCE ? path.resolve(process.env.KOTATSU_SOURCE) : path.join(here, '..', '..')
 const out = path.join(here, '..', 'android', 'app', 'src', 'main', 'assets', 'kotatsu')
 const stub = (name) => path.join(here, 'stubs', name)
+const PUBLIC = process.env.KOTATSU_PUBLIC === '1'
 
 fs.rmSync(out, { recursive: true, force: true })
 const common = {
@@ -31,13 +34,19 @@ const common = {
   // Native add-ons built for Windows can't run on a phone; the code around them carries on without them.
   external: ['utp-native', 'node-datachannel', 'bufferutil', 'utf-8-validate', 'fsevents', 'node:sqlite'],
   // A local add-on (private.js, kept out of the public code): included when this PC has it, since this copy only ever
-  // goes to your own phone.
+  // goes to your own phone. KOTATSU_PUBLIC=1 leaves it out (the app for friends, attached to a release).
   plugins: [{
+    name: 'source',
+    setup(b) {
+      if (!process.env.KOTATSU_SOURCE) return
+      b.onResolve({ filter: /^\.\.\/\.\.\/server\// }, (args) => (args.resolveDir === here ? { path: path.join(root, args.path.slice(6)) } : undefined))
+    },
+  }, {
     name: 'private-if-here',
     setup(b) {
       b.onResolve({ filter: /private\.js$/ }, (args) => {
         const file = path.resolve(args.resolveDir, args.path)
-        return fs.existsSync(file) ? { path: file } : { path: 'private', namespace: 'gone' }
+        return fs.existsSync(file) && !PUBLIC ? { path: file } : { path: 'private', namespace: 'gone' }
       })
       b.onLoad({ filter: /.*/, namespace: 'gone' }, () => ({ contents: 'throw new Error("not here")', loader: 'js' }))
     },
@@ -62,6 +71,7 @@ const pages = path.join(out, 'renderer')
 fs.mkdirSync(pages, { recursive: true })
 for (const name of fs.readdirSync(path.join(root, 'renderer'))) {
   if (name.endsWith('.ico')) continue
+  if (PUBLIC && (/^private/.test(name) || name === '_t')) continue // a copy for friends: no local add-on
   // (folders too: vendor/ holds JASSUB, for styled subtitles)
   fs.cpSync(path.join(root, 'renderer', name), path.join(pages, name), { recursive: true })
 }

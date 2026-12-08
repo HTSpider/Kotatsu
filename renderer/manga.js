@@ -3,6 +3,7 @@
 import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml } from './app.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
+import { novelSection } from './novel.js'
 
 const LISTS = [['CURRENT', 'Reading'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rereading']]
 const FORMATS = { MANGA: 'Manga', NOVEL: 'Light novel', ONE_SHOT: 'One shot' }
@@ -33,7 +34,10 @@ const grid = (title, items, opts = () => ({}), count = false) => (items.length
 
 // The main kinds, one click each (the same as picking Country and Format in the filters): Japanese manga, Korean
 // manhwa and webtoons, Chinese manhua, light novels. Shown on the Manga tab and above its results.
-const KINDS = [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa & webtoons', { country: 'KR' }], ['Manhua', { country: 'CN' }], ['Light novels', { format: 'NOVEL' }]]
+const KINDS = [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa & webtoons', { country: 'KR', format: 'MANGA' }], ['Manhua', { country: 'CN', format: 'MANGA' }], ['Light novels', { format: 'NOVEL' }]]
+const kindOf = (params) => KINDS.find(([, want]) => ['country', 'format'].every((k) => (params.get(k) || '') === (want[k] || '')))
+// The name of the kind picked, for the heading over the results ("Manga" when it's everything, or something else).
+export const kindName = (params) => { const k = kindOf(params); return k && k[0] !== 'All' ? k[0] : 'Manga' }
 export function kindPills(params = new URLSearchParams()) {
   const now = (want) => ['country', 'format'].every((k) => (params.get(k) || '') === (want[k] || ''))
   return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS.map(([label, want]) => {
@@ -51,7 +55,7 @@ export async function mangaPage(params) {
   const listName = params.get('list') || 'CURRENT'
   const reading = list.filter((m) => m.list.status === 'CURRENT' || m.list.status === 'REPEATING')
   // What you've read most recently in Kotatsu (the same row as Home's, manga only), including the next chapter after one you finished.
-  const going = unfinished(await api('/api/progress').catch(() => [])).filter((p) => p.type === 'manga' || p.type === 'manga-raw')
+  const going = unfinished(await api('/api/progress').catch(() => [])).filter((p) => p.type === 'manga' || p.type === 'manga-raw' || p.type === 'manga-novel')
   const slides = (reading.length ? reading : data.trending).filter((m) => m.background).slice(0, 5).map((m) => (reading.length
     ? {
         over: 'Continue reading', title: m.name, background: m.background,
@@ -103,7 +107,7 @@ export async function mangaTitle(params, [id]) {
   const read = m.list?.progress || 0
   const chips = [
     ...(score(m) ? [`<span class="chip score">★ ${score(m)}</span>`] : []),
-    ...[KIND[m.country] || FORMATS[m.format] || 'Manga', m.chapters ? `${m.chapters} chapters` : '', m.volumes ? `${m.volumes} volumes` : '', STATUS[m.status], m.year, ...m.genres.slice(0, 3)]
+    ...[(m.format === 'NOVEL' ? FORMATS.NOVEL : KIND[m.country]) || FORMATS[m.format] || 'Manga', m.chapters ? `${m.chapters} chapters` : '', m.volumes ? `${m.volumes} volumes` : '', STATUS[m.status], m.year, ...m.genres.slice(0, 3)]
       .filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`),
   ]
   const chapters = m.chapterList
@@ -120,8 +124,10 @@ export async function mangaTitle(params, [id]) {
   <div class="title-head">
     ${m.description ? `<p class="description" style="white-space:pre-line">${esc(m.description)}</p>` : ''}${(m.description || '').length > 240 ? '<button class="more-btn" data-action="more">More</button>' : ''}
     ${m.authors.length ? `<div class="people">By ${esc(m.authors.join(', '))}</div>` : ''}
-  </div>
-  <div class="seasons lang-switch" role="tablist" aria-label="Language">
+  </div>`
+  // Light novels: EPUB volumes and their chapters, read in the text reader (novel.js).
+  if (m.novel) return html + await novelSection(m) + relatedHtml(m) + '</div>'
+  html += `<div class="seasons lang-switch" role="tablist" aria-label="Language">
     <a role="tab" class="pill ${japanese ? '' : 'on'}" aria-selected="${!japanese}" href="#/manga/${m.id}?lang=en${source ? `&source=${source}` : ''}">English</a>
     <a role="tab" class="pill ${japanese ? 'on' : ''}" aria-selected="${japanese}" href="#/manga/${m.id}?lang=ja" lang="ja">日本語 Japanese</a>
   </div>`

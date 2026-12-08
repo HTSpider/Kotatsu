@@ -2,6 +2,7 @@
 import { openPlayer } from './player.js'
 import * as anime from './anime.js'
 import * as manga from './manga.js'
+import * as novel from './novel.js'
 import { icons } from './icons.js'
 import { isPhone } from './phone.js'
 import { closeDrawer, watchBanner } from './motion.js'
@@ -75,7 +76,7 @@ for (const link of document.querySelectorAll('.rail a[data-tab]')) link.insertAd
 
 // The page of what a Continue card is for (the anime, show, movie or manga), from the button beside its ×.
 const pageOf = (p) => (p.type === 'anime' ? `#/anime/${p.anilistId || String(p.id).replace(/^al/, '')}`
-  : String(p.type).startsWith('manga') ? `#/manga/${p.anilistId || String(p.id).replace(/^mg(jc?)?/, '')}` : `#/title/${p.type === 'movie' ? 'movie' : 'series'}/${p.id}`)
+  : String(p.type).startsWith('manga') ? `#/manga/${p.anilistId || String(p.id).replace(/^mg(jc?|n)?/, '')}` : `#/title/${p.type === 'movie' ? 'movie' : 'series'}/${p.id}`)
 const pageButton = (p) => `<a class="forget to-page" href="${pageOf(p)}" aria-label="Go to the page for ${esc(p.name)}" title="Go to the page">${icons.info}</a>`
 // The × that takes something out of Continue watching (shown on hover).
 const forgetButton = (p) => `<button class="forget" data-action="forget" data-id="${esc(p.id)}" data-name="${esc(p.name)}" aria-label="Remove ${esc(p.name)} from Continue watching" title="Remove from Continue watching">${icons.close}</button>`
@@ -130,8 +131,9 @@ const kindTag = (type) => ({ series: 'Show', anime: 'Anime', manga: 'Manga' }[ty
 export function resumeCard(p) {
   const line = p.type === 'movie' ? '<b>Movie</b>'
     : p.type === 'manga' ? `<b>Chapter ${p.episode}</b>` : p.type === 'manga-raw' ? `<b>Volume ${p.episode} <span>- Japanese</span></b>`
+    : p.type === 'manga-novel' ? `<b>Volume ${p.episode} <span>- ${esc(p.episodeName || 'Light novel')}</span></b>`
     : `<b>Episode ${p.episode} <span>- ${esc(p.episodeName || p.name)}</span></b>`
-  const badge = p.type === 'series' ? episodeLabel(p.season, p.episode) : p.type === 'anime' ? `Episode ${p.episode}` : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `第${p.episode}巻` : ''
+  const badge = p.type === 'series' ? episodeLabel(p.season, p.episode) : p.type === 'anime' ? `Episode ${p.episode}` : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `第${p.episode}巻` : p.type === 'manga-novel' ? `Vol. ${p.episode}` : ''
   // Anime episodes get "Filler" on them (or, with Skip on for the show, the episode after) once the list is in.
   const filler = p.type === 'anime' ? ` data-filler-show="${esc(p.anilistId || String(p.id).replace(/^al/, ''))}" data-filler-episode="${p.episode}"` : ''
   return `<div class="removable"><a class="resume" href="#" data-action="resume" data-id="${esc(p.id)}"${filler}>
@@ -140,7 +142,7 @@ export function resumeCard(p) {
       <div class="play"><span>${icons.play}</span></div>
       <div class="bar"><i style="width:${Math.round((p.position / (p.duration || 1)) * 100)}%"></i></div></div>
     <span class="name">${esc(p.name)}</span>
-    <div class="line">${line}<small>${p.upNext ? 'Up next' : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)}</small></div>
+    <div class="line">${line}<small>${p.upNext ? 'Up next' : p.type === 'manga-novel' ? `${p.position}% read` : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)}</small></div>
   </a>${pageButton(p)}${forgetButton(p)}</div>`
 }
 
@@ -153,7 +155,9 @@ const continueSlides = (going) => going.slice(0, 3).map((p) => ({
   over: p.type.startsWith('manga') ? 'Continue reading' : 'Continue watching', title: p.name, background: p.background, logo: p.logo,
   chips: [p.type === 'series' ? `${episodeLabel(p.season, p.episode)}${p.episodeName ? ` · ${p.episodeName}` : ''}`
     : p.type === 'anime' ? `Episode ${p.episode}${p.episodeName ? ` · ${p.episodeName}` : ''}`
-    : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `Volume ${p.episode} (Japanese)` : 'Movie', p.upNext ? 'Up next' : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)],
+    : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `Volume ${p.episode} (Japanese)`
+    : p.type === 'manga-novel' ? `Volume ${p.episode}${p.episodeName ? ` · ${p.episodeName}` : ''}` : 'Movie',
+  p.upNext ? 'Up next' : p.type === 'manga-novel' ? `${p.position}% read` : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)],
   button: `<button class="btn primary" data-action="resume" data-id="${esc(p.id)}">${icons.play}${p.upNext ? 'Play' : 'Resume'}</button>`,
 }))
 export const continueRow = (items) => (items.length ? `<div class="resume-row">${items.slice(0, CONTINUE_MAX).map(resumeCard).join('')}</div>` : '')
@@ -333,8 +337,9 @@ const FILTERS = {
   manga: [
     { key: 'genre', label: 'Genre', options: ANIME_GENRES },
     { key: 'year', label: 'Year', options: YEARS },
-    { key: 'format', label: 'Format', options: [['MANGA', 'Manga'], ['NOVEL', 'Light novel'], ['ONE_SHOT', 'One-shot']] },
-    { key: 'country', label: 'Country', options: [['JP', 'Japan (manga)'], ['KR', 'Korea (manhwa)'], ['CN', 'China (manhua)']] },
+    // Format and Country aren't in the bar: the pills under the banner pick them (manga, manhwa, manhua, light novels).
+    { key: 'format', hidden: true },
+    { key: 'country', hidden: true },
     { key: 'status', label: 'Status', options: LIST_STATUS },
     { key: 'tag', label: 'Theme', options: ANIME_TAGS },
     { key: 'minScore', label: 'Score', options: MIN_SCORE },
@@ -351,19 +356,24 @@ const FILTERS = {
 const filtersFor = (tab) => (extraTabs[tab] ? extraTabs[tab].filters?.() || [] : FILTERS[tab] || [])
 const filtersOn = (tab, params) => filtersFor(tab).some((f) => params.get(f.key))
 function filterBar(tab, params) {
-  const list = filtersFor(tab)
+  const list = filtersFor(tab).filter((f) => !f.hidden)
   if (!list.length) return ''
   return `<div class="filter-bar" data-tab="${tab}">${list.map((f) => {
     const value = params.get(f.key) || ''
     return `<label class="filter ${value ? 'on' : ''}"><span class="sr">${esc(f.label)}</span><select id="filter-${tab}-${f.key}" data-filter="${f.key}">
       <option value="">${esc(f.label)}</option>${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
-  }).join('')}${filtersOn(tab, params) ? '<button class="filter-clear" data-action="filters-clear">Clear filters</button>' : ''}</div>`
+  }).join('')}${list.some((f) => params.get(f.key)) ? '<button class="filter-clear" data-action="filters-clear">Clear filters</button>' : ''}</div>`
 }
 // The address for a tab with words and filters (only the ones picked).
 function searchHash(tab, q, values) {
   const p = new URLSearchParams()
   if (q) p.set('q', q)
-  for (const f of filtersFor(tab)) if (values[f.key]) p.set(f.key, values[f.key])
+  // A filter that isn't in the bar (the kind picked with the pills) stays as it is.
+  const now = new URLSearchParams(location.hash.split('?')[1] || '')
+  for (const f of filtersFor(tab)) {
+    const value = f.hidden ? now.get(f.key) : values[f.key]
+    if (value) p.set(f.key, value)
+  }
   const s = p.toString()
   return `#/${tab}${s ? `?${s}` : ''}`
 }
@@ -498,7 +508,8 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
     movies = movies.map(badge)
     shows = shows.map(badge)
   }
-  const byYear = (list) => (order ? [...list].sort(order) : params.get('sort') ? list : [...list].sort(ORDER.oldest))
+  // Oldest first only for a search by name (a series' parts in order); browsing by filters keeps AniList's popular order.
+  const byYear = (list) => (order ? [...list].sort(order) : params.get('sort') || !q ? list : [...list].sort(ORDER.oldest))
   if (order) { movies = [...movies].sort(order); shows = [...shows].sort(order) }
   const kinds = (list, groups) => groups.map(([title, formats]) => [title, byYear(list.filter((m) => formats.includes(m.format || 'OTHER')))])
   const animeKinds = kinds(animeFound, [['Anime series', ['TV', 'TV_SHORT']], ['Anime movies', ['MOVIE']], ['Anime specials & OVAs', ['OVA', 'ONA', 'SPECIAL', 'MUSIC', 'OTHER']]])
@@ -510,7 +521,7 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
       ? [['anime', animeFound], ['manga', mangaFound], ['movie', movies], ['series', shows]].find(([, l]) => l.length)[0] : null
   if (oneKind) {
     const list = { anime: byYear(animeFound), manga: byYear(mangaFound), movie: movies, series: shows }[oneKind]
-    const title = { anime: 'Anime', manga: 'Manga', movie: 'Movies', series: 'Shows' }[oneKind]
+    const title = oneKind === 'manga' ? manga.kindName(params) : { anime: 'Anime', movie: 'Movies', series: 'Shows' }[oneKind]
     if (!list.length) return `<div class="content search-results"><p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p></div>`
     return `<div class="content search-results">${tab === 'manga' ? manga.kindPills(params) : ''}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="1">
       <div class="section-head"><h2>${title}</h2></div><div class="posters">${withArtFirst(list).map((m) => resultCard(oneKind, m)).join('')}</div>
@@ -730,7 +741,7 @@ const pages = {
 
 
   // Planning, one click from anywhere: every movie and show you bookmarked, and your AniList Planning lists of anime
-  // and manga, newest first, each kind in its own grid.
+  // and manga, newest first, each kind in its own row (or grid, when one kind is picked).
   async planning(params) {
     const [plan, animeHome, mangaHome] = await Promise.all([
       loadPlanned(), api('/api/anime/home').catch(() => null), api('/api/manga/home').catch(() => null),
@@ -743,8 +754,9 @@ const pages = {
     const kinds = [['all', 'Everything', plan.length + animePlan.length + mangaPlan.length], ['movies', 'Movies', movies.length], ['shows', 'Shows', shows.length],
       ['anime', 'Anime', animePlan.length], ['manga', 'Manga', mangaPlan.length]]
     const show = kinds.some(([k]) => k === params.get('kind')) ? params.get('kind') : 'all'
+    // Everything: a sliding row for each kind, like the rest of the app. One kind picked: all of it as a grid.
     const grid = (title, items, card) => (items.length && (show === 'all' || show === title.toLowerCase())
-      ? `<section class="section grid-section"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${items.map(card).join('')}</div></section>` : '')
+      ? `<section class="section${show === 'all' ? '' : ' grid-section'}"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${items.map(card).join('')}</div></section>` : '')
     let html = `<div class="content planning-page"><h1 class="page-title">Planning</h1>
       <div class="seasons" role="tablist">${kinds.filter(([k, , n]) => n || k === 'all').map(([k, label, n]) => `<a role="tab" aria-selected="${k === show}" class="pill ${k === show ? 'on' : ''}" href="#/planning${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${n}</small></a>`).join('')}</div>`
     html += grid('Movies', movies, (m) => posterCard(m, { sub: m.year }))
@@ -939,6 +951,7 @@ const openGroups = new Set() // groups you've opened stay open while the list up
 function groupOf(j) {
   const m = j.meta || {}
   if (m.japanese && m.type?.startsWith('manga-raw')) return { key: `raw:${m.anilistId}`, name: `${m.name} · Japanese volumes`, unit: 'volume' }
+  if (m.type === 'manga-novel') return { key: `novel:${m.anilistId}`, name: `${m.name} · Light novel`, unit: 'volume' }
   if (j.kind === 'manga') return { key: `manga:${m.libraryKey || m.anilistId}`, name: `${m.name}${m.japanese ? ' · Japanese' : ''}`, unit: 'chapter' }
   if (m.season != null && m.id) return { key: `series:${m.id}:${m.season}`, name: `${m.name} · Season ${m.season}`, unit: 'episode' }
   if (j.kind === 'anime' && m.anilistId && m.episode != null) return { key: `anime:${m.anilistId}`, name: m.name, unit: 'episode' }
@@ -1002,7 +1015,8 @@ function groupRow(g) {
 }
 
 function downloadRow(j, inGroup = false) {
-  const isManga = j.kind === 'manga' && !j.meta?.japanese
+  const isNovel = j.meta?.type === 'manga-novel'
+  const isManga = j.kind === 'manga' && !j.meta?.japanese && !isNovel
   const isRaw = Boolean(j.meta?.japanese)
   // Inside a group the show's name is already above, so just the episode / chapter / volume.
   const name = inGroup ? (j.meta?.chapter != null ? `Chapter ${j.meta.chapter}` : j.meta?.volume ? `Volume ${j.meta.volume}`
@@ -1010,6 +1024,7 @@ function downloadRow(j, inGroup = false) {
     : j.meta?.season ? `${j.meta.name} · ${episodeLabel(j.meta.season, j.meta.episode)}`
     : isManga ? `${j.meta.name} · Chapter ${j.meta.chapter}`
     : isRaw ? `${j.meta.name} · ${j.meta.volume ? `Volume ${j.meta.volume}` : 'Every volume'} (Japanese)`
+    : isNovel ? `${j.meta.name} · Volume ${j.meta.volume} (light novel)`
     : j.kind === 'anime' && j.meta?.episode ? `${j.meta.name} · Episode ${j.meta.episode}` : (j.meta?.name || j.title)
   let stats
   if (j.error) stats = `Problem: ${esc(j.error)}`
@@ -1460,6 +1475,14 @@ document.addEventListener('click', async (event) => {
       closeDrawer()
       await manga.openReader(a.id, a.chapter, a.page, a.lang === 'ja' ? 'ja' : 'en')
     } else if (a.action === 'raw-read') await manga.openReader(current.manga.id, a.volume, 1, true)
+    // Light novels
+    else if (a.action === 'novel-read') await novel.openNovel(current.manga.id, a.volume, a.chapter, a.pct)
+    else if (a.action === 'novel-get') novel.novelPanel()
+    else if (a.action === 'novel-download' || a.action === 'novel-download-all') {
+      await novel.downloadNovel(a.action === 'novel-download-all' ? 'all' : a.volume)
+      updateBadge()
+      if (a.action === 'novel-download') el.outerHTML = '<span class="dl" title="Downloading" style="color:#7EE2A0">✓</span>'
+    }
     else if (a.action === 'raw-download') {
       await manga.downloadRaw(a.volume)
       updateBadge()
@@ -1539,6 +1562,7 @@ document.addEventListener('click', async (event) => {
         // Finished: play the next episode from the start.
         if (p.type === 'anime') return await anime.playAnime(p.anilistId, await anime.homeEpisode(p.anilistId, p.next.episode))
         if (p.type === 'manga') return await manga.openReader(p.anilistId, p.next.episode, 1, String(p.id).startsWith('mgjc') ? 'ja' : 'en')
+        if (p.type === 'manga-novel') return await novel.openNovel(p.anilistId, p.next.episode, Number(/:(\d+)$/.exec(p.next.videoId)?.[1]) || 0, 0)
         current.meta = await api(`/api/meta?type=${p.type}&id=${p.id}`)
         current.progress = p
         return await start(p.next.videoId, 'stream')
@@ -1546,6 +1570,7 @@ document.addEventListener('click', async (event) => {
       if (p.type === 'anime') return await anime.resumeAnime(p)
       if (p.type === 'manga') return await manga.openReader(p.anilistId, p.episode, p.position, String(p.id).startsWith('mgjc') ? 'ja' : 'en')
       if (p.type === 'manga-raw') return await manga.openReader(p.anilistId, p.episode, p.position, true)
+      if (p.type === 'manga-novel') return await novel.openNovel(p.anilistId, p.episode, Number(/:(\d+)$/.exec(p.videoId)?.[1]) || 0, p.position)
       current.meta = await api(`/api/meta?type=${p.type}&id=${p.id}`)
       current.progress = p
       await start(p.videoId, 'stream')
@@ -1581,6 +1606,7 @@ document.addEventListener('click', async (event) => {
     else if (a.action === 'play-download') {
       const j = (await api('/api/jobs')).find((x) => x.key === a.key)
       if (j.meta?.japanese) return location.hash = `#/manga/${j.meta.anilistId}?lang=ja`
+      if (j.meta?.type === 'manga-novel') return location.hash = `#/manga/${j.meta.anilistId}`
       if (j.kind === 'manga') return await manga.openReader(j.meta.anilistId, j.meta.chapter, 1, j.meta.japanese ? 'ja' : 'en')
       openPlayer({ key: j.key, info: j.meta, stream: null, resumeAt: 0, onClose: () => show() })
     } else if (a.action === 'folder') {
@@ -1871,20 +1897,25 @@ updateBadge()
 
 // ----- Going back: the Back button on title pages, the mouse's back button, Alt+Left. Escape closes the sources panel. -----
 const playerOpen = () => Boolean(document.getElementById('player-root').innerHTML)
+// With the player or reader open, going back closes it (its own Back button), so you're never stuck in it.
+const goBack = () => {
+  if (document.getElementById('drawer-root')) return closeSources()
+  if (playerOpen()) return document.querySelector('#player-root [data-r="close"], #player-root [data-p="close"], #player-root .loading-back')?.click()
+  history.back()
+}
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && document.getElementById('drawer-root')) {
     event.preventDefault()
     closeSources()
-  } else if (event.altKey && event.key === 'ArrowLeft' && !playerOpen()) {
+  } else if (event.altKey && event.key === 'ArrowLeft') {
     event.preventDefault()
-    history.back()
+    goBack()
   }
 })
 document.addEventListener('mouseup', (event) => {
-  if (event.button === 3 && !playerOpen()) {
+  if (event.button === 3) {
     event.preventDefault()
-    if (document.getElementById('drawer-root')) closeSources()
-    else history.back()
+    goBack()
   }
 })
 window.addEventListener('hashchange', closeSources)
@@ -1915,6 +1946,7 @@ document.addEventListener('change', async (event) => {
     if (el.dataset.change === 'manga-status') await manga.setStatus(el.value)
     if (el.dataset.change === 'manga-source') manga.setSource(el.value)
     if (el.dataset.change === 'raw-pack') manga.showPack(Number(el.value))
+    if (el.dataset.change === 'novel-pack') novel.showNovelPack(Number(el.value))
   } catch (error) {
     toast(error.message, 'bad')
   }
