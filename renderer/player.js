@@ -408,11 +408,12 @@ export async function openPlayer(args) {
   timers.push(setInterval(async () => {
     if (state.firstFrame) return
     const job = (await api('/api/jobs').catch(() => [])).find((j) => j.key === key)
-    if (job?.error) showStatus(`Problem: ${job.error}`)
-    // Next to nothing arrived in 25 s (nobody connected, or one person sending nothing): the next source is tried by
-    // itself (twice at most) instead of waiting on a dead one. A source you picked yourself is kept.
-    if (job && prepare && !stream?.picked && stream?.infoHash && skip.length < 2 && !state.firstFrame && !state.closed && !state.switching
-      && !job.done && (job.downloaded || 0) < 2e6 && (job.speed || 0) < 100e3 && performance.now() - state.opened > 25000) {
+    // Next to nothing arrived in 25 s (nobody connected, or one person sending nothing), or the torrent itself is
+    // broken (no video in it, a bad file): the next source is tried by itself (three times at most) instead of
+    // waiting on a dead one. A source you picked yourself is kept.
+    const canSwitch = job && prepare && !stream?.picked && stream?.infoHash && skip.length < 3 && !state.firstFrame && !state.closed && !state.switching && !job.done
+    if (job?.error && !canSwitch) showStatus(`Problem: ${job.error}`)
+    if (canSwitch && (job.error || ((job.downloaded || 0) < 2e6 && (job.speed || 0) < 100e3 && performance.now() - state.opened > 25000))) {
       state.switching = true
       await close(true, true)
       openPlayer({ ...args, skip: [...skip, stream.infoHash] })

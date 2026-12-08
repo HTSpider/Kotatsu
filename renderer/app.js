@@ -326,7 +326,7 @@ const FILTERS = {
     { key: 'genre', label: 'Genre', options: ANIME_GENRES },
     { key: 'year', label: 'Year', options: YEARS },
     { key: 'season', label: 'Season', options: [['WINTER', 'Winter'], ['SPRING', 'Spring'], ['SUMMER', 'Summer'], ['FALL', 'Fall']] },
-    { key: 'format', label: 'Format', options: [['TV', 'TV'], ['MOVIE', 'Movie'], ['OVA', 'OVA'], ['ONA', 'ONA'], ['SPECIAL', 'Special'], ['TV_SHORT', 'TV short']] },
+    { key: 'format', hidden: true }, // picked with the pills under the banner (TV series, movies, OVAs...)
     { key: 'status', label: 'Status', options: LIST_STATUS },
     { key: 'tag', label: 'Theme', options: ANIME_TAGS },
     { key: 'source', label: 'Based on', options: SOURCES },
@@ -346,7 +346,7 @@ const FILTERS = {
     { key: 'sort', label: 'Order', options: ANILIST_SORT },
   ],
   movies: [
-    { key: 'kind', label: 'Type', options: [['movies', 'Movies'], ['shows', 'Shows']] },
+    { key: 'kind', hidden: true }, // picked with the pills under the banner (movies or shows)
     { key: 'genre', label: 'Genre', options: SCREEN_GENRES },
     { key: 'year', label: 'Year', options: YEARS },
     { key: 'minRating', label: 'Rating', options: MIN_RATING },
@@ -354,6 +354,27 @@ const FILTERS = {
   ],
 }
 const filtersFor = (tab) => (extraTabs[tab] ? extraTabs[tab].filters?.() || [] : FILTERS[tab] || [])
+// The main kinds on each tab, one click each, as pills under the banner and over the results (the same as a Format or
+// Type filter, which the filter bar then leaves out). Other filters stay as they are when you switch.
+const KINDS = {
+  anime: [['All', {}], ['TV series', { format: 'TV' }], ['Movies', { format: 'MOVIE' }], ['OVAs', { format: 'OVA' }], ['Web series', { format: 'ONA' }], ['Specials', { format: 'SPECIAL' }]],
+  movies: [['All', {}], ['Movies', { kind: 'movies' }], ['Shows', { kind: 'shows' }]],
+  manga: [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa & webtoons', { country: 'KR', format: 'MANGA' }], ['Manhua', { country: 'CN', format: 'MANGA' }], ['Light novels', { format: 'NOVEL' }]],
+}
+const kindKeys = (tab) => [...new Set((KINDS[tab] || []).flatMap(([, want]) => Object.keys(want)))]
+const kindNow = (tab, params) => (KINDS[tab] || []).find(([, want]) => kindKeys(tab).every((k) => (params.get(k) || '') === (want[k] || '')))
+// The name of the kind picked, for the heading over the results (fallback when it's everything or something else).
+export const kindName = (tab, params, fallback) => { const k = kindNow(tab, params); return k && k[0] !== 'All' ? k[0] : fallback }
+export function kindPills(tab, params = new URLSearchParams()) {
+  if (!KINDS[tab]) return ''
+  const keys = kindKeys(tab), on = kindNow(tab, params)
+  return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS[tab].map((kind) => {
+    const p = new URLSearchParams()
+    for (const [k, v] of params) if (!keys.includes(k)) p.set(k, v)
+    for (const [k, v] of Object.entries(kind[1])) p.set(k, v)
+    return `<a role="tab" class="pill ${kind === on ? 'on' : ''}" aria-selected="${kind === on}" href="#/${tab}${p.toString() ? `?${p}` : ''}">${kind[0]}</a>`
+  }).join('')}</div>`
+}
 const filtersOn = (tab, params) => filtersFor(tab).some((f) => params.get(f.key))
 function filterBar(tab, params) {
   const list = filtersFor(tab).filter((f) => !f.hidden)
@@ -521,9 +542,9 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
       ? [['anime', animeFound], ['manga', mangaFound], ['movie', movies], ['series', shows]].find(([, l]) => l.length)[0] : null
   if (oneKind) {
     const list = { anime: byYear(animeFound), manga: byYear(mangaFound), movie: movies, series: shows }[oneKind]
-    const title = oneKind === 'manga' ? manga.kindName(params) : { anime: 'Anime', movie: 'Movies', series: 'Shows' }[oneKind]
+    const title = oneKind === 'manga' ? kindName('manga', params, 'Manga') : oneKind === 'anime' ? kindName('anime', params, 'Anime') : { movie: 'Movies', series: 'Shows' }[oneKind]
     if (!list.length) return `<div class="content search-results"><p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p></div>`
-    return `<div class="content search-results">${tab === 'manga' ? manga.kindPills(params) : ''}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="1">
+    return `<div class="content search-results">${kindPills(tab, params)}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="1">
       <div class="section-head"><h2>${title}</h2></div><div class="posters">${withArtFirst(list).map((m) => resultCard(oneKind, m)).join('')}</div>
       <div class="more-sentinel"><div class="spinner"></div></div></section></div>`
   }
@@ -534,7 +555,7 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
     [hit(shows), row('Shows', shows, (m) => posterCard(m, { sub: m.year }))],
   ]
   const results = rows.map((r, i) => [...r, i]).sort((a, b) => a[0] - b[0] || a[2] - b[2]).map((r) => r[1]).join('')
-  return `<div class="content search-results">${results || `<p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p>`}</div>`
+  return `<div class="content search-results">${kindPills(tab, params)}${results || `<p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p>`}</div>`
 }
 
 // ----- Pages -----
@@ -649,7 +670,7 @@ const pages = {
     const saved = new Map()
     for (const j of jobs) if (j.mode === 'download' && j.done && (j.kind === 'movie' || j.kind === 'series') && j.meta?.id && !saved.has(j.meta.id)) saved.set(j.meta.id, j.meta)
     for (const m of found) if (!saved.has(m.id)) saved.set(m.id, m)
-    let html = hero([...continueSlides(going), ...popularSlides(movies, shows)].slice(0, 6)) + '<div class="content">'
+    let html = hero([...continueSlides(going), ...popularSlides(movies, shows)].slice(0, 6)) + `<div class="content">${kindPills('movies')}`
     html += continueRow(going)
     html += planningRow(plan)
     if (saved.size) {

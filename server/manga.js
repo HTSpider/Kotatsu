@@ -128,6 +128,33 @@ export const SOURCES = {
     },
   },
 
+  // WeebCentral (where MangaSee went): a big English library with plain pages, no bot check.
+  weebcentral: {
+    name: 'WeebCentral',
+    referer: 'https://weebcentral.com/',
+    async search(query) {
+      const $ = cheerio.load(await fetchText(`https://weebcentral.com/search/data?text=${encodeURIComponent(query)}&sort=Best%20Match&order=Descending&official=Any&display_mode=Full%20Display`, { referer: 'https://weebcentral.com/' }))
+      const seen = new Map()
+      $('a[href*="/series/"]').each((i, el) => {
+        const id = (/\/series\/([A-Z0-9]+\/[^/?#"]*)/.exec($(el).attr('href') || '') || [])[1]
+        const title = $(el).text().trim()
+        if (id && title && !seen.has(id)) seen.set(id, { id, title, image: '' })
+      })
+      return [...seen.values()]
+    },
+    async chapters(id) {
+      const $ = cheerio.load(await fetchText(`https://weebcentral.com/series/${id.split('/')[0]}/full-chapter-list`, { referer: 'https://weebcentral.com/' }))
+      return $('a[href*="/chapters/"]').map((i, el) => {
+        const title = $(el).find('span').filter((j, s) => /^(chapter|episode)\s/i.test($(s).text().trim())).first().text().trim().split('\n')[0].trim()
+        return { id: ($(el).attr('href') || '').split('/chapters/')[1], number: chapterNumber(title), title }
+      }).get().filter((c) => c.id && c.number !== null).reverse()
+    },
+    async pages(chapterId) {
+      const $ = cheerio.load(await fetchText(`https://weebcentral.com/chapters/${chapterId}/images?is_prev=False&current_page=1&reading_style=long_strip`, { referer: 'https://weebcentral.com/', keepFor: 60 * 60 * 1000 }))
+      return $('img').map((i, el) => $(el).attr('src')).get().filter((u) => /^https:\/\//.test(u || ''))
+    },
+  },
+
   mangadex: {
     name: 'MangaDex',
     referer: null,
@@ -183,7 +210,7 @@ function likeness(a, b) {
 }
 
 // Finds the manga on a source by its AniList titles. Remembered once found.
-export const ENGLISH = ['mangapill', 'mangabuddy', 'mangadex']
+export const ENGLISH = ['mangapill', 'mangabuddy', 'weebcentral', 'mangadex']
 export const JAPANESE = ['rawkuma']
 // Japanese chapters are matched and saved separately (key "ja123"), so they never mix with the English ones.
 export const keyFor = (id, japanese) => (japanese ? `ja${id}` : String(id))
@@ -291,9 +318,21 @@ export async function pages(source, chapterId) {
 export async function image(source, url) {
   if (!/^https:\/\//.test(url)) throw new Error('Bad picture address')
   const referer = SOURCES[source]?.referer
-  const response = await fetch(url, { headers: { 'User-Agent': UA, ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(30000) })
-  if (!response.ok) throw new Error(`Picture answered ${response.status}`)
-  return { type: response.headers.get('content-type') || 'image/jpeg', data: Buffer.from(await response.arrayBuffer()) }
+  // Picture servers drop the odd request (busy, a hiccup): a failed picture is asked for twice more before giving up.
+  let last = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, attempt * 1500))
+    try {
+      const response = await fetch(url, { headers: { 'User-Agent': UA, ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(20000) })
+      if (response.status === 404 || response.status === 403) throw Object.assign(new Error(`Picture answered ${response.status}`), { final: true })
+      if (!response.ok) throw new Error(`Picture answered ${response.status}`)
+      return { type: response.headers.get('content-type') || 'image/jpeg', data: Buffer.from(await response.arrayBuffer()) }
+    } catch (error) {
+      last = error
+      if (error.final) break
+    }
+  }
+  throw last
 }
 
 // ----- Downloaded chapters: { [anilistId]: { [chapter]: folder } } -----

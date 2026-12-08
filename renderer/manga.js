@@ -1,6 +1,6 @@
 // The Manga tab, manga pages and the reader. Your AniList manga list, chapters from Mangapill / MangaBuddy / MangaDex,
 // and chapters you've downloaded to read offline.
-import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml } from './app.js'
+import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills as appKindPills } from './app.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 import { novelSection } from './novel.js'
@@ -32,22 +32,8 @@ const grid = (title, items, opts = () => ({}), count = false) => (items.length
 
 // ----- The Manga tab -----
 
-// The main kinds, one click each (the same as picking Country and Format in the filters): Japanese manga, Korean
-// manhwa and webtoons, Chinese manhua, light novels. Shown on the Manga tab and above its results.
-const KINDS = [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa & webtoons', { country: 'KR', format: 'MANGA' }], ['Manhua', { country: 'CN', format: 'MANGA' }], ['Light novels', { format: 'NOVEL' }]]
-const kindOf = (params) => KINDS.find(([, want]) => ['country', 'format'].every((k) => (params.get(k) || '') === (want[k] || '')))
-// The name of the kind picked, for the heading over the results ("Manga" when it's everything, or something else).
-export const kindName = (params) => { const k = kindOf(params); return k && k[0] !== 'All' ? k[0] : 'Manga' }
-export function kindPills(params = new URLSearchParams()) {
-  const now = (want) => ['country', 'format'].every((k) => (params.get(k) || '') === (want[k] || ''))
-  return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS.map(([label, want]) => {
-    const p = new URLSearchParams()
-    for (const [k, v] of params) if (k !== 'country' && k !== 'format') p.set(k, v) // other filters stay
-    for (const [k, v] of Object.entries(want)) p.set(k, v)
-    const href = `#/manga${p.toString() ? `?${p}` : ''}`
-    return `<a role="tab" class="pill ${now(want) ? 'on' : ''}" aria-selected="${now(want)}" href="${href}">${label}</a>`
-  }).join('')}</div>`
-}
+// The main kinds (manga, manhwa, manhua, light novels): pills shared with the other tabs, in app.js.
+export const kindPills = (params) => appKindPills('manga', params)
 
 export async function mangaPage(params) {
   const [data, forYou, discover] = await Promise.all([api('/api/manga/home'), recommended(['manga']), discoverRows('manga')])
@@ -501,6 +487,13 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
   const el = root.querySelector('.reader')
   const body = el.querySelector('.reader-body')
   el.focus()
+  // A page picture that didn't come: asked for once more a few seconds later (the site may just have been busy).
+  body.addEventListener('error', (e) => {
+    const img = e.target
+    if (img.tagName !== 'IMG' || img.dataset.retried || !img.src.includes('/api/manga/image')) return
+    img.dataset.retried = '1'
+    setTimeout(() => { if (!state.closed) img.src = `${img.src}&again=1` }, 3000)
+  }, true)
 
   const number = () => state.chapter
   const neighbour = (step) => {

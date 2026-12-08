@@ -1,5 +1,5 @@
 // The Anime tab and anime pages: your AniList lists, the episodes on your PC, and everything else to stream or download.
-import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml } from './app.js'
+import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills } from './app.js'
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
@@ -85,7 +85,7 @@ export async function animePage(params) {
         button: `<a class="btn primary" href="#/anime/${m.id}">${icons.play}Watch</a>`,
       }))
   let html = hero(slides.length ? slides : [{ over: 'Anime', title: 'Anime' }])
-  html += '<div class="content">'
+  html += `<div class="content">${kindPills('anime')}`
   if (!data.account.loggedIn) {
     html += `<div class="setting"><div class="label"><b>Log in with AniList to see your lists and keep your progress in sync</b></div>
       <a class="btn small primary" href="#/settings">Log in</a></div>`
