@@ -157,7 +157,8 @@ async function start() {
     show: !process.env.KOTATSU_SHOTS && !(startHidden && settings.background), // test runs stay off your screen
     icon: path.join(here, 'renderer', 'app-icon.ico'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0C0C0E', symbolColor: '#F4F4F5', height: 36 },
+    // See-through, so pages run under the window buttons (a soft shade behind them is in style.css).
+    titleBarOverlay: { color: '#00000000', symbolColor: '#F4F4F5', height: 36 },
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
