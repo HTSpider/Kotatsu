@@ -45,6 +45,25 @@ export async function search(q) {
   return [...seen.values()].sort((a, b) => score(a) - score(b)).slice(0, 30)
 }
 
+// The most read novels on the site, 30 a page (page 1 first), for the Web novels pill on the Manga tab.
+export async function popular(page = 1) {
+  const n = Math.max(1, Math.min(500, Math.floor(Number(page) || 1)))
+  const $ = cheerio.load(await get(`${BASE}/list/all/all-onclick-${n - 1}.html`, { keepFor: 60 * 60 * 1000 }))
+  return $('li.novel-item').map((i, el) => {
+    const a = $(el).find('a[href^="/novel/"]').first()
+    const id = (/^\/novel\/([a-z0-9-]+)\.html$/i.exec(a.attr('href') || '') || [])[1]
+    if (!id) return null
+    const img = $(el).find('img').first()
+    return {
+      id, title: (a.attr('title') || $(el).find('.novel-title').text()).trim(),
+      cover: absolute(img.attr('data-src') || img.attr('src') || ''),
+      chapters: Number((/(\d+)\s*Chapters/i.exec($(el).text()) || [])[1]) || null,
+      status: $(el).find('.status').first().text().trim() || null,
+      site: 'wuxiabox', siteName: NAME,
+    }
+  }).get().filter(Boolean)
+}
+
 // A novel's page: title, cover, summary and how many chapters (they're numbered 1 to the newest, in order).
 const books = new Map()
 export async function book(id) {

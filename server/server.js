@@ -1317,7 +1317,8 @@ route('GET', '/api/webnovels/search', async (req, res, q) => {
   const words = String(q.get('q') || '').trim().slice(0, 100)
   send(res, 200, words.length < 2 ? [] : await webnovels.search(words))
 })
-route('GET', '/api/webnovels/book', async (req, res, q) => send(res, 200, await webnovels.book(q.get('id'))))
+route('GET', '/api/webnovels/popular', async (req, res, q) => send(res, 200, await webnovels.popular(q.get('page'))))
+route('GET', '/api/webnovels/book',async (req, res, q) => send(res, 200, await webnovels.book(q.get('id'))))
 route('GET', '/api/webnovels/chapter', async (req, res, q) => {
   send(res, 200, await webnovels.chapter(q.get('id'), Math.max(1, Number(q.get('n')) || 1)))
 })

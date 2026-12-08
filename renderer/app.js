@@ -362,7 +362,7 @@ const filtersFor = (tab) => (extraTabs[tab] ? extraTabs[tab].filters?.() || [] :
 const KINDS = {
   anime: [['All', {}], ['TV series', { format: 'TV' }], ['Movies', { format: 'MOVIE' }], ['OVAs', { format: 'OVA' }], ['Web series', { format: 'ONA' }], ['Specials', { format: 'SPECIAL' }]],
   movies: [['All', {}], ['Movies', { kind: 'movies' }], ['Shows', { kind: 'shows' }]],
-  manga: [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa', { country: 'KR', format: 'MANGA' }], ['Webtoons', { format: 'MANGA', webtoon: '1' }], ['Manhua', { country: 'CN', format: 'MANGA' }], ['Light novels', { format: 'NOVEL' }]],
+  manga: [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa', { country: 'KR', format: 'MANGA' }], ['Webtoons', { format: 'MANGA', webtoon: '1' }], ['Manhua', { country: 'CN', format: 'MANGA' }], ['Light novels', { format: 'NOVEL' }], ['Web novels', { format: 'WEBNOVEL' }]],
 }
 const kindKeys = (tab) => [...new Set((KINDS[tab] || []).flatMap(([, want]) => Object.keys(want)))]
 const kindNow = (tab, params) => (KINDS[tab] || []).find(([, want]) => kindKeys(tab).every((k) => (params.get(k) || '') === (want[k] || '')))
@@ -379,9 +379,11 @@ export function kindPills(tab, params = new URLSearchParams()) {
   }).join('')}</div>`
 }
 const filtersOn = (tab, params) => filtersFor(tab).some((f) => params.get(f.key))
+const webNovelsPicked = (tab, params) => tab === 'manga' && params.get('format') === 'WEBNOVEL'
 function filterBar(tab, params) {
   const list = filtersFor(tab).filter((f) => !f.hidden)
-  if (!list.length) return ''
+  // Web novels come from a novel site, not AniList, so AniList's filters don't apply to them.
+  if (!list.length || webNovelsPicked(tab, params)) return ''
   return `<div class="filter-bar" data-tab="${tab}">${list.map((f) => {
     const value = params.get(f.key) || ''
     return `<label class="filter ${value ? 'on' : ''}"><span class="sr">${esc(f.label)}</span><select id="filter-${tab}-${f.key}" data-filter="${f.key}">
@@ -416,7 +418,9 @@ const searchBox = (tab, q = '', params = new URLSearchParams()) => `<form class=
 const animeSub = (m) => [m.year, m.format === 'MOVIE' || !m.episodes ? '' : `${m.episodes} episode${m.episodes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
 const mangaSub = (m) => [m.year, m.chapters ? `${m.chapters} chapters` : ''].filter(Boolean).join(' · ')
 const resultCard = (kind, m) => (kind === 'anime' ? (m.catalogue ? posterCard(m, { sub: String(m.year || '').slice(0, 4) }) : anime.animeCard(m, { sub: animeSub(m) }))
-  : kind === 'manga' ? manga.mangaCard(m, { sub: mangaSub(m) }) : posterCard(m, { sub: m.year }))
+  : kind === 'manga' ? manga.mangaCard(m, { sub: mangaSub(m) })
+  : kind === 'webnovel' ? manga.mangaCard({ id: `wn-${m.id}`, name: m.title, poster: m.cover }, { sub: m.chapters ? `${m.chapters} chapters${m.status ? ` · ${m.status}` : ''}` : 'Web novel' })
+  : posterCard(m, { sub: m.year }))
 
 // The grid of one kind of result: the next page is fetched when you get near its end, until there's nothing new.
 function moreResults() {
@@ -454,6 +458,7 @@ function moreResults() {
 
 async function searchPage(tab, q, params = new URLSearchParams()) {
   if (extraTabs[tab]) return extraTabs[tab].searchPage(q, params)
+  if (webNovelsPicked(tab, params)) return webNovelResults(q, params)
   const enc = encodeURIComponent(q)
   const kind = params.get('kind') || ''
   // Which lists to look in: the tab's own (Home: all), narrowed by the kind filter.
@@ -564,6 +569,16 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   ]
   const results = rows.map((r, i) => [...r, i]).sort((a, b) => a[0] - b[0] || a[2] - b[2]).map((r) => r[1]).join('')
   return `<div class="content search-results">${kindPills(tab, params)}${results || `<p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p>`}</div>`
+}
+
+// The Web novels pill: the most read ones (more as you scroll), or the ones matching what you typed.
+async function webNovelResults(q, params) {
+  const POPULAR = '/api/webnovels/popular?list=all'
+  const list = await api(q ? `/api/webnovels/search?q=${encodeURIComponent(q)}` : POPULAR).catch(() => [])
+  if (!list.length) return `<div class="content search-results">${kindPills('manga', params)}<p class="empty">${q ? `No web novels found for “${esc(q)}”.` : "Couldn't reach the web novel site. Try again in a little while."}</p></div>`
+  return `<div class="content search-results">${kindPills('manga', params)}<section class="section grid-section" data-kind="webnovel"${q ? '' : ` data-more="${POPULAR}" data-page="1"`}>
+    <div class="section-head"><h2>${q ? 'Web novels' : 'Popular web novels'}</h2></div><div class="posters">${list.map((m) => resultCard('webnovel', m)).join('')}</div>
+    ${q ? '' : '<div class="more-sentinel"><div class="spinner"></div></div>'}</section></div>`
 }
 
 // ----- Pages -----
