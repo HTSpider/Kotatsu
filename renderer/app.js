@@ -279,7 +279,7 @@ export const recommendedRow = (title, items, more = '') => (items.length
 
 
 const popularSlides = (movies, shows) => [...unseen(movies).slice(0, 3), ...unseen(shows).slice(0, 2)].filter((m) => m.background).map((m) => ({
-  over: 'Popular this week', title: m.name, background: m.background, logo: m.logo, score: m.rating,
+  over: 'Popular', title: m.name, background: m.background, logo: m.logo, score: m.rating,
   chips: [m.year, ...m.genres.slice(0, 2)].filter(Boolean), blurb: m.description,
   button: `<a class="btn primary" href="#/title/${m.type}/${m.id}">${icons.play}Watch</a>`,
 }))
@@ -677,9 +677,9 @@ const pages = {
     // Recommended for you: anime, movies and shows taking turns.
     const mixed = Array.from({ length: 17 }, (_, i) => [forYou.anime[i], forYou.movies[i], forYou.shows[i]]).flat().filter(Boolean)
     html += recommendedRow('Recommended for you', mixed)
-    if (popularAnime.length) html += `<section class="section"><div class="section-head"><h2>Anime popular this week</h2></div><div class="posters">${popularAnime.map((m) => anime.animeCard(m, { sub: m.year })).join('')}</div></section>`
-    html += `<section class="section"><div class="section-head"><h2>Movies popular this week</h2></div><div class="posters">${unseen(movies).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
-    html += `<section class="section"><div class="section-head"><h2>Shows popular this week</h2></div><div class="posters">${unseen(shows).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    if (popularAnime.length) html += `<section class="section"><div class="section-head"><h2>Popular anime</h2></div><div class="posters">${popularAnime.map((m) => anime.animeCard(m, { sub: m.year })).join('')}</div></section>`
+    html += `<section class="section"><div class="section-head"><h2>Popular movies</h2></div><div class="posters">${unseen(movies).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    html += `<section class="section"><div class="section-head"><h2>Popular shows</h2></div><div class="posters">${unseen(shows).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
     return html + '</div>'
   },
 
@@ -703,8 +703,8 @@ const pages = {
     html += recommendedRow('Recommended movies', forYou.movies)
     html += recommendedRow('Recommended shows', forYou.shows)
     html += discoverHtml('film', discover, 'top')
-    html += `<section class="section"><div class="section-head"><h2>Movies popular this week</h2></div><div class="posters">${unseen(movies).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
-    html += `<section class="section"><div class="section-head"><h2>Shows popular this week</h2></div><div class="posters">${unseen(shows).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    html += `<section class="section"><div class="section-head"><h2>Popular movies</h2></div><div class="posters">${unseen(movies).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
+    html += `<section class="section"><div class="section-head"><h2>Popular shows</h2></div><div class="posters">${unseen(shows).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
     html += discoverHtml('film', discover, 'genres')
     return html + '</div>'
   },

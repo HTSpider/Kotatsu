@@ -49,7 +49,7 @@ export async function mangaPage(params) {
         button: `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-chapter="${m.list.progress + 1}">${icons.manga}Read chapter ${m.list.progress + 1}</button>`,
       }
     : {
-        over: 'Popular this week', title: m.name, background: m.background, score: score(m),
+        over: 'Popular', title: m.name, background: m.background, score: score(m),
         chips: [KIND[m.country] || 'Manga', m.year, ...m.genres.slice(0, 2)].filter(Boolean),
         button: `<a class="btn primary" href="#/manga/${m.id}">${icons.manga}Read</a>`,
       }))
@@ -75,8 +75,8 @@ export async function mangaPage(params) {
   html += grid('On your PC', data.library, (m) => ({ sub: `${data.downloaded[m.id].length} chapter${data.downloaded[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
   html += recommendedRow('Recommended manga', forYou.manga)
   html += discoverHtml('manga', discover, 'top')
-  html += grid('Popular this week', data.trending, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
-  html += grid('Manhwa popular this week', data.popular, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
+  html += grid('Popular manga', data.trending, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
+  html += grid('Popular manhwa', data.popular, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
   html += discoverHtml('manga', discover, 'genres')
   return html + '</div>'
 }

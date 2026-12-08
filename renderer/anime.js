@@ -80,7 +80,7 @@ export async function animePage(params) {
         button: `<button class="btn primary" data-action="anime-next" data-id="${m.id}" data-episode="${m.list.progress + 1}">${icons.play}Play episode ${m.list.progress + 1}</button>`,
       }
     : {
-        over: 'Popular this week', title: m.name, background: m.background, score: score(m),
+        over: 'Popular', title: m.name, background: m.background, score: score(m),
         chips: [FORMATS[m.format] || m.format, m.year, ...m.genres.slice(0, 2)].filter(Boolean),
         button: `<a class="btn primary" href="#/anime/${m.id}">${icons.play}Watch</a>`,
       }))
@@ -112,7 +112,7 @@ export async function animePage(params) {
   // looked like the same row twice).
   const inSeason = new Set((data.season || []).map((m) => m.id))
   html += grid('New this season', data.season, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
-  html += grid('Also popular this week', (data.trending || []).filter((m) => !inSeason.has(m.id)), (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
+  html += grid('More popular anime', (data.trending || []).filter((m) => !inSeason.has(m.id)), (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
   html += discoverHtml('anime', discover, 'genres')
   return html + '</div>'
 }
