@@ -298,8 +298,10 @@ export async function browse(options = {}) {
   return browseOnce(options)
 }
 // The search filters (any mix, with or without words): genre, year, season, format, status, country, and the order.
-const filterVars = ({ genre, year, season, format, status, country, tag, minScore, source }) => {
+// Webtoons (long vertical strips, from any country) are AniList's "Long Strip" tag; a theme picked as well must also fit.
+const filterVars = ({ genre, year, season, format, status, country, tag, minScore, source, webtoon }) => {
   const y = Number(year) || null
+  if (webtoon && !tag) return { ...filterVars({ genre, year, season, format, status, country, minScore, source }), tag: 'Long Strip', tagRank: 60 }
   return {
     genre: genre || undefined, season: season || undefined, format: format || undefined, status: status || undefined, country: country || undefined,
     tag: tag || undefined, tagRank: tag ? 70 : undefined, minScore: Number(minScore) || undefined, source: source || undefined, // a theme has to be a big part of it
@@ -391,12 +393,16 @@ export async function browseManga(options = {}) {
   if (options.search) return searchBoth((search) => browseMangaOnce({ ...options, search }), options.search)
   return browseMangaOnce(options)
 }
-async function browseMangaOnce({ sort, search, genre, year, format, status, country, tag, minScore, page } = {}) {
-  const f = filterVars({ genre, year, format, status, country, tag, minScore })
+async function browseMangaOnce({ sort, search, genre, year, format, status, country, tag, minScore, webtoon, page } = {}) {
+  const f = filterVars({ genre, year, format, status, country, tag, minScore, webtoon })
+  // Webtoons with a theme as well: AniList takes one tag at a time, so it's asked for the theme and the long strips
+  // are picked out of what comes back.
+  const both = webtoon && tag
   const data = await gql(`query ($sort: [MediaSort], $search: String, $perPage: Int, ${FILTER_ARGS}) {
-      Page(page: $page, perPage: $perPage) { media(type: MANGA, sort: $sort, search: $search, ${FILTER_USE}, isAdult: false) { ${MANGA} } } }`,
+      Page(page: $page, perPage: $perPage) { media(type: MANGA, sort: $sort, search: $search, ${FILTER_USE}, isAdult: false) { ${MANGA}${both ? ' tags { name rank }' : ''} } } }`,
   { sort: sort || (search ? 'SEARCH_MATCH' : 'TRENDING_DESC'), search: search || undefined, perPage: 50, page: page || 1, ...f }, { auth: false, keepFor: 10 * 60 * 1000 })
-  return data.Page.media.map(mangaBrief)
+  const media = both ? data.Page.media.filter((m) => m.tags?.some((t) => t.name === 'Long Strip' && t.rank >= 60)) : data.Page.media
+  return media.map(mangaBrief)
 }
 
 // "Because you watched / read": AniList's community recommendations for one title, best first (no adult titles).

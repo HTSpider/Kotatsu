@@ -340,6 +340,7 @@ const FILTERS = {
     // Format and Country aren't in the bar: the pills under the banner pick them (manga, manhwa, manhua, light novels).
     { key: 'format', hidden: true },
     { key: 'country', hidden: true },
+    { key: 'webtoon', hidden: true },
     { key: 'status', label: 'Status', options: LIST_STATUS },
     { key: 'tag', label: 'Theme', options: ANIME_TAGS },
     { key: 'minScore', label: 'Score', options: MIN_SCORE },
@@ -359,7 +360,7 @@ const filtersFor = (tab) => (extraTabs[tab] ? extraTabs[tab].filters?.() || [] :
 const KINDS = {
   anime: [['All', {}], ['TV series', { format: 'TV' }], ['Movies', { format: 'MOVIE' }], ['OVAs', { format: 'OVA' }], ['Web series', { format: 'ONA' }], ['Specials', { format: 'SPECIAL' }]],
   movies: [['All', {}], ['Movies', { kind: 'movies' }], ['Shows', { kind: 'shows' }]],
-  manga: [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa & webtoons', { country: 'KR', format: 'MANGA' }], ['Manhua', { country: 'CN', format: 'MANGA' }], ['Light novels', { format: 'NOVEL' }]],
+  manga: [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa', { country: 'KR', format: 'MANGA' }], ['Webtoons', { format: 'MANGA', webtoon: '1' }], ['Manhua', { country: 'CN', format: 'MANGA' }], ['Light novels', { format: 'NOVEL' }]],
 }
 const kindKeys = (tab) => [...new Set((KINDS[tab] || []).flatMap(([, want]) => Object.keys(want)))]
 const kindNow = (tab, params) => (KINDS[tab] || []).find(([, want]) => kindKeys(tab).every((k) => (params.get(k) || '') === (want[k] || '')))
@@ -460,7 +461,7 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   const none = Promise.resolve([])
   const urls = {
     anime: `/api/anime/browse?search=${enc}${pick(['genre', 'year', 'season', 'format', 'status', 'tag', 'source', 'country', 'minScore', ...(tab === 'home' ? [] : ['sort'])])}`,
-    manga: `/api/manga/browse?search=${enc}${pick(['genre', 'year', 'format', 'country', 'status', 'tag', 'minScore', ...(tab === 'home' ? [] : ['sort'])])}`,
+    manga: `/api/manga/browse?search=${enc}${pick(['genre', 'year', 'format', 'country', 'webtoon', 'status', 'tag', 'minScore', ...(tab === 'home' ? [] : ['sort'])])}`,
     movie: `/api/catalog?type=movie&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
     series: `/api/catalog?type=series&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
   }
@@ -855,6 +856,11 @@ const pages = {
           <div class="seasons" role="radiogroup" aria-label="What Play picks">${[['1080', '1080p'], ['4k', '4K'], ['720', '720p'], ['small', 'Smallest file']].map(([q, label]) =>
             `<button role="radio" aria-checked="${s.quality === q}" class="${s.quality === q ? 'on' : ''}" data-action="quality" data-q="${q}">${label}</button>`).join('')}</div></div></section>
       ${app ? '' : '<section class="section" id="update-section"><div class="section-head"><h2>Updates</h2></div></section>'}
+      <section class="section"><div class="section-head"><h2>Problems</h2></div>
+        <div class="setting"><div class="label"><b>Something not working?</b>
+          <span>Kotatsu keeps a log of what went wrong. Copy it and send it to whoever gave you Kotatsu, so they can fix it.</span></div>
+          <button class="btn small primary" data-action="log-copy">Copy the log</button>
+          ${app ? '' : '<button class="btn small" data-action="log-show">Show the file</button>'}</div></section>
       <section class="section"><div class="section-head"><h2>Titles</h2></div>
         <div class="setting"><div class="label"><b>Show titles in English</b>
           <span>Anime and manga use their English name when they have one (Kimetsu no Yaiba shows as Demon Slayer).</span></div>
@@ -1759,6 +1765,11 @@ document.addEventListener('click', async (event) => {
       const p = await api('/api/phone', a.action === 'phone-unlink' ? { unlink: true } : { on: el.getAttribute('aria-checked') !== 'true' })
       document.getElementById('phone-section').innerHTML = phoneSection(p)
       if (a.action === 'phone-unlink') toast('Every phone is unlinked. Scan the new code to link one again.', 'good')
+    } else if (a.action === 'log-copy' || a.action === 'log-show') {
+      const l = await api('/api/log')
+      if (a.action === 'log-show') return l.file ? window.kotatsu.showInFolder(l.file) : toast('Nothing has been logged yet.')
+      const text = `Kotatsu ${l.version}\n${l.text || '(nothing logged yet)'}`
+      try { await navigator.clipboard.writeText(text); toast('Log copied. Paste it in a message to whoever gave you Kotatsu.', 'good') } catch { toast("Couldn't copy the log.", 'bad') }
     } else if (a.action === 'update-auto') {
       await api('/api/update', { automatic: el.getAttribute('aria-checked') !== 'true' })
       drawUpdates()

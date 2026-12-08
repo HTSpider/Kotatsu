@@ -29,10 +29,10 @@ export function setUp({ installed }) {
   updater.logger = null
   updater.on('checking-for-update', () => { state.checking = true; state.error = null })
   updater.on('update-not-available', () => { state.checking = false; state.available = null; state.checked = Date.now() })
-  updater.on('update-available', (info) => { state.checking = false; state.available = info.version; state.checked = Date.now(); note(`update ${info.version} is out`) })
+  updater.on('update-available', (info) => { state.checking = false; state.available = info.version; state.checked = Date.now(); note(`update ${info.version} is out`); process.kotatsuLog?.(`Update ${info.version} is out`) })
   updater.on('download-progress', (p) => { state.progress = Math.round(p.percent || 0) })
-  updater.on('update-downloaded', (info) => { state.ready = info.version; note(`update ${info.version} downloaded: goes in when Kotatsu closes`) })
-  updater.on('error', (error) => { state.checking = false; state.error = String(error?.message || error).split('\n')[0].slice(0, 200) })
+  updater.on('update-downloaded', (info) => { state.ready = info.version; note(`update ${info.version} downloaded: goes in when Kotatsu closes`); process.kotatsuLog?.(`Update ${info.version} downloaded: goes in when Kotatsu closes`) })
+  updater.on('error', (error) => { state.checking = false; state.error = String(error?.message || error).split('\n')[0].slice(0, 200); process.kotatsuLog?.('Update problem:', error) })
   setTimeout(check, 20000) // a little after starting, so it doesn't slow the start down
   setInterval(check, EVERY)
 }
@@ -45,7 +45,11 @@ export function check() {
 
 // Get the version that's out now (with automatic updates off), or put a downloaded one in at once.
 export function download() { if (updater && state.available && !state.ready) updater.downloadUpdate().catch(() => {}) }
-export function installNow() { if (updater && state.ready) updater.quitAndInstall(true, true) }
+export function installNow() {
+  if (!updater || !state.ready) return
+  process.kotatsuLog?.(`Installing update ${state.ready} now`)
+  updater.quitAndInstall(true, true)
+}
 
 export function setAutomatic(on) {
   settings.autoUpdate = Boolean(on)

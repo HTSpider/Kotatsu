@@ -268,6 +268,7 @@ const filtersOf = (q) => ({
   tag: q.get('tag') ? String(q.get('tag')).slice(0, 40) : undefined,
   minScore: [50, 60, 70, 80, 85].includes(Number(q.get('minScore'))) ? Number(q.get('minScore')) : undefined,
   source: pickFrom(['ORIGINAL', 'MANGA', 'LIGHT_NOVEL', 'WEB_NOVEL', 'NOVEL', 'VIDEO_GAME', 'VISUAL_NOVEL', 'OTHER'], q.get('source')),
+  webtoon: q.get('webtoon') === '1' || undefined, // manga: long-strip webtoons only
   page: Math.min(40, Math.max(1, Number(q.get('page')) || 1)), // more of the same, for the results that keep loading as you scroll
 })
 
@@ -1769,6 +1770,19 @@ const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), 
 route('GET', '/api/settings', async (req, res) => send(res, 200, safeSettings()))
 // Updates (installed copies): where it stands; look now, get the one that's out, put it in now, or automatic on/off.
 route('GET', '/api/update', async (req, res) => send(res, 200, updates.status()))
+
+// The log (main.js keeps it): the newest part, for Settings › Problems › Copy the log, to send to whoever can fix it.
+route('GET', '/api/log', async (req, res) => {
+  let text = ''
+  try { text = fs.readFileSync(process.kotatsuLogFile, 'utf8').slice(-60000) } catch { /* nothing logged yet */ }
+  send(res, 200, { text, file: process.kotatsuLogFile || null, version: app.getVersion() })
+})
+// A problem the page wants recorded (an error it caught and showed you).
+route('POST', '/api/log', async (req, res) => {
+  const b = await readBody(req)
+  if (b?.message) process.kotatsuLog?.('Page:', String(b.message).slice(0, 2000))
+  send(res, 200, { ok: true })
+})
 route('POST', '/api/update', async (req, res) => {
   const b = await readBody(req)
   if (typeof b.automatic === 'boolean') updates.setAutomatic(b.automatic)
@@ -2078,6 +2092,8 @@ async function handle(req, res) {
     try {
       await r.handler(req, res, url.searchParams, typeof r.pattern === 'string' ? [] : match.slice(1))
     } catch (error) {
+      // Real failures go in the log (main.js), with which page asked; "not found"-type answers don't.
+      if (!error.status || error.status >= 500) process.kotatsuLog?.(`Server error on ${req.method} ${url.pathname}:`, error)
       if (!res.headersSent) send(res, error.status || 500, { error: error.message })
       else res.destroy()
     }

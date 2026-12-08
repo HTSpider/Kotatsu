@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import fs from 'node:fs'
+import os from 'node:os'
 import crypto from 'node:crypto'
 import * as mainDisplay from './main-display.js'
 
@@ -40,6 +41,29 @@ if (testing) {
 }
 app.setPath('userData', userData)
 
+// ----- The log: what went wrong and when, so problems on a friend's PC can be found and fixed -----
+// AppData\Roaming\Kotatsu\kotatsu-log.txt on an installed copy (Settings › Problems › Copy the log puts it on the
+// clipboard to send). Start-up, crashes of the window or a helper, page errors, server errors and updates go in it.
+const LOG = path.join(userData, 'kotatsu-log.txt')
+function log(...parts) {
+  const text = parts.map((p) => (p instanceof Error ? p.stack || p.message : typeof p === 'string' ? p : JSON.stringify(p))).join(' ')
+  try {
+    fs.mkdirSync(userData, { recursive: true })
+    if (fs.existsSync(LOG) && fs.statSync(LOG).size > 1000000) {
+      const keep = fs.readFileSync(LOG, 'utf8').slice(-500000)
+      fs.writeFileSync(LOG, keep.slice(keep.indexOf('\n') + 1))
+    }
+    fs.appendFileSync(LOG, `${new Date().toISOString()} ${text}\n`)
+  } catch { /* nowhere to write: carry on */ }
+}
+process.kotatsuLog = log // for the server and updates (same process)
+process.kotatsuLogFile = LOG
+log(`Kotatsu ${app.getVersion()} starting (${installed ? 'installed' : 'folder copy'}${testing ? ', test run' : ''}; Windows ${os.release()}, ${os.arch()}, ${Math.round(os.totalmem() / 1e9)} GB)`)
+process.on('uncaughtException', (error) => log('Error in the main process:', error))
+process.on('unhandledRejection', (error) => log('Unhandled error in the main process:', error instanceof Error ? error : String(error)))
+app.on('render-process-gone', (event, contents, details) => log('The window crashed:', details))
+app.on('child-process-gone', (event, details) => { if (details.reason !== 'clean-exit') log('A helper process stopped:', details) })
+
 // Kotatsu's identity in Windows, so the taskbar groups its window with the pinned icon.
 const APP_ID = 'Kotatsu.App'
 app.setName('Kotatsu')
@@ -47,7 +71,7 @@ app.setAppUserModelId(APP_ID)
 
 // Already open: the open one comes to the front (see 'second-instance') and this copy stops before starting anything.
 const first = testing || app.requestSingleInstanceLock()
-if (!first) app.exit(0)
+if (!first) { log('Already open: handed over to the Kotatsu that is running'); app.exit(0) }
 
 // When opened as Kotatsu.exe, keep a Kotatsu entry in the Start Menu (search "Kotatsu", then pin it).
 function addToStartMenu() {
@@ -112,6 +136,7 @@ async function start() {
   const { startServer, watchSettings } = await import('./server/server.js')
   settings = (await import('./server/store.js')).settings
   const port = await startServer()
+  log(`Server started on port ${port}`)
   // Installed copies keep themselves up to date from GitHub releases (server/updates.js).
   import('./server/updates.js').then((u) => u.setUp({ installed: installed && !testing })).catch(() => {})
   watchSettings(applyRunning)
@@ -140,6 +165,14 @@ async function start() {
     },
   })
   win.setMenuBarVisibility(false)
+  // Problems in the page go in the log too.
+  win.webContents.on('console-message', (event, level, message, line, source) => {
+    const lvl = event.level ?? level
+    if (lvl === 'error' || lvl === 3) log('Page error:', String(event.message ?? message).slice(0, 2000), `(${event.sourceId ?? source}:${event.lineNumber ?? line})`)
+  })
+  win.webContents.on('did-fail-load', (event, code, description, url) => log('The page did not load:', code, description, url))
+  win.on('unresponsive', () => log('The window stopped responding'))
+  win.webContents.once('did-finish-load', () => log('Window ready'))
   // Video on a TV with a different refresh rate: that screen is made main while the player is open there.
   if (!testing) mainDisplay.setUp(win, { here, userData })
   // Kept running: closing the window only hides it. What's playing or open stops first, so nothing carries on unseen.
@@ -260,12 +293,29 @@ async function quitProperly({ shutdown = false } = {}) {
 }
 process.on('kotatsu-quit', (options) => quitProperly(options))
 
-app.on('second-instance', showWindow)
+// Opened again while running: the open one comes forward. With no window at all (it never finished starting), that
+// copy is stuck, so it closes and a fresh one starts in its place instead of Kotatsu silently never opening.
+app.on('second-instance', () => {
+  if (win) return showWindow()
+  log('Opened again but no window had been made: starting afresh')
+  app.relaunch()
+  app.exit(0)
+})
 app.on('before-quit', () => { quitting = true })
 app.whenReady().then(() => {
   if (!first) return
   if (!testing && !installed) addToStartMenu() // the installer makes its own Start Menu and desktop shortcuts
   return start()
+}).catch((error) => {
+  // Never left running without a window: say what went wrong (and where the details are), then close.
+  log('Kotatsu could not start:', error)
+  dialog.showErrorBox('Kotatsu could not start', `${error?.message || error}
+
+The details are in:
+${LOG}
+
+Send that file to whoever gave you Kotatsu.`)
+  app.exit(1)
 })
 app.on('window-all-closed', async () => {
   await mainDisplay.restore().catch(() => {})
