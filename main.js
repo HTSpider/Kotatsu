@@ -112,6 +112,8 @@ async function start() {
   const { startServer, watchSettings } = await import('./server/server.js')
   settings = (await import('./server/store.js')).settings
   const port = await startServer()
+  // Installed copies keep themselves up to date from GitHub releases (server/updates.js).
+  import('./server/updates.js').then((u) => u.setUp({ installed: installed && !testing })).catch(() => {})
   watchSettings(applyRunning)
   applyRunning()
   // For testing the server without opening a window.

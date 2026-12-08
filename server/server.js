@@ -34,6 +34,7 @@ import * as recs from './recs.js'
 import * as remote from './remote.js'
 import * as trakt from './trakt.js'
 import { withSources, standAside, without, heard } from './available.js'
+import * as updates from './updates.js'
 import { mergeProgress, gone as progressGone, forget as forgetProgress } from './progress-merge.js'
 import { note } from './log.js'
 import { settings, saveSettings, progress, saveProgress, loadFile, saveFile } from './store.js'
@@ -54,8 +55,18 @@ let extras = {}
 remote.addRoutes({ route, send, readBody })
 import('./private.js').then((m) => { extras = m.addRoutes?.({ route, send, readBody, openWeb }) || {} }).catch(() => {})
 
+// English titles (Settings): anything with an English name (AniList titles) is sent with it as its name, saved lists
+// and Continue watching included. The other names stay alongside, so searching by them still works.
+function englishNames(value, depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 8) return value
+  if (Array.isArray(value)) return value.map((v) => englishNames(v, depth + 1))
+  const out = {}
+  for (const [k, v] of Object.entries(value)) out[k] = v && typeof v === 'object' ? englishNames(v, depth + 1) : v
+  if (typeof out.english === 'string' && out.english.trim() && typeof out.name === 'string') { out.originalName = out.name; out.name = out.english.trim() }
+  return out
+}
 function send(res, status, body) {
-  const data = JSON.stringify(body)
+  const data = JSON.stringify(settings.englishTitles ? englishNames(body) : body)
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
   res.end(data)
 }
@@ -222,11 +233,17 @@ const warmTop = (list) => media.rankStreams(forPlaying(list)).slice(0, 5).forEac
 
 route('GET', '/api/catalog', async (req, res, q) => {
   // With no words or filters (the Popular rows and banner), this week's most popular, so they keep changing.
-  const plain = !q.get('search') && !q.get('genre') && !q.get('year') && !q.get('sort')
+  const page = Math.min(40, Math.max(1, Number(q.get('page')) || 1))
+  const minRating = [6, 7, 8].includes(Number(q.get('minRating'))) ? Number(q.get('minRating')) : 0
+  const plain = !q.get('search') && !q.get('genre') && !q.get('year') && !q.get('sort') && !minRating && page === 1
   let list = (plain && await recs.popularThisWeek(q.get('type')).catch(() => null)) ||
-    await media.catalog(q.get('type'), { search: q.get('search'), genre: q.get('genre'), year: q.get('year'), sort: q.get('sort') })
+    await media.catalog(q.get('type'), { search: q.get('search'), genre: q.get('genre'), year: q.get('year'), sort: q.get('sort'), page })
+  // At least this IMDb rating (searches come without ratings, so theirs are looked up first).
+  if (minRating) list = (q.get('search') ? await media.withRatings(list) : list).filter((m) => Number(m.rating) >= minRating)
   // Searches carry no ratings, so "Top rated" fills them in and orders by them.
   if (q.get('search') && q.get('sort') === 'rating') list = (await media.withRatings(list)).sort((x, y) => (Number(y.rating) || 0) - (Number(x.rating) || 0))
+  // Rotten Tomatoes order: critics or audience (looked up per title, see media.js).
+  if (q.get('sort') === 'critics' || q.get('sort') === 'audience') list = await media.byRottenTomatoes(await media.withRatings(list), q.get('sort'))
   send(res, 200, seen.decorate(withSources(list), { keepOrder: Boolean(q.get('search')) }))
 })
 
@@ -247,6 +264,10 @@ const filtersOf = (q) => ({
   year: /^(19|20)\d\d$/.test(q.get('year') || '') ? Number(q.get('year')) : undefined,
   season: pickFrom(SEASONS, q.get('season')), format: pickFrom(FORMATS, q.get('format')), status: pickFrom(STATUSES, q.get('status')),
   country: pickFrom(['JP', 'KR', 'CN', 'TW'], q.get('country')), sort: pickFrom(SORTS, q.get('sort')),
+  tag: q.get('tag') ? String(q.get('tag')).slice(0, 40) : undefined,
+  minScore: [50, 60, 70, 80, 85].includes(Number(q.get('minScore'))) ? Number(q.get('minScore')) : undefined,
+  source: pickFrom(['ORIGINAL', 'MANGA', 'LIGHT_NOVEL', 'WEB_NOVEL', 'NOVEL', 'VIDEO_GAME', 'VISUAL_NOVEL', 'OTHER'], q.get('source')),
+  page: Math.min(40, Math.max(1, Number(q.get('page')) || 1)), // more of the same, for the results that keep loading as you scroll
 })
 
 // Episodes and movies on your PC: in your Movies & Shows folder, or downloaded by Kotatsu (those play straight from the
@@ -1584,7 +1605,7 @@ route('POST', '/api/progress', async (req, res) => {
   const finished = watchedEnough(b)
   if (planning.done(b.id)) cloud.syncSoon()
   progress[b.id] = {
-    id: b.id, type: b.type, name: b.name, poster: b.poster, background: b.background, logo: b.logo,
+    id: b.id, type: b.type, name: b.name, english: typeof b.english === 'string' ? b.english : before?.english || null, poster: b.poster, background: b.background, logo: b.logo,
     anilistId: b.anilistId ?? null, episodes: b.episodes ?? null,
     videoId: b.videoId, season: b.season ?? null, episode: b.episode ?? null, episodeName: b.episodeName || '',
     position: Number(b.position) || 0, duration: Number(b.duration) || 0, finished,
@@ -1685,9 +1706,19 @@ if (settings.omdbKey && omdbKeyOf(settings.omdbKey) !== settings.omdbKey) {
 const settingsWatchers = []
 export const watchSettings = (fn) => settingsWatchers.push(fn)
 
-const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), folders: settings.folders, keepSeeding: settings.keepSeeding, omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
+const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
   discord: { on: Boolean(settings.discord?.on), appId: settings.discord?.appId || '' } })
 route('GET', '/api/settings', async (req, res) => send(res, 200, safeSettings()))
+// Updates (installed copies): where it stands; look now, get the one that's out, put it in now, or automatic on/off.
+route('GET', '/api/update', async (req, res) => send(res, 200, updates.status()))
+route('POST', '/api/update', async (req, res) => {
+  const b = await readBody(req)
+  if (typeof b.automatic === 'boolean') updates.setAutomatic(b.automatic)
+  if (b.check) updates.check()
+  if (b.download) updates.download()
+  if (b.install) updates.installNow()
+  send(res, 200, updates.status())
+})
 // Trakt: sign in again (a new code), sign out, or send what's waiting now.
 route('POST', '/api/trakt/login', async (req, res) => send(res, 200, await trakt.startLogin()))
 route('POST', '/api/trakt/signout', async (req, res) => { trakt.signOut(); send(res, 200, trakt.status()) })
@@ -1700,6 +1731,7 @@ route('POST', '/api/settings', async (req, res) => {
     if (typeof b.folders?.[kind] === 'string' && b.folders[kind].trim()) settings.folders[kind] = b.folders[kind].trim()
   }
   if (typeof b.keepSeeding === 'boolean') settings.keepSeeding = b.keepSeeding
+  if (typeof b.englishTitles === 'boolean') settings.englishTitles = b.englishTitles
   if (['1080', '4k', '720', 'small'].includes(b.quality)) settings.quality = b.quality
   if (b.discord && typeof b.discord === 'object') {
     settings.discord = { ...settings.discord }

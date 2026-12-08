@@ -116,7 +116,7 @@ async function moviesAndShows() {
       if (!tt || progress[tt]) continue
       const m = await media.meta(kind === 'tv' ? 'series' : 'movie', tt).catch(() => null)
       if (!m || (kind === 'movie' && seen.isSeen(m))) continue
-      out.push({ id: m.id, type: m.type, name: m.name, year: m.year, poster: m.poster, background: m.background, logo: m.logo, rating: m.rating, genres: m.genres, description: m.description })
+      out.push({ id: m.id, type: m.type, name: m.name, english: m.english || undefined, year: m.year, poster: m.poster, background: m.background, logo: m.logo, rating: m.rating, genres: m.genres, description: m.description })
       if (t.animated) animated++
     }
     return out
@@ -252,7 +252,7 @@ export function refresh({ force = false } = {}) {
 // ----- "Because you watched" (discover.js) -----
 // TMDB's recommendations for one movie or show, as Kotatsu cards: by IMDb id (watched in Kotatsu) or by title and year
 // (Letterboxd). Seen movies, started shows and anime are left out. Empty without a TMDB key.
-const card = (m) => ({ id: m.id, type: m.type, name: m.name, year: m.year, poster: m.poster, background: m.background, logo: m.logo, rating: m.rating, genres: m.genres, description: m.description })
+const card = (m) => ({ id: m.id, type: m.type, name: m.name, english: m.english || undefined, year: m.year, poster: m.poster, background: m.background, logo: m.logo, rating: m.rating, genres: m.genres, description: m.description })
 export const hasTmdb = () => Boolean(tmdbKey())
 export async function becauseOf({ imdb, t, y }, max = 20) {
   if (!tmdbKey()) return []
@@ -263,7 +263,7 @@ export async function becauseOf({ imdb, t, y }, max = 20) {
   } else hit = await lookup(t, y)
   if (!hit) return []
   const [kind, id] = hit
-  const pages = await Promise.all([1, 2].map((page) => tmdb(`/${kind}/${id}/recommendations`, { page }).catch(() => null)))
+  const pages = await Promise.all([1, 2, 3].map((page) => tmdb(`/${kind}/${id}/recommendations`, { page }).catch(() => null)))
   const list = pages.flatMap((p) => p?.results || [])
     .filter((r) => !r.adult && (r.vote_average || 0) >= 6 && (r.vote_count || 0) >= (kind === 'tv' ? 100 : 250))
   return toCards(list, kind, max)
@@ -293,8 +293,14 @@ export async function newThisYear(max = 20) {
   if (!tmdbKey()) return []
   const year = new Date().getFullYear()
   const [films, shows] = await Promise.all([
-    tmdb('/discover/movie', { primary_release_year: year, sort_by: 'popularity.desc', 'vote_count.gte': 150, 'vote_average.gte': 6.3, without_genres: 16 }).catch(() => null),
-    tmdb('/discover/tv', { first_air_date_year: year, sort_by: 'popularity.desc', 'vote_count.gte': 60, 'vote_average.gte': 6.5, without_genres: 16 }).catch(() => null),
+    ...['movie', 'tv'].map(async (kind) => {
+      // Two pages of each, so a long row fills up.
+      const ask = (page) => tmdb(`/discover/${kind}`, kind === 'movie'
+        ? { primary_release_year: year, sort_by: 'popularity.desc', 'vote_count.gte': 150, 'vote_average.gte': 6.3, without_genres: 16, page }
+        : { first_air_date_year: year, sort_by: 'popularity.desc', 'vote_count.gte': 60, 'vote_average.gte': 6.5, without_genres: 16, page }).catch(() => null)
+      const pages = await Promise.all([ask(1), ask(2)])
+      return { results: pages.flatMap((p) => p?.results || []) }
+    }),
   ])
   const [m, sh] = await Promise.all([toCards(films?.results || [], 'movie', Math.ceil(max * 2 / 3)), toCards(shows?.results || [], 'tv', Math.ceil(max / 3))])
   const out = []
@@ -317,7 +323,7 @@ async function tmdbCards(type, route, params) {
   const cacheKey = `${route} ${JSON.stringify(params)}`
   const hit = weekly[cacheKey]
   if (hit && Date.now() - hit.at < 6 * 3600 * 1000) return hit.list
-  const pages = await Promise.all([1, 2, 3].map((page) => tmdb(route, { ...params, page }).catch(() => null)))
+  const pages = await Promise.all([1, 2, 3, 4, 5].map((page) => tmdb(route, { ...params, page }).catch(() => null)))
   const found = pages.flatMap((p) => p?.results || []).filter((r) => !(r.genre_ids || []).some((g) => SKIP_TV.has(g)))
   if (!found.length) return hit?.list || null
   saved.imdbOf ||= {}

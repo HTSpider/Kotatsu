@@ -67,7 +67,8 @@ const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${(n / 1e6).toF
 const episodeLabel = (season, episode) => `S${season} E${episode}`
 
 // Side bar icons
-const RAIL_NAMES = { home: 'Home', movies: 'Film &amp; TV', anime: 'Anime', manga: 'Manga', downloads: 'Downloads', settings: 'Settings' }
+const RAIL_NAMES = { home: 'Home', movies: 'Film &amp; TV', anime: 'Anime', manga: 'Manga', planning: 'Planning', downloads: 'Downloads', settings: 'Settings' }
+icons.planning ||= icons.plan
 for (const link of document.querySelectorAll('.rail a[data-tab]')) link.insertAdjacentHTML('afterbegin', `${icons[link.dataset.tab]}<span class="rail-name">${RAIL_NAMES[link.dataset.tab]}</span>`)
 
 // ----- Pieces used on several pages -----
@@ -117,7 +118,7 @@ function posterCard(item, { tag, sub, pct, removable, plain } = {}) {
       <div class="play"><span>${icons.play}</span></div>
       ${pct ? `<div class="bar"><i style="width:${Math.round(pct * 100)}%"></i></div>` : ''}
       ${tag ? `<span class="tag ${tag === 'On your PC' ? 'saved' : ''}">${esc(tag)}</span>` : ''}
-      ${item.rating && !tag ? `<span class="score">${esc(item.rating)}</span>` : ''}
+      ${item.badge && !tag ? `<span class="score">${esc(item.badge)}</span>` : item.rating && !tag ? `<span class="score">${esc(item.rating)}</span>` : ''}
     </div>
     <span class="title" title="${esc(item.name)}">${esc(item.name)}</span>
     ${sub ? `<span class="sub">${esc(sub)}</span>` : ''}
@@ -203,7 +204,7 @@ function showSlide(n, swiped = false) {
   }
 }
 setInterval(() => {
-  if (current.slides?.length > 1 && !document.getElementById('player-root').innerHTML) showSlide(current.slide + 1)
+  if (current.slides?.length > 1 && !document.getElementById('player-root').innerHTML && !document.querySelector('#hero.dragging')) showSlide(current.slide + 1)
 }, 9000)
 watchBanner((step) => showSlide(current.slide + step, true), () => current.slides?.length || 0)
 
@@ -226,7 +227,6 @@ export async function recommended(kinds) {
 }
 // Because you watched X, genre rows and genre chips for Film & TV, Anime or Manga (/api/discover). Each tab's own.
 // (Looked up when drawn: the genre lists are further down.) The same genres as the search filter.
-const genreChips = (tab) => (tab === 'film' ? SCREEN_GENRES : ANIME_GENRES)
 const DISCOVER_TAB = { film: 'movies', anime: 'anime', manga: 'manga' }
 // The page never waits for these: discoverRows gives two empty boxes at once (top and genres) and fills them when the
 // rows arrive (the very first time they're still being worked out, so it asks again every few seconds for a while).
@@ -261,7 +261,7 @@ export function discoverHtml(tab, d, part) {
     for (const x of d.extra) html += row(esc(x.title), x.list, x.more)
     return html
   }
-  html += `<section class="section"><div class="section-head"><h2>Genres</h2></div><div class="genre-chips">${genreChips(tab).map(([g]) => `<a class="pill" href="#/${page}?genre=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}</div></section>`
+  // (No block of genre buttons here: the Genre filter at the top of the page does that, and every row has See all.)
   for (const g of d.genres) html += row(esc(g.genre), g.list, `#/${page}?genre=${encodeURIComponent(g.genre)}${tab === 'film' ? '' : '&sort=POPULARITY_DESC'}`)
   return html
 }
@@ -295,12 +295,22 @@ const THIS_YEAR = new Date().getFullYear()
 const YEARS = Array.from({ length: THIS_YEAR - 1959 }, (_, i) => String(THIS_YEAR + 1 - i)).map((y) => [y, y])
 const named = (list) => list.map((x) => [x, x])
 const ANIME_GENRES = named(['Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Mahou Shoujo', 'Mecha', 'Music', 'Mystery', 'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller'])
-const SCREEN_GENRES = named(['Action', 'Adventure', 'Animation', 'Biography', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family', 'Fantasy', 'History', 'Horror', 'Mystery', 'Romance', 'Sci-Fi', 'Sport', 'Thriller', 'War', 'Western'])
+const SCREEN_GENRES = named(['Action', 'Adventure', 'Animation', 'Biography', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family', 'Fantasy', 'Game-Show', 'History', 'Horror', 'Music', 'Musical', 'Mystery', 'News', 'Reality-TV', 'Romance', 'Sci-Fi', 'Sport', 'Talk-Show', 'Thriller', 'War', 'Western'])
+// AniList's tags (themes, settings, who it's written for): many more ways in than its genres.
+const ANIME_TAGS = named(['Isekai', 'Reincarnation', 'Shounen', 'Seinen', 'Shoujo', 'Josei', 'Iyashikei', 'School', 'Super Power', 'Martial Arts', 'Magic',
+  'Military', 'Survival', 'Revenge', 'Villainess', 'Cultivation', 'Dungeon', 'Video Games', 'Idol', 'Detective', 'Anti-Hero', 'Female Protagonist',
+  'Male Protagonist', 'Found Family', 'Coming of Age', 'Tragedy', 'Gore', 'Vampire', 'Demons', 'Dragons', 'Zombie', 'Post-Apocalyptic', 'Space',
+  'Cyberpunk', 'Historical', 'Samurai', 'Ninja', 'Office', 'Politics', 'Assassins', 'Mafia', 'Gods', 'Elf', 'Kingdom Management', 'Love Triangle',
+  "Boys' Love", 'Yuri', 'Episodic', 'Primarily Female Cast'])
+const MIN_SCORE = [['85', '85+ score'], ['80', '80+ score'], ['70', '70+ score'], ['60', '60+ score']]
+const MIN_RATING = [['8', 'IMDb 8+'], ['7', 'IMDb 7+'], ['6', 'IMDb 6+']]
+const COUNTRIES = [['JP', 'Japan'], ['KR', 'Korea'], ['CN', 'China']]
+const SOURCES = [['MANGA', 'From a manga'], ['LIGHT_NOVEL', 'From a light novel'], ['WEB_NOVEL', 'From a web novel'], ['ORIGINAL', 'Original story'], ['VIDEO_GAME', 'From a game'], ['VISUAL_NOVEL', 'From a visual novel']]
 const SHARED_GENRES = named(['Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mystery', 'Romance', 'Sci-Fi', 'Thriller'])
 const LIST_STATUS = [['RELEASING', 'Airing'], ['FINISHED', 'Finished'], ['NOT_YET_RELEASED', 'Upcoming'], ['HIATUS', 'On hiatus'], ['CANCELLED', 'Cancelled']]
 const ANILIST_SORT = [['POPULARITY_DESC', 'Most popular'], ['SCORE_DESC', 'Top rated'], ['TRENDING_DESC', 'Trending'], ['START_DATE_DESC', 'Newest'], ['START_DATE', 'Oldest'], ['TITLE_ROMAJI', 'A to Z']]
 // Home and Movies & Shows order every row themselves (AniList's own orders are on Anime and Manga).
-const SCREEN_SORT = [['rating', 'Top rated'], ['newest', 'Newest'], ['oldest', 'Oldest']]
+const SCREEN_SORT = [['rating', 'Top rated (IMDb)'], ['critics', 'Critics (Rotten Tomatoes)'], ['audience', 'Audience (Rotten Tomatoes)'], ['newest', 'Newest'], ['oldest', 'Oldest']]
 const FILTERS = {
   home: [
     { key: 'kind', label: 'Everything', options: [['anime', 'Anime'], ['manga', 'Manga'], ['movies', 'Movies'], ['shows', 'Shows']] },
@@ -314,6 +324,10 @@ const FILTERS = {
     { key: 'season', label: 'Season', options: [['WINTER', 'Winter'], ['SPRING', 'Spring'], ['SUMMER', 'Summer'], ['FALL', 'Fall']] },
     { key: 'format', label: 'Format', options: [['TV', 'TV'], ['MOVIE', 'Movie'], ['OVA', 'OVA'], ['ONA', 'ONA'], ['SPECIAL', 'Special'], ['TV_SHORT', 'TV short']] },
     { key: 'status', label: 'Status', options: LIST_STATUS },
+    { key: 'tag', label: 'Theme', options: ANIME_TAGS },
+    { key: 'source', label: 'Based on', options: SOURCES },
+    { key: 'country', label: 'Country', options: COUNTRIES },
+    { key: 'minScore', label: 'Score', options: MIN_SCORE },
     { key: 'sort', label: 'Order', options: ANILIST_SORT },
   ],
   manga: [
@@ -322,12 +336,15 @@ const FILTERS = {
     { key: 'format', label: 'Format', options: [['MANGA', 'Manga'], ['NOVEL', 'Light novel'], ['ONE_SHOT', 'One-shot']] },
     { key: 'country', label: 'Country', options: [['JP', 'Japan (manga)'], ['KR', 'Korea (manhwa)'], ['CN', 'China (manhua)']] },
     { key: 'status', label: 'Status', options: LIST_STATUS },
+    { key: 'tag', label: 'Theme', options: ANIME_TAGS },
+    { key: 'minScore', label: 'Score', options: MIN_SCORE },
     { key: 'sort', label: 'Order', options: ANILIST_SORT },
   ],
   movies: [
     { key: 'kind', label: 'Type', options: [['movies', 'Movies'], ['shows', 'Shows']] },
     { key: 'genre', label: 'Genre', options: SCREEN_GENRES },
     { key: 'year', label: 'Year', options: YEARS },
+    { key: 'minRating', label: 'Rating', options: MIN_RATING },
     { key: 'sort', label: 'Order', options: SCREEN_SORT },
   ],
 }
@@ -361,6 +378,46 @@ const typedWords = (tab) => document.querySelector(`form[data-form="search"][dat
 const searchBox = (tab, q = '', params = new URLSearchParams()) => `<form class="search top-search" data-form="search" data-tab="${tab}" role="search">${icons.search}
   <input name="q" aria-label="${searchText(tab)}" placeholder="${searchText(tab)}" value="${esc(q)}" autocomplete="off" spellcheck="false"></form>${filterBar(tab, params)}`
 
+// One search result's card, by kind (also for the ones loaded later as you scroll).
+const animeSub = (m) => [m.year, m.format === 'MOVIE' || !m.episodes ? '' : `${m.episodes} episode${m.episodes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
+const mangaSub = (m) => [m.year, m.chapters ? `${m.chapters} chapters` : ''].filter(Boolean).join(' · ')
+const resultCard = (kind, m) => (kind === 'anime' ? (m.catalogue ? posterCard(m, { sub: String(m.year || '').slice(0, 4) }) : anime.animeCard(m, { sub: animeSub(m) }))
+  : kind === 'manga' ? manga.mangaCard(m, { sub: mangaSub(m) }) : posterCard(m, { sub: m.year }))
+
+// The grid of one kind of result: the next page is fetched when you get near its end, until there's nothing new.
+function moreResults() {
+  const section = page.querySelector('.grid-section[data-more]')
+  const sentinel = section?.querySelector('.more-sentinel')
+  if (!sentinel) return
+  const ticket = current.ticket
+  let busy = false
+  const seenHref = new Set([...section.querySelectorAll('.posters a[href]')].map((a) => a.getAttribute('href')))
+  const finish = () => { observer.disconnect(); sentinel.outerHTML = '<p class="more-end">That\'s everything.</p>' }
+  const observer = new IntersectionObserver(async ([entry]) => {
+    if (!entry.isIntersecting || busy || ticket !== current.ticket) return
+    busy = true
+    const next = Number(section.dataset.page) + 1
+    const found = await api(`${section.dataset.more}&page=${next}`).catch(() => null)
+    if (ticket !== current.ticket) return observer.disconnect()
+    if (!found) { busy = false; return } // a hiccup: tried again when you scroll
+    const box = document.createElement('div')
+    box.innerHTML = found.map((m) => resultCard(section.dataset.kind, m)).join('')
+    const fresh = [...box.children].filter((card) => {
+      const href = card.querySelector('a[href]')?.getAttribute('href') || card.getAttribute('href')
+      if (!href || seenHref.has(href)) return false
+      seenHref.add(href)
+      return true
+    })
+    section.dataset.page = String(next)
+    if (!fresh.length) return finish()
+    section.querySelector('.posters').append(...fresh)
+    busy = false
+    // Still near the end (a short page on a tall screen): ask again straight away.
+    if (sentinel.getBoundingClientRect().top < page.clientHeight + 800) observer.unobserve(sentinel), observer.observe(sentinel)
+  }, { root: page, rootMargin: '0px 0px 900px 0px' })
+  observer.observe(sentinel)
+}
+
 async function searchPage(tab, q, params = new URLSearchParams()) {
   if (extraTabs[tab]) return extraTabs[tab].searchPage(q, params)
   const enc = encodeURIComponent(q)
@@ -370,12 +427,13 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
     && (!kind || kind === k || (kind === 'movies' && k === 'movie') || (kind === 'shows' && k === 'series'))
   const pick = (keys) => keys.filter((k) => params.get(k)).map((k) => `&${k}=${encodeURIComponent(params.get(k))}`).join('')
   const none = Promise.resolve([])
-  let [animeFound, mangaFound, movies, shows] = await Promise.all([
-    want('anime') ? api(`/api/anime/browse?search=${enc}${pick(['genre', 'year', 'season', 'format', 'status', ...(tab === 'home' ? [] : ['sort'])])}`).catch(() => []) : none,
-    want('manga') ? api(`/api/manga/browse?search=${enc}${pick(['genre', 'year', 'format', 'country', 'status', ...(tab === 'home' ? [] : ['sort'])])}`).catch(() => []) : none,
-    want('movie') ? api(`/api/catalog?type=movie&search=${enc}${pick(['genre', 'year', 'sort'])}`).catch(() => []) : none,
-    want('series') ? api(`/api/catalog?type=series&search=${enc}${pick(['genre', 'year', 'sort'])}`).catch(() => []) : none,
-  ])
+  const urls = {
+    anime: `/api/anime/browse?search=${enc}${pick(['genre', 'year', 'season', 'format', 'status', 'tag', 'source', 'country', 'minScore', ...(tab === 'home' ? [] : ['sort'])])}`,
+    manga: `/api/manga/browse?search=${enc}${pick(['genre', 'year', 'format', 'country', 'status', 'tag', 'minScore', ...(tab === 'home' ? [] : ['sort'])])}`,
+    movie: `/api/catalog?type=movie&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
+    series: `/api/catalog?type=series&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
+  }
+  let [animeFound, mangaFound, movies, shows] = await Promise.all(['anime', 'manga', 'movie', 'series'].map((k) => (want(k) ? api(urls[k]).catch(() => []) : none)))
   // Ones with a poster come first (the order is otherwise kept).
   const withArtFirst = (items) => [...items].sort((a, b) => Number(!a.poster) - Number(!b.poster))
   const row = (title, items, card) => (items.length
@@ -426,20 +484,41 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   const rate = (m) => (m.score != null ? m.score / 10 : Number(m.rating) || 0)
   const ORDER = {
     rating: (a, b) => rate(b) - rate(a),
+    // Rotten Tomatoes (movies and shows; the server has put them in order already). Anime and manga have no
+    // Rotten Tomatoes score, so they go by their rating.
+    critics: (a, b) => (b.rtCritics ?? -1) - (a.rtCritics ?? -1) || rate(b) - rate(a),
+    audience: (a, b) => (b.rtAudience ?? -1) - (a.rtAudience ?? -1) || rate(b) - rate(a),
     newest: (a, b) => yearOf(b.year) - yearOf(a.year),
     oldest: (a, b) => (yearOf(a.year) || 9999) - (yearOf(b.year) || 9999),
   }
   const order = ORDER[params.get('sort')]
+  const rtField = params.get('sort') === 'critics' ? 'rtCritics' : params.get('sort') === 'audience' ? 'rtAudience' : null
+  if (rtField) {
+    const badge = (m) => (m[rtField] != null ? { ...m, badge: `${rtField === 'rtCritics' ? '🍅' : '🍿'} ${m[rtField]}%` } : m)
+    movies = movies.map(badge)
+    shows = shows.map(badge)
+  }
   const byYear = (list) => (order ? [...list].sort(order) : params.get('sort') ? list : [...list].sort(ORDER.oldest))
   if (order) { movies = [...movies].sort(order); shows = [...shows].sort(order) }
   const kinds = (list, groups) => groups.map(([title, formats]) => [title, byYear(list.filter((m) => formats.includes(m.format || 'OTHER')))])
-  const animeSub = (m) => [m.year, m.format === 'MOVIE' || !m.episodes ? '' : `${m.episodes} episode${m.episodes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
-  const mangaSub = (m) => [m.year, m.chapters ? `${m.chapters} chapters` : ''].filter(Boolean).join(' · ')
   const animeKinds = kinds(animeFound, [['Anime series', ['TV', 'TV_SHORT']], ['Anime movies', ['MOVIE']], ['Anime specials & OVAs', ['OVA', 'ONA', 'SPECIAL', 'MUSIC', 'OTHER']]])
   const mangaKinds = kinds(mangaFound, [['Manga', ['MANGA', 'OTHER']], ['Light novels', ['NOVEL']], ['One-shots', ['ONE_SHOT']]])
+  // All of one kind (the Anime and Manga tabs, a Type filter, or only one row found): one grid that keeps loading more
+  // as you scroll down, instead of a single sliding row.
+  const oneKind = tab === 'anime' || tab === 'manga' ? tab
+    : [['anime', animeFound], ['manga', mangaFound], ['movie', movies], ['series', shows]].filter(([, l]) => l.length).length === 1
+      ? [['anime', animeFound], ['manga', mangaFound], ['movie', movies], ['series', shows]].find(([, l]) => l.length)[0] : null
+  if (oneKind) {
+    const list = { anime: byYear(animeFound), manga: byYear(mangaFound), movie: movies, series: shows }[oneKind]
+    const title = { anime: 'Anime', manga: 'Manga', movie: 'Movies', series: 'Shows' }[oneKind]
+    if (!list.length) return `<div class="content search-results"><p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p></div>`
+    return `<div class="content search-results">${tab === 'manga' ? manga.kindPills(params) : ''}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="1">
+      <div class="section-head"><h2>${title}</h2></div><div class="posters">${withArtFirst(list).map((m) => resultCard(oneKind, m)).join('')}</div>
+      <div class="more-sentinel"><div class="spinner"></div></div></section></div>`
+  }
   const rows = [
-    ...animeKinds.map(([title, list]) => [hit(list), row(title, list, (m) => (m.catalogue ? posterCard(m, { sub: yearOf(m.year) || '' }) : anime.animeCard(m, { sub: animeSub(m) })))]),
-    ...mangaKinds.map(([title, list]) => [hit(list), row(title, list, (m) => manga.mangaCard(m, { sub: mangaSub(m) }))]),
+    ...animeKinds.map(([title, list]) => [hit(list), row(title, list, (m) => resultCard('anime', m))]),
+    ...mangaKinds.map(([title, list]) => [hit(list), row(title, list, (m) => resultCard('manga', m))]),
     [hit(movies), row('Movies', movies, (m) => posterCard(m, { sub: m.year }))],
     [hit(shows), row('Shows', shows, (m) => posterCard(m, { sub: m.year }))],
   ]
@@ -448,6 +527,39 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
 }
 
 // ----- Pages -----
+
+// Settings › Updates (server/updates.js): installed copies update themselves from GitHub releases.
+function updateSection(u) {
+  const head = '<div class="section-head"><h2>Updates</h2></div>'
+  if (!u.enabled) {
+    return `${head}<div class="setting"><div class="label"><b>Version ${esc(u.version)}</b>
+      <span>This copy runs straight from its folder, so your changes are in it at once. Copies installed with the installer update themselves from GitHub releases.</span></div></div>`
+  }
+  const line = u.ready ? `Version ${esc(u.ready)} is ready. It goes in when you close Kotatsu.`
+    : u.available && u.automatic ? `Downloading version ${esc(u.available)}… ${u.progress || 0}%`
+      : u.available ? `Version ${esc(u.available)} is out.`
+        : u.checking ? 'Looking for a new version…'
+          : u.error ? `Couldn't look for updates: ${esc(u.error)}`
+            : u.checked ? `You have the newest version (${esc(u.version)}).` : `Version ${esc(u.version)}`
+  const button = u.ready ? '<button class="btn small primary" data-action="update-install">Restart and update</button>'
+    : u.available && !u.automatic ? '<button class="btn small primary" data-action="update-download">Get it</button>'
+      : '<button class="btn small" data-action="update-check">Check now</button>'
+  return `${head}<div class="setting"><div class="label"><b>Update automatically</b>
+      <span>New versions download in the background and go in the next time Kotatsu closes.</span></div>
+      <button class="switch" role="switch" aria-label="Update automatically" aria-checked="${u.automatic}" data-action="update-auto"></button></div>
+    <div class="setting"><div class="label"><b>Version ${esc(u.version)}</b><span id="update-line">${line}</span></div><div class="buttons">${button}</div></div>`
+}
+let updateWatch = null
+async function drawUpdates(times = 0) {
+  const box = document.getElementById('update-section')
+  if (!box) return clearTimeout(updateWatch)
+  const u = await api('/api/update').catch(() => null)
+  if (!u || !document.getElementById('update-section')) return
+  box.innerHTML = updateSection(u)
+  clearTimeout(updateWatch)
+  // While it's looking or downloading, it keeps itself up to date.
+  if ((u.checking || (u.available && u.automatic && !u.ready)) && times < 200) updateWatch = setTimeout(() => drawUpdates(times + 1), 1500)
+}
 
 // Settings › Trakt: add your Trakt app, sign in with a code, then it runs by itself.
 function traktSection(t) {
@@ -617,6 +729,32 @@ const pages = {
   },
 
 
+  // Planning, one click from anywhere: every movie and show you bookmarked, and your AniList Planning lists of anime
+  // and manga, newest first, each kind in its own grid.
+  async planning(params) {
+    const [plan, animeHome, mangaHome] = await Promise.all([
+      loadPlanned(), api('/api/anime/home').catch(() => null), api('/api/manga/home').catch(() => null),
+    ])
+    const at = (m) => (m.list?.updated || 0) * 1000
+    const animePlan = (animeHome?.list || []).filter((m) => m.list?.status === 'PLANNING').sort((a, b) => at(b) - at(a))
+    const mangaPlan = (mangaHome?.list || []).filter((m) => m.list?.status === 'PLANNING').sort((a, b) => at(b) - at(a))
+    const movies = plan.filter((m) => m.type === 'movie')
+    const shows = plan.filter((m) => m.type === 'series')
+    const kinds = [['all', 'Everything', plan.length + animePlan.length + mangaPlan.length], ['movies', 'Movies', movies.length], ['shows', 'Shows', shows.length],
+      ['anime', 'Anime', animePlan.length], ['manga', 'Manga', mangaPlan.length]]
+    const show = kinds.some(([k]) => k === params.get('kind')) ? params.get('kind') : 'all'
+    const grid = (title, items, card) => (items.length && (show === 'all' || show === title.toLowerCase())
+      ? `<section class="section grid-section"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${items.map(card).join('')}</div></section>` : '')
+    let html = `<div class="content planning-page"><h1 class="page-title">Planning</h1>
+      <div class="seasons" role="tablist">${kinds.filter(([k, , n]) => n || k === 'all').map(([k, label, n]) => `<a role="tab" aria-selected="${k === show}" class="pill ${k === show ? 'on' : ''}" href="#/planning${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${n}</small></a>`).join('')}</div>`
+    html += grid('Movies', movies, (m) => posterCard(m, { sub: m.year }))
+    html += grid('Shows', shows, (m) => posterCard(m, { sub: m.year }))
+    html += grid('Anime', animePlan, (m) => anime.animeCard(m, { sub: animeSub(m) }))
+    html += grid('Manga', mangaPlan, (m) => manga.mangaCard(m, { sub: mangaSub(m) }))
+    if (!plan.length && !animePlan.length && !mangaPlan.length) html += '<p class="empty">Nothing planned yet. The bookmark on a poster, or on a title’s page, adds it here (anime and manga come from your AniList Planning list).</p>'
+    return html + '</div>'
+  },
+
   async downloads() {
     const jobs = (await api('/api/jobs')).filter((j) => j.mode === 'download')
     return `<div class="content"><h1 class="page-title">Downloads</h1>
@@ -683,6 +821,11 @@ const pages = {
         <div class="setting"><div class="label"><b>What Play picks</b></div>
           <div class="seasons" role="radiogroup" aria-label="What Play picks">${[['1080', '1080p'], ['4k', '4K'], ['720', '720p'], ['small', 'Smallest file']].map(([q, label]) =>
             `<button role="radio" aria-checked="${s.quality === q}" class="${s.quality === q ? 'on' : ''}" data-action="quality" data-q="${q}">${label}</button>`).join('')}</div></div></section>
+      ${app ? '' : '<section class="section" id="update-section"><div class="section-head"><h2>Updates</h2></div></section>'}
+      <section class="section"><div class="section-head"><h2>Titles</h2></div>
+        <div class="setting"><div class="label"><b>Show titles in English</b>
+          <span>Anime and manga use their English name when they have one (Kimetsu no Yaiba shows as Demon Slayer).</span></div>
+          <button class="switch" role="switch" aria-label="Show titles in English" aria-checked="${Boolean(s.englishTitles)}" data-action="english-titles"></button></div></section>
       <section class="section"><div class="section-head"><h2>Torrents</h2></div>
         <div class="setting"><div class="label"><b>Keep sharing finished downloads</b></div>
           <button class="switch" role="switch" aria-label="Keep sharing finished downloads" aria-checked="${s.keepSeeding}" data-action="seeding"></button></div></section>
@@ -933,6 +1076,9 @@ function dropNoSources(ticket, looks = [4000, 15000, 40000, 90000]) {
 async function show() {
   if (current.hash && current.hash !== location.hash) {
     visits.set(current.hash, whereNow())
+    // A search you scrolled down: everything loaded so far comes back with it.
+    const results = page.querySelector('.search-results')
+    if (results && searchCache.has(current.hash)) searchCache.get(current.hash).html = results.outerHTML
   }
   if (current.step) steps.set(current.step, whereNow())
   // Only a page you're leaving is kept: one drawn again where it is (after removing something, say) must really redraw.
@@ -973,7 +1119,7 @@ async function show() {
   if (kept) { current.slides = snap.slides; current.slide = snap.slide || 0 } // the banner goes on from the same slide
   const cached = kept ?? (searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null)
   const draw = kept ? async () => kept : searching
-    ? async () => cached ?? searchPage(name, q, params).then((h) => { if (!extra) searchCache.set(hash, { html: h, at: Date.now() }); return h })
+    ? async () => cached ?? searchPage(name, q, params).then((h) => { if (!extra && !/^(critics|audience)$/.test(params.get('sort') || '')) searchCache.set(hash, { html: h, at: Date.now() }); return h })
     : pages[name] || extra?.page || pages.home
   const keepScroll = (draw === pages.title && current.drawn === pathPart) || Boolean(cached)
   const scroll = page.scrollTop
@@ -1005,6 +1151,7 @@ async function show() {
   current.drawn = pathPart
   current.drawnTicket = ticket
   dropNoSources(ticket)
+  moreResults()
   makeCarousels(page)
   anime.markFillerCards()
   const back = (returning && steps.get(step)) || (kept && snap.spot) || (searching && visits.get(hash))
@@ -1027,6 +1174,7 @@ async function show() {
     setTimeout(again, 100)
   } else page.scrollTop = draw === pages.title && current.drawn === pathPart ? scroll : 0
   if (searchable && q && !back) page.querySelector('.top-search input')?.focus({ preventScroll: true })
+  if (page.querySelector('#update-section')) drawUpdates()
   const cacheLabel = page.querySelector('#cache-size')
   if (cacheLabel) api('/api/cache').then((r) => { cacheLabel.textContent = cacheText(r.bytes) }).catch(() => {})
   const discordState = page.querySelector('#discord-state')
@@ -1034,9 +1182,9 @@ async function show() {
 }
 
 // Rows that slide sideways, like Seanime's: one line of cards, with arrows when there are more than fit.
-// Every row of cards on the tabs (Continue watching, Up next, Popular…), not grids like Your list or search results.
+// Every row of cards (Continue watching, Your list, Popular…) slides sideways; only result grids (search, Planning) stay grids.
 export function makeCarousels(root) {
-  const rows = [...root.querySelectorAll('.resume-row, .section > .posters, .section > .carousel > .posters')].filter((row) => !row.closest('.list-section'))
+  const rows = [...root.querySelectorAll('.resume-row, .section > .posters, .section > .carousel > .posters')].filter((row) => !row.closest('.grid-section'))
   for (const row of rows) {
     if (row.kotatsuCarousel) continue
     row.kotatsuCarousel = true
@@ -1065,6 +1213,61 @@ export function makeCarousels(root) {
   }
 }
 
+
+// Every sliding row can be dragged sideways with the mouse, and flicked (it carries on a little). A drag never opens
+// the card it started on. Set once for the whole page, so rows drawn later (and pages put back by Back) work too.
+{
+  let drag = null
+  let dragged = false
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return
+    const row = e.target.closest('.slides')
+    if (!row || e.target.closest('button, input, select, textarea') || row.scrollWidth <= row.clientWidth) return
+    // Grabbing a row that's still gliding stops it where it is (scrollLeft is where it is on screen right now).
+    drag = { row, x: e.clientX, left: row.scrollLeft, moved: false, samples: [[e.clientX, performance.now()]], id: e.pointerId }
+    dragged = false
+  })
+  window.addEventListener('pointermove', (e) => {
+    if (!drag) return
+    const dx = e.clientX - drag.x
+    if (!drag.moved && Math.abs(dx) < 6) return
+    if (!drag.moved) {
+      drag.moved = true
+      drag.row.classList.add('dragging')
+      try { drag.row.setPointerCapture(drag.id) } catch { /* the pointer already went */ } // keeps tracking outside the row
+    }
+    drag.row.scrollLeft = drag.left - dx
+    drag.samples.push([e.clientX, performance.now()])
+    if (drag.samples.length > 5) drag.samples.shift()
+  })
+  window.addEventListener('pointerup', () => {
+    if (!drag) return
+    const { row, moved, samples } = drag
+    drag = null
+    if (!moved) return
+    dragged = true
+    // A flick carries on to where it would come to rest (the speed of the last few moves, slowing down like a scroll),
+    // then lands on the nearest card instead of half way through one.
+    const [x0, t0] = samples[0]
+    const [x1, t1] = samples[samples.length - 1]
+    const recent = performance.now() - t1 < 80 // held still before letting go: no throw
+    const speed = recent && t1 > t0 ? ((x1 - x0) / (t1 - t0)) * 1000 : 0 // pixels per second
+    const rate = 0.998
+    const resting = row.scrollLeft - (speed / 1000) * rate / (1 - rate)
+    const first = row.firstElementChild
+    const step = first ? first.getBoundingClientRect().width + parseFloat(getComputedStyle(row).columnGap || '0') : 1
+    const target = Math.max(0, Math.min(row.scrollWidth - row.clientWidth, Math.round(resting / step) * step))
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    row.scrollTo({ left: target, behavior: still ? 'auto' : 'smooth' })
+    setTimeout(() => row.classList.remove('dragging'), still ? 0 : 520) // the row's own snapping comes back once it has landed
+  })
+  document.addEventListener('click', (e) => {
+    if (!dragged) return
+    dragged = false
+    if (e.target.closest('.slides')) { e.preventDefault(); e.stopPropagation() }
+  }, true)
+  document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.slides')) e.preventDefault() })
+}
 
 window.addEventListener('hashchange', show)
 if (location.hash.startsWith('#/discover')) location.hash = '#/home'
@@ -1509,6 +1712,20 @@ document.addEventListener('click', async (event) => {
       const p = await api('/api/phone', a.action === 'phone-unlink' ? { unlink: true } : { on: el.getAttribute('aria-checked') !== 'true' })
       document.getElementById('phone-section').innerHTML = phoneSection(p)
       if (a.action === 'phone-unlink') toast('Every phone is unlinked. Scan the new code to link one again.', 'good')
+    } else if (a.action === 'update-auto') {
+      await api('/api/update', { automatic: el.getAttribute('aria-checked') !== 'true' })
+      drawUpdates()
+    } else if (a.action === 'update-check' || a.action === 'update-download' || a.action === 'update-install') {
+      await api('/api/update', { [a.action.slice(7)]: true })
+      setTimeout(() => drawUpdates(), 600)
+    } else if (a.action === 'english-titles') {
+      const on = el.getAttribute('aria-checked') !== 'true'
+      await api('/api/settings', { englishTitles: on })
+      el.setAttribute('aria-checked', String(on))
+      forgetSnapshots()
+      searchCache.clear()
+      current.manga = null
+      toast(on ? 'Titles are in English now' : 'Titles are in their own language again', 'good')
     } else if (a.action === 'seeding') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { keepSeeding: on })

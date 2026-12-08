@@ -31,6 +31,20 @@ const grid = (title, items, opts = () => ({}), count = false) => (items.length
 
 // ----- The Manga tab -----
 
+// The main kinds, one click each (the same as picking Country and Format in the filters): Japanese manga, Korean
+// manhwa and webtoons, Chinese manhua, light novels. Shown on the Manga tab and above its results.
+const KINDS = [['All', {}], ['Manga', { country: 'JP', format: 'MANGA' }], ['Manhwa & webtoons', { country: 'KR' }], ['Manhua', { country: 'CN' }], ['Light novels', { format: 'NOVEL' }]]
+export function kindPills(params = new URLSearchParams()) {
+  const now = (want) => ['country', 'format'].every((k) => (params.get(k) || '') === (want[k] || ''))
+  return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS.map(([label, want]) => {
+    const p = new URLSearchParams()
+    for (const [k, v] of params) if (k !== 'country' && k !== 'format') p.set(k, v) // other filters stay
+    for (const [k, v] of Object.entries(want)) p.set(k, v)
+    const href = `#/manga${p.toString() ? `?${p}` : ''}`
+    return `<a role="tab" class="pill ${now(want) ? 'on' : ''}" aria-selected="${now(want)}" href="${href}">${label}</a>`
+  }).join('')}</div>`
+}
+
 export async function mangaPage(params) {
   const [data, forYou, discover] = await Promise.all([api('/api/manga/home'), recommended(['manga']), discoverRows('manga')])
   const list = data.list || []
@@ -50,7 +64,7 @@ export async function mangaPage(params) {
         button: `<a class="btn primary" href="#/manga/${m.id}">${icons.manga}Read</a>`,
       }))
   let html = hero(slides.length ? slides : [{ over: 'Manga', title: 'Manga' }])
-  html += '<div class="content">'
+  html += `<div class="content">${kindPills()}`
   if (!data.account.loggedIn) {
     html += `<div class="setting"><div class="label"><b>Log in with AniList to see your lists and keep your progress in sync</b></div>
       <a class="btn small primary" href="#/settings">Log in</a></div>`
@@ -430,6 +444,11 @@ export const missingChapters = (onlyUnread) => current.manga.chapterList
 // Modes: pages right to left (Japanese manga), pages left to right, or one long strip (webtoons).
 
 const MODES = [['rtl', 'Pages, right to left'], ['double', 'Two pages, right to left'], ['ltr', 'Pages, left to right'], ['strip', 'Long strip']]
+// How big a page is drawn, before zoom. In the long strip "Fit screen" is a comfortable reading width.
+const FITS = [['screen', 'Fit screen'], ['width', 'Fit width'], ['height', 'Fit height'], ['original', 'Original size']]
+const ZOOM_MIN = 0.5
+const ZOOM_MAX = 4
+const STRIP_WIDTH = 860
 
 export async function openReader(id, chapter, startPage = 1, kind = 'en') {
   const japanese = kind === true // whole Japanese volumes from Nyaa
@@ -446,6 +465,9 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
   const root = document.getElementById('player-root')
   const defaultMode = m.country === 'KR' || m.country === 'CN' ? 'strip' : 'rtl'
   const state = { mode: localStorage.getItem(`readMode:${m.id}`) || defaultMode, pages: [], page: Math.max(1, Number(startPage) || 1), chapter: Number(chapter), closed: false }
+  // Fit and zoom are kept per series, like the reading mode.
+  state.fit = FITS.some(([k]) => k === localStorage.getItem(`readFit:${m.id}`)) ? localStorage.getItem(`readFit:${m.id}`) : 'screen'
+  state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(localStorage.getItem(`readZoom:${m.id}`)) || 1))
 
   root.innerHTML = `<div class="reader" tabindex="-1">
     <div class="reader-top">
@@ -454,11 +476,18 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
       <div class="grow"></div>
       ${japanese || ja ? `<button class="pbtn bubble-btn" data-r="bubble" title="Drag a box around a speech bubble to save it to Anki Card Miner">${icons.save}Save bubble</button>` : ''}
       <select class="mode" aria-label="Reading mode">${MODES.map(([k, label]) => `<option value="${k}" ${k === state.mode ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <select class="fit" aria-label="Page size">${FITS.map(([k, label]) => `<option value="${k}" ${k === state.fit ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <div class="zoom" role="group" aria-label="Zoom">
+        <button data-r="zoom-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+        <button class="zoom-label" data-r="zoom-reset" title="Back to 100% (0)"></button>
+        <button data-r="zoom-in" aria-label="Zoom in" title="Zoom in (+, or Ctrl and the mouse wheel)">+</button>
+      </div>
       <button class="pbtn" data-r="fullscreen" aria-label="Full screen">${icons.fullscreen}</button>
     </div>
     <div class="reader-body"><div class="status"><div class="spinner"></div><span>Loading…</span></div></div>
     <div class="reader-bottom">
       <button class="pbtn" data-r="prev-chapter">‹ Previous ${japanese ? 'volume' : 'chapter'}</button>
+      <input type="range" class="page-slider" min="1" max="1" value="1" aria-label="Go to page">
       <span class="page-count"></span>
       <button class="pbtn" data-r="next-chapter">Next ${japanese ? 'volume' : 'chapter'} ›</button>
     </div>
@@ -516,10 +545,11 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     if (mine !== drawing || state.closed) return
     state.shown = pair ? 2 : 1
     const img = (n) => `<img alt="Page ${n}" data-n="${n}" src="${esc(state.pages[n - 1] || '')}">`
-    body.innerHTML = `<div class="spread double">${pair ? img(a + 1) : ''}${img(a)}</div>
+    body.innerHTML = `<div class="spread double"><div class="pages">${pair ? img(a + 1) : ''}${img(a)}</div></div>
       <button class="zone left" data-r="next" aria-label="Next pages"></button>
       <button class="zone right" data-r="prev" aria-label="Previous pages"></button>`
     for (const n of [a + 2, a + 3]) if (state.pages[n - 1]) { new Image().src = state.pages[n - 1]; isWide(n) }
+    layout()
     count()
   }
 
@@ -528,29 +558,152 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     if (state.mode === 'double') return drawDouble()
     state.shown = 1
     if (state.mode === 'strip') {
-      body.innerHTML = `<div class="strip">${state.pages.map((src, i) => `<img src="${esc(src)}" alt="Page ${i + 1}" loading="${i < 3 ? 'eager' : 'lazy'}" data-n="${i + 1}">`).join('')}
+      body.innerHTML = `<div class="strip">${state.pages.map((src, i) => `<img src="${esc(src)}" alt="Page ${i + 1}" loading="${i < 4 ? 'eager' : 'lazy'}" data-n="${i + 1}">`).join('')}
         <div class="strip-end">${neighbour(1) !== undefined ? `<button class="btn primary" data-r="next-chapter">Next: ${label(neighbour(1))}</button>` : '<span class="muted">That\'s the last chapter.</span>'}</div></div>`
       const strip = body.querySelector('.strip')
+      for (const img of strip.querySelectorAll('img')) img.addEventListener('load', () => { img.classList.add('loaded'); sizeStripPage(img) }, { once: true })
+      layout()
       if (state.page > 1) requestAnimationFrame(() => strip.querySelector(`img[data-n="${state.page}"]`)?.scrollIntoView())
+      let lastTop = 0
       strip.addEventListener('scroll', () => {
         const imgs = [...strip.querySelectorAll('img')]
         const seen = imgs.filter((img) => img.getBoundingClientRect().top < window.innerHeight / 2).pop()
         if (seen) setPage(Number(seen.dataset.n))
+        // The bars slide away while you read down, and come back when you scroll up (or reach the end).
+        const down = strip.scrollTop > lastTop + 4
+        const up = strip.scrollTop < lastTop - 4
+        const atEnd = strip.scrollTop + strip.clientHeight >= strip.scrollHeight - 40
+        if (down && strip.scrollTop > 80 && !atEnd) el.classList.add('bars-hidden')
+        else if (up || atEnd || strip.scrollTop < 80) el.classList.remove('bars-hidden')
+        if (down || up) lastTop = strip.scrollTop
       }, { passive: true })
     } else {
-      body.innerHTML = `<div class="spread"><img alt="Page ${state.page}" src="${esc(state.pages[state.page - 1] || '')}"></div>
+      body.innerHTML = `<div class="spread"><div class="pages"><img alt="Page ${state.page}" data-n="${state.page}" src="${esc(state.pages[state.page - 1] || '')}"></div></div>
         <button class="zone left" data-r="${state.mode === 'rtl' ? 'next' : 'prev'}" aria-label="${state.mode === 'rtl' ? 'Next page' : 'Previous page'}"></button>
         <button class="zone right" data-r="${state.mode === 'rtl' ? 'prev' : 'next'}" aria-label="${state.mode === 'rtl' ? 'Previous page' : 'Next page'}"></button>`
       // The next two pages load in the background, so turning is instant.
       for (const n of [state.page, state.page + 1]) if (state.pages[n]) new Image().src = state.pages[n]
+      layout()
     }
+    if (state.mode !== 'strip') el.classList.remove('bars-hidden')
     count()
   }
+
+  // ----- Page size: fit (screen, width, height, original) times zoom -----
+  // One page in the long strip: its width. Before its picture has loaded only the reading width is known.
+  function sizeStripPage(img, box = body.querySelector('.strip')) {
+    if (!box) return
+    const cw = box.clientWidth
+    const nw = img.naturalWidth
+    const nh = img.naturalHeight
+    let w = Math.min(cw, STRIP_WIDTH)
+    if (state.fit === 'width') w = cw
+    else if (state.fit === 'original' && nw) w = nw
+    else if (state.fit === 'height' && nw && nh) w = (box.clientHeight - 58) * nw / nh
+    img.style.width = `${Math.round(w * state.zoom)}px`
+  }
+  // The page (or two) on screen: all of their height is worked out together, so two pages stay the same height.
+  function layout() {
+    const strip = body.querySelector('.strip')
+    if (strip) {
+      for (const img of strip.querySelectorAll('img')) sizeStripPage(img, strip)
+      return
+    }
+    const box = body.querySelector('.spread')
+    if (!box) return
+    const imgs = [...box.querySelectorAll('img')]
+    const waiting = imgs.filter((img) => !img.naturalWidth)
+    if (waiting.length) {
+      for (const img of waiting) img.addEventListener('load', layout, { once: true })
+      return
+    }
+    const cw = box.clientWidth - 12
+    const ch = box.clientHeight - 12
+    const ratio = imgs.reduce((sum, img) => sum + img.naturalWidth / img.naturalHeight, 0) // total width at height 1
+    let h = Math.min(ch, cw / ratio)
+    if (state.fit === 'width') h = cw / ratio
+    else if (state.fit === 'height') h = ch
+    else if (state.fit === 'original') h = Math.max(...imgs.map((img) => img.naturalHeight))
+    h = Math.round(h * state.zoom)
+    for (const img of imgs) { img.style.height = `${h}px`; img.style.width = 'auto' }
+    box.classList.toggle('zoomed', box.scrollWidth > box.clientWidth + 2 || box.scrollHeight > box.clientHeight + 2)
+  }
+  function showZoom() {
+    el.querySelector('.zoom-label').textContent = `${Math.round(state.zoom * 100)}%`
+  }
+  // Zooming keeps the part you're looking at in place: in the strip the page you're on, in the page views the middle.
+  function setZoom(z) {
+    z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100))
+    if (z === state.zoom) return
+    const strip = body.querySelector('.strip')
+    const box = strip || body.querySelector('.spread')
+    let anchor = null
+    if (strip) {
+      const img = strip.querySelector(`img[data-n="${state.page}"]`)
+      if (img) anchor = { img, frac: (strip.scrollTop - img.offsetTop) / Math.max(1, img.offsetHeight) }
+    } else if (box) anchor = { x: (box.scrollLeft + box.clientWidth / 2) / Math.max(1, box.scrollWidth), y: (box.scrollTop + box.clientHeight / 2) / Math.max(1, box.scrollHeight) }
+    state.zoom = z
+    localStorage.setItem(`readZoom:${m.id}`, String(z))
+    layout()
+    showZoom()
+    if (strip && anchor?.img) strip.scrollTop = anchor.img.offsetTop + anchor.frac * anchor.img.offsetHeight
+    else if (box && anchor) {
+      box.scrollLeft = anchor.x * box.scrollWidth - box.clientWidth / 2
+      box.scrollTop = anchor.y * box.scrollHeight - box.clientHeight / 2
+    }
+  }
+  showZoom()
+  window.addEventListener('resize', layout)
+  body.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return
+    e.preventDefault()
+    setZoom(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))
+  }, { passive: false })
+  // Zoomed in on a page: drag it to look around (a drag doesn't turn the page; a click still does).
+  let pan = null
+  let panned = false
+  body.addEventListener('pointerdown', (e) => {
+    const box = body.querySelector('.spread.zoomed')
+    if (!box || e.button !== 0 || e.target.closest('.bubble-layer')) return
+    pan = { x: e.clientX, y: e.clientY, left: box.scrollLeft, top: box.scrollTop, box }
+    panned = false
+  })
+  window.addEventListener('pointermove', (e) => {
+    if (!pan) return
+    const dx = e.clientX - pan.x
+    const dy = e.clientY - pan.y
+    if (!panned && Math.hypot(dx, dy) < 5) return
+    panned = true
+    el.classList.add('panning')
+    pan.box.scrollLeft = pan.left - dx
+    pan.box.scrollTop = pan.top - dy
+  })
+  window.addEventListener('pointerup', () => { pan = null; el.classList.remove('panning') })
+  el.addEventListener('click', (e) => { if (panned) { panned = false; e.stopPropagation(); e.preventDefault() } }, true)
+  // The long strip: wherever you were, the bars come back when the mouse goes near them.
+  el.addEventListener('mousemove', (e) => { if (e.clientY < 70 || e.clientY > window.innerHeight - 60) el.classList.remove('bars-hidden') })
 
   function count() {
     el.querySelector('.page-count').textContent = !state.pages.length ? ''
       : state.shown === 2 ? `Pages ${state.page}–${state.page + 1} of ${state.pages.length}` : `Page ${state.page} of ${state.pages.length}`
+    const slider = el.querySelector('.page-slider')
+    slider.max = String(Math.max(1, state.pages.length))
+    slider.value = String(state.page)
+    slider.hidden = state.pages.length < 2
+    // Right-to-left reading: the slider runs that way too.
+    slider.style.direction = state.mode === 'rtl' || state.mode === 'double' ? 'rtl' : 'ltr'
   }
+  el.querySelector('.page-slider').addEventListener('input', (e) => {
+    const n = Number(e.target.value)
+    if (state.mode === 'strip') {
+      body.querySelector(`.strip img[data-n="${n}"]`)?.scrollIntoView()
+      setPage(n)
+    } else {
+      state.page = n
+      draw()
+      saveProgress()
+    }
+  })
 
   let saveTimer = null
   function setPage(n) {
@@ -583,7 +736,7 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
   async function saveProgress(finishedChapter = false) {
     if (!state.pages.length) return
     const reply = await api('/api/progress', {
-      id: `${japanese ? 'mgj' : ja ? 'mgjc' : 'mg'}${m.id}`, type: japanese ? 'manga-raw' : 'manga', anilistId: m.id, name: m.name, poster: m.poster, background: m.background || m.poster,
+      id: `${japanese ? 'mgj' : ja ? 'mgjc' : 'mg'}${m.id}`, type: japanese ? 'manga-raw' : 'manga', anilistId: m.id, name: m.originalName || m.name, english: m.english || '', poster: m.poster, background: m.background || m.poster,
       videoId: `${japanese ? 'mgj' : ja ? 'mgjc' : 'mg'}${m.id}:${state.chapter}`, episode: state.chapter, episodes: m.chapters,
       position: finishedChapter ? state.pages.length : state.page, duration: state.pages.length,
     }).catch(() => null)
@@ -605,6 +758,9 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     } else if (r === 'prev-chapter' && neighbour(-1) !== undefined) load(neighbour(-1), 1)
     else if (r === 'fullscreen') window.kotatsu.toggleFullscreen()
     else if (r === 'bubble') pickBubble()
+    else if (r === 'zoom-in') setZoom(state.zoom * 1.2)
+    else if (r === 'zoom-out') setZoom(state.zoom / 1.2)
+    else if (r === 'zoom-reset') setZoom(1)
   })
 
   // ----- Save bubble: drag a box over the page; that part of the picture is read and sent to Anki Card Miner -----
@@ -682,6 +838,15 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     const reply = await api('/api/save-bubble', { picture, title: m.name, chapter: state.chapter, page, mediaId: m.id, poster: m.poster }).catch((error) => ({ error: error.message }))
     toast(reply.error || (reply.toPc ? 'Sent to your PC: it reads the Japanese and passes it to Anki Card Miner' : `Saved: ${reply.sentence}${reply.waiting ? ' · added when Anki Card Miner opens' : ''}`), reply.error ? 'bad' : 'good')
   }
+  el.querySelector('.fit').addEventListener('change', (e) => {
+    state.fit = e.target.value
+    localStorage.setItem(`readFit:${m.id}`, state.fit)
+    state.zoom = 1 // a new fit starts at its own size
+    localStorage.setItem(`readZoom:${m.id}`, '1')
+    showZoom()
+    layout()
+    el.focus()
+  })
   el.querySelector('.mode').addEventListener('change', (e) => {
     state.mode = e.target.value
     localStorage.setItem(`readMode:${m.id}`, state.mode)
@@ -694,7 +859,19 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     const rightToLeft = state.mode === 'rtl' || state.mode === 'double'
     const forward = rightToLeft ? 'ArrowLeft' : 'ArrowRight'
     const back = rightToLeft ? 'ArrowRight' : 'ArrowLeft'
+    const strip = body.querySelector('.strip')
+    const zoomed = body.querySelector('.spread.zoomed')
     if (e.key === 'Escape') close()
+    else if ((e.key === '+' || e.key === '=') && !e.altKey) setZoom(state.zoom * 1.2)
+    else if ((e.key === '-' || e.key === '_') && !e.altKey) setZoom(state.zoom / 1.2)
+    else if (e.key === '0' && !e.altKey) setZoom(1)
+    // The long strip: a screen at a time with Space, Page Down and the arrows (Shift+Space goes back up).
+    else if (strip && (e.key === 'ArrowDown' || e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey))) strip.scrollBy({ top: (e.key === 'ArrowDown' ? 0.35 : 0.85) * strip.clientHeight, behavior: 'smooth' })
+    else if (strip && (e.key === 'ArrowUp' || e.key === 'PageUp' || (e.key === ' ' && e.shiftKey))) strip.scrollBy({ top: -(e.key === 'ArrowUp' ? 0.35 : 0.85) * strip.clientHeight, behavior: 'smooth' })
+    else if (strip && e.key === 'Home') strip.scrollTo({ top: 0 })
+    else if (strip && e.key === 'End') strip.scrollTo({ top: strip.scrollHeight })
+    // A zoomed page: up and down look around it.
+    else if (zoomed && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) zoomed.scrollBy({ top: (e.key === 'ArrowDown' ? 1 : -1) * 0.4 * zoomed.clientHeight, behavior: 'smooth' })
     else if (state.mode !== 'strip' && (e.key === forward || e.key === ' ' || e.key === 'PageDown')) turn(1)
     else if (state.mode !== 'strip' && (e.key === back || e.key === 'PageUp')) turn(-1)
     else if (e.key === 'f') window.kotatsu.toggleFullscreen()
@@ -708,6 +885,7 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     if (state.closed) return
     state.closed = true
     document.removeEventListener('keydown', onKey)
+    window.removeEventListener('resize', layout)
     saveProgress()
     root.innerHTML = ''
     window.dispatchEvent(new HashChangeEvent('hashchange'))

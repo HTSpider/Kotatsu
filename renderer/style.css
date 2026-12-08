@@ -444,14 +444,33 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .reader-bottom .page-count { font-size: 14px; color: #D4D4D8; font-variant-numeric: tabular-nums; min-width: 120px; text-align: center; }
 .reader-bottom .pbtn:disabled { opacity: .35; cursor: default; }
 .reader-body { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
-.reader .spread { height: 100%; width: 100%; display: flex; align-items: center; justify-content: center; padding: 6px; box-sizing: border-box; }
-.reader .spread img { max-height: 100%; max-width: 100%; object-fit: contain; box-shadow: 0 10px 40px rgba(0,0,0,.6); user-select: none; }
+.reader .spread { position: absolute; inset: 0; overflow: auto; display: flex; padding: 6px; box-sizing: border-box; scrollbar-width: thin; }
+/* margin: auto centres the pages, and still lets you scroll to every edge once they're zoomed bigger than the screen */
+.reader .spread .pages { margin: auto; display: flex; flex: none; }
+.reader .spread img { display: block; max-width: none; box-shadow: 0 10px 40px rgba(0,0,0,.6); user-select: none; -webkit-user-drag: none; }
+.reader.panning .spread { cursor: grabbing; }
+.reader .spread.zoomed ~ .zone { cursor: grab; }
 .reader .zone { position: absolute; top: 0; bottom: 0; width: 45%; border: 0; background: transparent; cursor: pointer; }
 .reader .zone.left { left: 0; }
 .reader .zone.right { right: 0; }
-.reader .strip { height: 100%; width: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; }
-.reader .strip img { width: min(100%, 860px); display: block; min-height: 200px; }
-.reader .strip-end { padding: 40px 0 80px; }
+/* Long strip: a plain column (as a flex column every page was squeezed to fit the screen's height) */
+.reader .strip { position: absolute; inset: 0; overflow: auto; scrollbar-width: thin; }
+.reader .strip img { display: block; margin: 0 auto; height: auto; max-width: none; min-height: 120px; user-select: none; -webkit-user-drag: none; }
+.reader .strip img.loaded { min-height: 0; }
+.reader .strip-end { padding: 40px 0 80px; text-align: center; }
+/* In the long strip the bars float over the pages and slide away while you scroll down */
+.reader[data-mode="strip"] .reader-top, .reader[data-mode="strip"] .reader-bottom { position: absolute; left: 0; right: 0; transition: transform .25s ease; }
+.reader[data-mode="strip"] .reader-top { top: 0; }
+.reader[data-mode="strip"] .reader-bottom { bottom: 0; }
+.reader[data-mode="strip"] .strip { padding-top: 58px; box-sizing: border-box; }
+.reader.bars-hidden .reader-top { transform: translateY(-100%); }
+.reader.bars-hidden .reader-bottom { transform: translateY(100%); }
+.reader .fit { min-height: 36px; border: 0; border-radius: 8px; background: #24242A; color: var(--text); font: inherit; font-size: 14px; padding: 0 10px; }
+.reader .zoom { display: flex; align-items: center; background: #24242A; border-radius: 8px; overflow: hidden; -webkit-app-region: no-drag; }
+.reader .zoom button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; min-width: 34px; height: 36px; cursor: pointer; }
+.reader .zoom button:hover { background: #303038; }
+.reader .zoom .zoom-label { font-size: 13px; min-width: 52px; font-variant-numeric: tabular-nums; }
+.reader-bottom .page-slider { width: min(320px, 34vw); accent-color: var(--purple-bright); }
 
 /* ----- Manga: English / Japanese switch and Japanese volumes ----- */
 .lang-switch { margin-top: -6px; }
@@ -600,10 +619,7 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .menu .sub-timing span { flex: 1; text-align: center; font-size: 13px; color: #C9C9D1; font-variant-numeric: tabular-nums; }
 
 /* Two-page view: the pages meet in the middle like an open book */
-.reader .spread.double { gap: 0; }
-.reader .spread.double img { max-width: 50%; }
-.reader .spread.double img:first-child:not(:last-child) { object-position: right center; }
-.reader .spread.double img:last-child:not(:first-child) { object-position: left center; }
+.reader .spread.double .pages { gap: 0; }
 
 /* Back (and "another source") while a video is still loading */
 .loading-screen .loading-back { position: absolute; top: 46px; left: 24px; z-index: 2; width: 44px; height: 44px; border-radius: 50%; background: rgba(12,12,14,.55); backdrop-filter: blur(10px); -webkit-app-region: no-drag; }
@@ -701,7 +717,9 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .rail .rail-name { font-size: 10.5px; font-weight: 600; letter-spacing: .1px; line-height: 1.1; text-align: center; }
 .rail a.active::before { left: -6px; top: 14px; bottom: 14px; }
 /* Filters under the search box (every tab): small dropdown pills on one line that wraps */
-.filter-bar { position: absolute; top: 44px; left: calc(24px + min(420px, 100% - 48px) + 10px); right: 24px; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
+.filter-bar { position: absolute; top: 44px; left: calc(24px + min(420px, 100% - 48px) + 10px); right: 24px; z-index: 4; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; align-items: center; gap: 8px; -webkit-app-region: no-drag;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding-right: 28px; }
+.filter-bar > * { flex: none; }
 .filter { position: relative; display: inline-flex; }
 .filter .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .filter select { appearance: none; -webkit-appearance: none; height: 42px; padding: 0 34px 0 16px; border-radius: 21px; border: 1px solid rgba(255,255,255,.09);
@@ -791,7 +809,9 @@ html.phone .player .subs .en { font-size: 19px; }
 html.phone .player .skip-btn { right: 16px; bottom: 124px; }
 html.phone .player .next-card { right: 12px; bottom: 124px; max-width: 70vw; }
 html.phone .reader-bottom { padding-bottom: calc(8px + env(safe-area-inset-bottom)); gap: 12px; }
-html.phone .reader .mode { max-width: 38vw; }
+html.phone .reader .mode, html.phone .reader .fit { max-width: 30vw; }
+html.phone .reader .zoom { display: none; }
+html.phone .reader-bottom .page-slider { display: none; }
 /* Kotatsu on the PC can't be reached. */
 .phone-offline { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 120; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 10px 10px 16px; border-radius: 14px; background: #2A1A1C; border: 1px solid rgba(229,72,77,.4); font-weight: 600; }
@@ -940,3 +960,24 @@ html.phone .setting .label span { word-break: normal; overflow-wrap: anywhere; }
 html.phone .player .dl-progress { display: none; }
 html.phone .filter select, html.phone .filter-clear { height: 36px; border-radius: 18px; }
 html.phone .top-search { height: 44px; border-radius: 22px; }
+
+/* Sliding rows: dragged with the mouse (app.js) */
+.slides { cursor: grab; }
+.slides.dragging { cursor: grabbing; scroll-snap-type: none !important; scroll-behavior: auto !important; user-select: none; }
+.slides.dragging a, .slides.dragging button { cursor: grabbing; }
+.slides img, .slides .art { -webkit-user-drag: none; }
+
+/* One kind of result: a grid that loads more as you scroll */
+.grid-section .posters { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.more-sentinel { display: flex; justify-content: center; padding: 28px 0 40px; }
+.more-sentinel .spinner { width: 26px; height: 26px; }
+.more-end { text-align: center; color: var(--muted); font-size: 14px; padding: 24px 0 40px; }
+html.phone .grid-section .posters { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 10px; }
+
+/* Planning page */
+.planning-page .page-title { margin-bottom: 14px; }
+.planning-page .seasons { margin-bottom: 8px; }
+.kind-pills { margin: 18px 0 4px; }
+.search-results .kind-pills { margin-top: 4px; }
+html.phone .kind-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+html.phone .kind-pills > * { flex: none; }

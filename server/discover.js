@@ -15,10 +15,10 @@ import { note } from './log.js'
 
 const TABS = ['film', 'anime', 'manga']
 const EVERY = 12 * 3600000
-const VERSION = 3
+const VERSION = 4 // 4: rows of 50
 const saved = loadFile('discover.json', {}) // tab -> { at, key, v, because: [{ name, id, list }], genres: [{ genre, list }], extra: [...] }
 const store = () => { try { saveFile('discover.json', saved) } catch { /* next time */ } }
-const ROW = 20
+const ROW = 50 // titles per row (rows slide sideways, so there's room for plenty)
 
 // ----- What each tab is based on -----
 const time = (d) => (typeof d === 'number' ? d : Date.parse(d) || 0)
@@ -39,7 +39,7 @@ async function aniSeeds(type) {
     .map((p) => ({ name: p.name, id: Number(p.anilistId), at: time(p.updated) }))
   const list = settings.anilist?.token ? ((type === 'ANIME' ? await anilist.myList() : await anilist.myMangaList()) || []) : []
   const fromList = list.filter((m) => ['CURRENT', 'COMPLETED', 'REPEATING'].includes(m.list?.status))
-    .map((m) => ({ name: m.name, id: m.id, at: (m.list.updated || 0) * 1000 }))
+    .map((m) => ({ name: m.name, english: m.english, id: m.id, at: (m.list.updated || 0) * 1000 }))
   return { seeds: distinct([...own, ...fromList].sort((a, b) => b.at - a.at), (s) => s.id).slice(0, 3), list }
 }
 
@@ -55,7 +55,7 @@ async function film() {
   const seeds = filmSeeds()
   const because = []
   for (const s of seeds) {
-    const list = await recs.becauseOf(s).catch((error) => { note(`discover, because ${s.name}: ${error.message}`); return [] })
+    const list = await recs.becauseOf(s, ROW).catch((error) => { note(`discover, because ${s.name}: ${error.message}`); return [] })
     if (list.length >= 4) because.push({ name: s.name, list })
   }
   // Genre rows: the genres your picks lean to most (what's popular in each right now, unseen ones only).
@@ -87,7 +87,7 @@ async function ani(type) {
   for (const s of seeds) {
     const found = await anilist.recommendationsFor(s.id, type).catch((error) => { note(`discover, because ${s.name}: ${error.message}`); return [] })
     const rows = found.filter((m) => !mine.has(m.id) && m.id !== s.id).slice(0, ROW)
-    if (rows.length >= 3) because.push({ name: s.name, id: s.id, list: rows })
+    if (rows.length >= 3) because.push({ name: s.name, english: s.english, id: s.id, list: rows })
   }
   // The genres of what you've watched or read, weighted by your score (finished and liked count most).
   const weight = new Map()

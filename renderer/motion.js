@@ -126,22 +126,37 @@ export function bannerSwipe(showSlide, slideCount) {
   hero.kotatsuSwipe = true // not a data- mark: a page put back by Back has the same HTML but none of the handlers
   let start = 0, dx = 0, dragging = false, pointer = null, anim = null, swallowClick = false
   const track = tracker()
-  const parts = () => [hero.querySelector('.hero-words'), hero.querySelector('.slide.on')]
+  // Like a carousel: the picture you drag moves 1:1 with the mouse or finger, and the next one (or the one before)
+  // sits right beside it and comes in with it, so there's never an empty gap.
+  const slides = () => [...hero.querySelectorAll('.slide')]
+  const at = () => Math.max(0, slides().findIndex((s) => s.classList.contains('on')))
+  const neighbour = (dir) => { const all = slides(); return all[(at() + dir + all.length) % all.length] }
   const place = (value) => {
     dx = value
-    const [words, art] = parts()
+    const width = hero.offsetWidth
+    const all = slides()
+    const now = all[at()]
+    const next = value ? neighbour(value < 0 ? 1 : -1) : null
+    for (const sl of all) {
+      if (sl === now) sl.style.translate = value ? `${value.toFixed(1)}px 0` : ''
+      else if (sl === next && next !== now) { sl.style.translate = `${(value + (value < 0 ? width : -width)).toFixed(1)}px 0`; sl.style.opacity = '1' }
+      else { sl.style.translate = ''; sl.style.opacity = '' }
+    }
+    const words = hero.querySelector('.hero-words')
     if (words) words.style.transform = value ? `translate3d(${value.toFixed(1)}px,0,0)` : ''
-    if (art) art.style.translate = value ? `${(value * 0.35).toFixed(1)}px 0` : ''
   }
+  const reset = () => { for (const sl of slides()) { sl.style.translate = ''; sl.style.opacity = '' } }
   hero.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.target.closest('button, a, input')) return
-    pointer = e.pointerId; start = e.clientX; dragging = false; track.add(e.clientX)
+    // Grabbing it mid-slide picks it up where it is.
+    if (anim) { anim.stop(); anim = null }
+    pointer = e.pointerId; start = e.clientX - dx; dragging = false; track.add(e.clientX)
   })
   hero.addEventListener('pointermove', (e) => {
     if (e.pointerId !== pointer) return
     if (!dragging) {
-      if (Math.abs(e.clientX - start) < 10) return
-      dragging = true; anim?.stop(); try { hero.setPointerCapture(e.pointerId) } catch {}; hero.classList.add('dragging')
+      if (Math.abs(e.clientX - start - dx) < 10 && !dx) return
+      dragging = true; try { hero.setPointerCapture(e.pointerId) } catch {}; hero.classList.add('dragging')
     }
     place(e.clientX - start); track.add(e.clientX)
   })
@@ -152,18 +167,27 @@ export function bannerSwipe(showSlide, slideCount) {
     dragging = false
     swallowClick = true
     setTimeout(() => { swallowClick = false }, 0)
-    hero.classList.remove('dragging')
     const v = track.velocity(), width = hero.offsetWidth
+    // Where the flick would come to rest decides: on to the next picture, back to the one before, or stay.
     const end = dx + project(v, 0.995)
     const step = end < -width * 0.25 ? 1 : end > width * 0.25 ? -1 : 0
-    const [, art] = parts()
-    if (art) art.style.translate = ''
-    if (!step) { anim = spring({ from: dx, to: 0, velocity: v, damping: 1, response: 0.35, onUpdate: place }); return }
-    showSlide(step)
-    // The new words arrive from the side the old ones left, carrying the flick's speed.
-    const fromX = step * Math.min(width * 0.3, 260)
-    place(fromX)
-    anim = spring({ from: fromX, to: 0, velocity: v, damping: Math.abs(v) > 400 ? 0.82 : 1, response: 0.42, onUpdate: place })
+    if (!step) {
+      anim = spring({ from: dx, to: 0, velocity: v, damping: 1, response: 0.35, onUpdate: place, onDone: () => { anim = null; reset(); hero.classList.remove('dragging') } })
+      return
+    }
+    // The pictures carry on at the flick's speed until the next one fills the banner, then it becomes the slide.
+    anim = spring({
+      from: dx, to: -step * width, velocity: v, damping: 1, response: 0.38, onUpdate: place,
+      onDone: () => {
+        anim = null
+        showSlide(step) // the new one is already in place (no fade while the class says dragging)
+        reset()
+        dx = 0
+        setTimeout(() => hero.classList.remove('dragging'), 30) // (not an animation frame: a hidden window gets none)
+        const words = hero.querySelector('.hero-words')
+        if (words) spring({ from: step * Math.min(width * 0.12, 90), to: 0, damping: 1, response: 0.3, onUpdate: (x) => { words.style.transform = x ? `translate3d(${x.toFixed(1)}px,0,0)` : ''; words.style.opacity = String(1 - Math.min(1, Math.abs(x) / 120)) } })
+      },
+    })
   }
   hero.addEventListener('pointerup', release)
   hero.addEventListener('pointercancel', release)

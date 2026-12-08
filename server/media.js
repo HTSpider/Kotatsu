@@ -59,15 +59,19 @@ const TYPES = new Set(['movie', 'series'])
 // Names that are (almost exactly) the words typed first, in their own order; the rest keep theirs.
 const exactFirst = (list, words) => { const hit = (m) => wholeLikeness(words, m.name) >= 0.97; return [...list.filter(hit), ...list.filter((m) => !hit(m))] }
 
-export async function catalog(type, { search, genre, year, sort, loose = true } = {}) {
+export async function catalog(type, { search, genre, year, sort, loose = true, page = 1 } = {}) {
   if (!TYPES.has(type)) throw new Error('Unknown type')
   year = /^(19|20)\d\d$/.test(year || '') ? String(year) : ''
   const list = sort === 'rating' && !search && !year ? 'imdbRating' : 'top'
+  // page: more of the same list (the results that keep loading as you scroll). A search has only the one page.
+  if (search && page > 1) return []
+  const from = (page - 1) * (year ? 200 : 150)
+  const skips = (n) => Array.from({ length: n }, (_, i) => from + i * 50)
   let pages
   if (search) pages = [`/${list}/search=${encodeURIComponent(search)}`]
-  else if (year) pages = [0, 50, 100, 150].map((skip) => `/year/genre=${year}${skip ? `&skip=${skip}` : ''}`)
-  else if (genre) pages = [0, 50, 100].map((skip) => `/${list}/genre=${encodeURIComponent(genre)}${skip ? `&skip=${skip}` : ''}`)
-  else pages = [0, 50, 100].map((skip) => `/${list}${skip ? `/skip=${skip}` : ''}`) // ~150, so plenty are left after seen ones
+  else if (year) pages = skips(4).map((skip) => `/year/genre=${year}${skip ? `&skip=${skip}` : ''}`)
+  else if (genre) pages = skips(3).map((skip) => `/${list}/genre=${encodeURIComponent(genre)}${skip ? `&skip=${skip}` : ''}`)
+  else pages = skips(3).map((skip) => `/${list}${skip ? `/skip=${skip}` : ''}`) // ~150, so plenty are left after seen ones
   const found = (await Promise.all(pages.map((p) => getSaved(`${CINEMETA}/catalog/${type}${p}.json`).catch(() => ({ metas: [] })))))
     .flatMap((d) => (d.metas || []).map(brief))
   const seen = new Set()
@@ -195,7 +199,19 @@ export async function streams(type, id) {
 // Scores: both Rotten Tomatoes numbers (critics' Tomatometer and the audience Popcornmeter) read from Rotten Tomatoes'
 // own page, and Metacritic from OMDb (free key from omdbapi.com). Each part works without the other.
 const BROWSER = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' }
-const rtCache = new Map()
+// Rotten Tomatoes scores, saved on disk (sorting a list by them needs every title's): a week, or two days for a title
+// Rotten Tomatoes didn't have.
+const rtSaved = loadFile('rotten-tomatoes.json', {})
+let rtSaveLater = null
+const rtCache = {
+  get: (key) => rtSaved[key],
+  set: (key, entry) => {
+    rtSaved[key] = entry
+    clearTimeout(rtSaveLater)
+    rtSaveLater = setTimeout(() => { try { saveFile('rotten-tomatoes.json', rtSaved) } catch { /* next time */ } }, 3000)
+  },
+}
+const rtFresh = (hit) => hit && Date.now() - hit.at < (hit.value?.critics || hit.value?.audience ? 7 : 2) * 86400000
 
 async function getText(url) {
   const response = await fetch(url, { headers: BROWSER, redirect: 'follow', signal: AbortSignal.timeout(15000) })
@@ -208,7 +224,7 @@ const plain = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[^
 async function rottenTomatoes(name, year, type) {
   const cacheKey = [name, year, type].join('|')
   const hit = rtCache.get(cacheKey)
-  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return hit.value
+  if (rtFresh(hit)) return hit.value
   const html = await getText(`https://www.rottentomatoes.com/search?search=${encodeURIComponent(name)}`)
   const kind = type === 'series' ? '/tv/' : '/m/'
   const rows = html.split('<search-page-media-row').slice(1).map((r) => ({
@@ -231,6 +247,39 @@ async function rottenTomatoes(name, year, type) {
   }
   rtCache.set(cacheKey, { at: Date.now(), value })
   return value
+}
+
+// Ordering by Rotten Tomatoes (critics' Tomatometer or the audience's Popcornmeter): each title's score is looked up
+// (a few at a time, for up to `wait` ms; the rest carry on in the background and count next time). Titles with a score
+// come first, best first; the others follow in IMDb rating order.
+const rtKey = (m) => [m.name, String(m.year || '').slice(0, 4), m.type].join('|')
+const percent = (v) => (v ? Number(String(v).replace('%', '')) : null)
+const rtLine = []
+let rtBusy = 0
+function rtWork() {
+  while (rtBusy < 3 && rtLine.length) {
+    const m = rtLine.shift()
+    if (rtFresh(rtCache.get(rtKey(m)))) continue
+    rtBusy++
+    rottenTomatoes(m.name, String(m.year || '').slice(0, 4), m.type).catch(() => {}).finally(() => { rtBusy--; rtWork() })
+  }
+}
+export async function byRottenTomatoes(list, which, { max = 80, wait = 12000 } = {}) {
+  const field = which === 'audience' ? 'audience' : 'critics'
+  const want = list.slice(0, max).filter((m) => m.name && !rtFresh(rtCache.get(rtKey(m))))
+  if (want.length) {
+    const ids = new Set(want.map(rtKey))
+    rtLine.splice(0, rtLine.length, ...want, ...rtLine.filter((m) => !ids.has(rtKey(m))))
+    rtWork()
+    const until = Date.now() + wait
+    while (Date.now() < until && want.some((m) => !rtFresh(rtCache.get(rtKey(m))))) await new Promise((r) => setTimeout(r, 300))
+  }
+  const scored = list.map((m) => {
+    const v = rtCache.get(rtKey(m))?.value
+    return { ...m, rtCritics: percent(v?.critics), rtAudience: percent(v?.audience) }
+  })
+  const of = (m) => (field === 'audience' ? m.rtAudience : m.rtCritics)
+  return scored.sort((a, b) => (of(b) ?? -1) - (of(a) ?? -1) || (Number(b.rating) || 0) - (Number(a.rating) || 0))
 }
 
 export async function ratings(id, key, { name, year, type } = {}) {

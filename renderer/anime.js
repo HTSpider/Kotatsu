@@ -108,8 +108,11 @@ export async function animePage(params) {
   html += grid('On your PC', data.library, (m) => ({ sub: `${disk[m.id].length} episode${disk[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
   html += recommendedRow('Recommended anime', forYou.anime)
   html += discoverHtml('anime', discover, 'top')
-  html += grid('This season, popular this week', data.season, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
-  html += grid('Popular this week', data.trending, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
+  // This season's shows, then everything else popular this week: one show is never in both rows (side by side they
+  // looked like the same row twice).
+  const inSeason = new Set((data.season || []).map((m) => m.id))
+  html += grid('New this season', data.season, (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
+  html += grid('Also popular this week', (data.trending || []).filter((m) => !inSeason.has(m.id)), (m) => ({ sub: [FORMATS[m.format], m.year].filter(Boolean).join(' · '), saved: Boolean(disk[m.id]) }))
   html += discoverHtml('anime', discover, 'genres')
   return html + '</div>'
 }
@@ -289,7 +292,7 @@ const audioQuery = (id) => (wantsDub(id) ? '&audio=en' : '')
 function describe(m, episode) {
   const e = m.episodeList.find((x) => x.episode === Number(episode)) || { name: '' }
   return {
-    id: `al${m.id}`, type: 'anime', kind: 'anime', anilistId: m.id, name: m.name, poster: m.poster, background: m.background || m.poster,
+    id: `al${m.id}`, type: 'anime', kind: 'anime', anilistId: m.id, name: m.originalName || m.name, english: m.english || '', poster: m.poster, background: m.background || m.poster,
     logo: null, country: 'Japan', dub: wantsDub(m.id), episodes: m.episodes, mal: m.mal, videoId: `al${m.id}:${episode}`, season: null, episode: Number(episode), episodeName: e.name,
   }
 }

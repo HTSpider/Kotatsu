@@ -293,25 +293,27 @@ async function lenient(run, search, found) {
 }
 
 export async function browse(options = {}) {
+  if (options.search && (options.page || 1) > 1) return browseOnce(options) // more of the same search (no respelling)
   if (options.search) return searchBoth((search) => browseOnce({ ...options, search }), options.search)
   return browseOnce(options)
 }
 // The search filters (any mix, with or without words): genre, year, season, format, status, country, and the order.
-const filterVars = ({ genre, year, season, format, status, country }) => {
+const filterVars = ({ genre, year, season, format, status, country, tag, minScore, source }) => {
   const y = Number(year) || null
   return {
     genre: genre || undefined, season: season || undefined, format: format || undefined, status: status || undefined, country: country || undefined,
+    tag: tag || undefined, tagRank: tag ? 70 : undefined, minScore: Number(minScore) || undefined, source: source || undefined, // a theme has to be a big part of it
     // A season goes with its year; a year on its own is anything that started that year (films and OVAs too).
     year: season && y ? y : undefined, from: !season && y ? y * 10000 : undefined, to: !season && y ? (y + 1) * 10000 : undefined,
   }
 }
-const FILTER_ARGS = '$genre: String, $season: MediaSeason, $year: Int, $from: FuzzyDateInt, $to: FuzzyDateInt, $format: MediaFormat, $status: MediaStatus, $country: CountryCode'
-const FILTER_USE = 'genre: $genre, season: $season, seasonYear: $year, startDate_greater: $from, startDate_lesser: $to, format: $format, status: $status, countryOfOrigin: $country'
-async function browseOnce({ sort, search, genre, season, seasonYear, year, format, status, country } = {}) {
-  const f = filterVars({ genre, season, year: year || seasonYear, format, status, country })
+const FILTER_ARGS = '$genre: String, $season: MediaSeason, $year: Int, $from: FuzzyDateInt, $to: FuzzyDateInt, $format: MediaFormat, $status: MediaStatus, $country: CountryCode, $tag: String, $minScore: Int, $source: MediaSource, $tagRank: Int, $page: Int'
+const FILTER_USE = 'genre: $genre, season: $season, seasonYear: $year, startDate_greater: $from, startDate_lesser: $to, format: $format, status: $status, countryOfOrigin: $country, tag: $tag, minimumTagRank: $tagRank, averageScore_greater: $minScore, source: $source'
+async function browseOnce({ sort, search, genre, season, seasonYear, year, format, status, country, tag, minScore, source, page } = {}) {
+  const f = filterVars({ genre, season, year: year || seasonYear, format, status, country, tag, minScore, source })
   const data = await gql(`query ($sort: [MediaSort], $search: String, $perPage: Int, ${FILTER_ARGS}) {
-      Page(perPage: $perPage) { media(type: ANIME, sort: $sort, search: $search, ${FILTER_USE}, isAdult: false) { ${MEDIA} } } }`,
-  { sort: sort || (search ? 'SEARCH_MATCH' : 'TRENDING_DESC'), search: search || undefined, perPage: 50, ...f }, { auth: false, keepFor: 10 * 60 * 1000 })
+      Page(page: $page, perPage: $perPage) { media(type: ANIME, sort: $sort, search: $search, ${FILTER_USE}, isAdult: false) { ${MEDIA} } } }`,
+  { sort: sort || (search ? 'SEARCH_MATCH' : 'TRENDING_DESC'), search: search || undefined, perPage: 50, page: page || 1, ...f }, { auth: false, keepFor: 10 * 60 * 1000 })
   return data.Page.media.map(brief)
 }
 
@@ -332,7 +334,7 @@ export async function media(id) {
   const loggedIn = Boolean(settings.anilist?.token)
   const data = await gql(`query ($id: Int) { Media(id: $id, type: ANIME) { ${MEDIA} description(asHtml: false)
       studios(isMain: true) { nodes { name } } ${loggedIn ? 'mediaListEntry { status progress repeat updatedAt score(format: POINT_10_DECIMAL) }' : ''}
-      relations { edges { relationType node { id type format title { userPreferred } coverImage { large } } } } } }`,
+      relations { edges { relationType node { id type format title { userPreferred english } coverImage { large } } } } } }`,
   { id: Number(id) }, { keepFor: 30 * 1000 })
   const m = data.Media
   return {
@@ -343,7 +345,7 @@ export async function media(id) {
     loggedIn,
     related: (m.relations?.edges || [])
       .filter((e) => e.node.type === 'ANIME' && ['PREQUEL', 'SEQUEL', 'SIDE_STORY', 'SPIN_OFF', 'PARENT', 'ALTERNATIVE'].includes(e.relationType))
-      .map((e) => ({ id: e.node.id, type: 'anime', relation: e.relationType, name: e.node.title.userPreferred, poster: e.node.coverImage?.large, format: e.node.format })),
+      .map((e) => ({ id: e.node.id, type: 'anime', relation: e.relationType, name: e.node.title.userPreferred, english: e.node.title.english, poster: e.node.coverImage?.large, format: e.node.format })),
   }
 }
 
@@ -385,14 +387,15 @@ export async function myMangaList() {
 }
 
 export async function browseManga(options = {}) {
+  if (options.search && (options.page || 1) > 1) return browseMangaOnce(options)
   if (options.search) return searchBoth((search) => browseMangaOnce({ ...options, search }), options.search)
   return browseMangaOnce(options)
 }
-async function browseMangaOnce({ sort, search, genre, year, format, status, country } = {}) {
-  const f = filterVars({ genre, year, format, status, country })
+async function browseMangaOnce({ sort, search, genre, year, format, status, country, tag, minScore, page } = {}) {
+  const f = filterVars({ genre, year, format, status, country, tag, minScore })
   const data = await gql(`query ($sort: [MediaSort], $search: String, $perPage: Int, ${FILTER_ARGS}) {
-      Page(perPage: $perPage) { media(type: MANGA, sort: $sort, search: $search, ${FILTER_USE}, isAdult: false) { ${MANGA} } } }`,
-  { sort: sort || (search ? 'SEARCH_MATCH' : 'TRENDING_DESC'), search: search || undefined, perPage: 50, ...f }, { auth: false, keepFor: 10 * 60 * 1000 })
+      Page(page: $page, perPage: $perPage) { media(type: MANGA, sort: $sort, search: $search, ${FILTER_USE}, isAdult: false) { ${MANGA} } } }`,
+  { sort: sort || (search ? 'SEARCH_MATCH' : 'TRENDING_DESC'), search: search || undefined, perPage: 50, page: page || 1, ...f }, { auth: false, keepFor: 10 * 60 * 1000 })
   return data.Page.media.map(mangaBrief)
 }
 
@@ -415,7 +418,7 @@ export async function mangaMedia(id) {
   const loggedIn = Boolean(settings.anilist?.token)
   const data = await gql(`query ($id: Int) { Media(id: $id, type: MANGA) { ${MANGA} description(asHtml: false)
       staff(perPage: 3) { nodes { name { full } } } ${loggedIn ? 'mediaListEntry { status progress repeat }' : ''}
-      relations { edges { relationType node { id type format title { userPreferred } coverImage { large } } } } } }`,
+      relations { edges { relationType node { id type format title { userPreferred english } coverImage { large } } } } } }`,
   { id: Number(id) }, { keepFor: 30 * 1000 })
   const m = data.Media
   return {
@@ -425,7 +428,7 @@ export async function mangaMedia(id) {
     list: m.mediaListEntry || null,
     loggedIn,
     related: (m.relations?.edges || []).filter((e) => ['PREQUEL', 'SEQUEL', 'SIDE_STORY', 'SPIN_OFF', 'ADAPTATION', 'ALTERNATIVE'].includes(e.relationType))
-      .map((e) => ({ id: e.node.id, type: e.node.type === 'ANIME' ? 'anime' : 'manga', relation: e.relationType, name: e.node.title.userPreferred, poster: e.node.coverImage?.large, format: e.node.format })),
+      .map((e) => ({ id: e.node.id, type: e.node.type === 'ANIME' ? 'anime' : 'manga', relation: e.relationType, name: e.node.title.userPreferred, english: e.node.title.english, poster: e.node.coverImage?.large, format: e.node.format })),
   }
 }
 
