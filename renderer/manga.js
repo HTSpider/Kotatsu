@@ -3,7 +3,7 @@
 import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills as appKindPills } from './app.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
-import { novelSection } from './novel.js'
+import { novelSection, webNovelPage, webNovelLink } from './novel.js'
 
 const LISTS = [['CURRENT', 'Reading'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rereading']]
 const FORMATS = { MANGA: 'Manga', NOVEL: 'Light novel', ONE_SHOT: 'One shot' }
@@ -41,7 +41,7 @@ export async function mangaPage(params) {
   const listName = params.get('list') || 'CURRENT'
   const reading = list.filter((m) => m.list.status === 'CURRENT' || m.list.status === 'REPEATING')
   // What you've read most recently in Kotatsu (the same row as Home's, manga only), including the next chapter after one you finished.
-  const going = unfinished(await api('/api/progress').catch(() => [])).filter((p) => p.type === 'manga' || p.type === 'manga-raw' || p.type === 'manga-novel')
+  const going = unfinished(await api('/api/progress').catch(() => [])).filter((p) => p.type === 'manga' || p.type === 'manga-raw' || p.type === 'manga-novel' || p.type === 'manga-webnovel')
   const slides = (reading.length ? reading : data.trending).filter((m) => m.background).slice(0, 5).map((m) => (reading.length
     ? {
         over: 'Continue reading', title: m.name, background: m.background,
@@ -84,6 +84,7 @@ export async function mangaPage(params) {
 // ----- One manga -----
 
 export async function mangaTitle(params, [id]) {
+  if (String(id).startsWith('wn-')) return webNovelPage(String(id).slice(3))
   const source = params.get('source') || ''
   // English or Japanese, remembered for each manga.
   if (params.get('lang')) localStorage.setItem(`mangaLang:${id}`, params.get('lang'))
@@ -111,6 +112,9 @@ export async function mangaTitle(params, [id]) {
     ${m.description ? `<p class="description" style="white-space:pre-line">${esc(m.description)}</p>` : ''}${(m.description || '').length > 240 ? '<button class="more-btn" data-action="more">More</button>' : ''}
     ${m.authors.length ? `<div class="people">By ${esc(m.authors.join(', '))}</div>` : ''}
   </div>`
+  // The novel it came from, read chapter by chapter (filled in once the site answers).
+  html += '<div class="buttons" id="webnovel-link" hidden></div>'
+  webNovelLink(m)
   // Light novels: EPUB volumes and their chapters, read in the text reader (novel.js).
   if (m.novel) return html + await novelSection(m) + relatedHtml(m) + '</div>'
   html += `<div class="seasons lang-switch" role="tablist" aria-label="Language">

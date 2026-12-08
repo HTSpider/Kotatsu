@@ -132,8 +132,9 @@ export function resumeCard(p) {
   const line = p.type === 'movie' ? '<b>Movie</b>'
     : p.type === 'manga' ? `<b>Chapter ${p.episode}</b>` : p.type === 'manga-raw' ? `<b>Volume ${p.episode} <span>- Japanese</span></b>`
     : p.type === 'manga-novel' ? `<b>Volume ${p.episode} <span>- ${esc(p.episodeName || 'Light novel')}</span></b>`
+    : p.type === 'manga-webnovel' ? `<b>Chapter ${p.episode} <span>- Web novel</span></b>`
     : `<b>Episode ${p.episode} <span>- ${esc(p.episodeName || p.name)}</span></b>`
-  const badge = p.type === 'series' ? episodeLabel(p.season, p.episode) : p.type === 'anime' ? `Episode ${p.episode}` : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `第${p.episode}巻` : p.type === 'manga-novel' ? `Vol. ${p.episode}` : ''
+  const badge = p.type === 'series' ? episodeLabel(p.season, p.episode) : p.type === 'anime' ? `Episode ${p.episode}` : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `第${p.episode}巻` : p.type === 'manga-novel' ? `Vol. ${p.episode}` : p.type === 'manga-webnovel' ? `Chapter ${p.episode}` : ''
   // Anime episodes get "Filler" on them (or, with Skip on for the show, the episode after) once the list is in.
   const filler = p.type === 'anime' ? ` data-filler-show="${esc(p.anilistId || String(p.id).replace(/^al/, ''))}" data-filler-episode="${p.episode}"` : ''
   return `<div class="removable"><a class="resume" href="#" data-action="resume" data-id="${esc(p.id)}"${filler}>
@@ -142,7 +143,7 @@ export function resumeCard(p) {
       <div class="play"><span>${icons.play}</span></div>
       <div class="bar"><i style="width:${Math.round((p.position / (p.duration || 1)) * 100)}%"></i></div></div>
     <span class="name">${esc(p.name)}</span>
-    <div class="line">${line}<small>${p.upNext ? 'Up next' : p.type === 'manga-novel' ? `${p.position}% read` : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)}</small></div>
+    <div class="line">${line}<small>${p.upNext ? 'Up next' : (p.type === 'manga-novel' || p.type === 'manga-webnovel') ? `${p.position}% read` : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)}</small></div>
   </a>${pageButton(p)}${forgetButton(p)}</div>`
 }
 
@@ -156,8 +157,9 @@ const continueSlides = (going) => going.slice(0, 3).map((p) => ({
   chips: [p.type === 'series' ? `${episodeLabel(p.season, p.episode)}${p.episodeName ? ` · ${p.episodeName}` : ''}`
     : p.type === 'anime' ? `Episode ${p.episode}${p.episodeName ? ` · ${p.episodeName}` : ''}`
     : p.type === 'manga' ? `Chapter ${p.episode}` : p.type === 'manga-raw' ? `Volume ${p.episode} (Japanese)`
-    : p.type === 'manga-novel' ? `Volume ${p.episode}${p.episodeName ? ` · ${p.episodeName}` : ''}` : 'Movie',
-  p.upNext ? 'Up next' : p.type === 'manga-novel' ? `${p.position}% read` : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)],
+    : p.type === 'manga-novel' ? `Volume ${p.episode}${p.episodeName ? ` · ${p.episodeName}` : ''}`
+    : p.type === 'manga-webnovel' ? (p.episodeName || `Chapter ${p.episode}`) : 'Movie',
+  p.upNext ? 'Up next' : (p.type === 'manga-novel' || p.type === 'manga-webnovel') ? `${p.position}% read` : p.type.startsWith('manga') ? `Page ${p.position} of ${p.duration}` : minutesLeft(p)],
   button: `<button class="btn primary" data-action="resume" data-id="${esc(p.id)}">${icons.play}${p.upNext ? 'Play' : 'Resume'}</button>`,
 }))
 export const continueRow = (items) => (items.length ? `<div class="resume-row">${items.slice(0, CONTINUE_MAX).map(resumeCard).join('')}</div>` : '')
@@ -465,11 +467,16 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
     movie: `/api/catalog?type=movie&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
     series: `/api/catalog?type=series&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
   }
+  // Web novels (read chapter by chapter from a site) when you search the Manga tab by name for all kinds or light novels.
+  const novelsToo = tab === 'manga' && q.length > 1 && ['', 'NOVEL'].includes(params.get('format') || '') && !params.get('country') && !params.get('webtoon')
+  const webNovelsFound = novelsToo ? api(`/api/webnovels/search?q=${enc}`).catch(() => []) : none
   let [animeFound, mangaFound, movies, shows] = await Promise.all(['anime', 'manga', 'movie', 'series'].map((k) => (want(k) ? api(urls[k]).catch(() => []) : none)))
+  const webNovels = (await webNovelsFound).slice(0, 12).map((r) => ({ id: `wn-${r.id}`, name: r.title, poster: r.cover }))
   // Ones with a poster come first (the order is otherwise kept).
   const withArtFirst = (items) => [...items].sort((a, b) => Number(!a.poster) - Number(!b.poster))
   const row = (title, items, card) => (items.length
     ? `<section class="section"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${withArtFirst(items).map(card).join('')}</div></section>` : '')
+  const webNovelRow = row('Web novels', webNovels, (m) => manga.mangaCard(m, { sub: 'Web novel' }))
   // The kind whose list has a title with the words you typed nearest its top comes first.
   const words = q.toLowerCase()
   const hit = (items) => {
@@ -544,8 +551,8 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   if (oneKind) {
     const list = { anime: byYear(animeFound), manga: byYear(mangaFound), movie: movies, series: shows }[oneKind]
     const title = oneKind === 'manga' ? kindName('manga', params, 'Manga') : oneKind === 'anime' ? kindName('anime', params, 'Anime') : { movie: 'Movies', series: 'Shows' }[oneKind]
-    if (!list.length) return `<div class="content search-results"><p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p></div>`
-    return `<div class="content search-results">${kindPills(tab, params)}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="1">
+    if (!list.length && !webNovels.length) return `<div class="content search-results"><p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p></div>`
+    return `<div class="content search-results">${kindPills(tab, params)}${webNovelRow}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="1">
       <div class="section-head"><h2>${title}</h2></div><div class="posters">${withArtFirst(list).map((m) => resultCard(oneKind, m)).join('')}</div>
       <div class="more-sentinel"><div class="spinner"></div></div></section></div>`
   }
@@ -1504,6 +1511,7 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'raw-read') await manga.openReader(current.manga.id, a.volume, 1, true)
     // Light novels
     else if (a.action === 'novel-read') await novel.openNovel(current.manga.id, a.volume, a.chapter, a.pct)
+    else if (a.action === 'webnovel-read') await novel.openWebNovel(a.slug, a.n, a.pct)
     else if (a.action === 'novel-get') novel.novelPanel()
     else if (a.action === 'novel-download' || a.action === 'novel-download-all') {
       await novel.downloadNovel(a.action === 'novel-download-all' ? 'all' : a.volume)
@@ -1589,6 +1597,7 @@ document.addEventListener('click', async (event) => {
         // Finished: play the next episode from the start.
         if (p.type === 'anime') return await anime.playAnime(p.anilistId, await anime.homeEpisode(p.anilistId, p.next.episode))
         if (p.type === 'manga') return await manga.openReader(p.anilistId, p.next.episode, 1, String(p.id).startsWith('mgjc') ? 'ja' : 'en')
+        if (p.type === 'manga-webnovel') return await novel.openWebNovel(String(p.id).slice(3), p.next.episode, 0)
         if (p.type === 'manga-novel') return await novel.openNovel(p.anilistId, p.next.episode, Number(/:(\d+)$/.exec(p.next.videoId)?.[1]) || 0, 0)
         current.meta = await api(`/api/meta?type=${p.type}&id=${p.id}`)
         current.progress = p
@@ -1597,6 +1606,7 @@ document.addEventListener('click', async (event) => {
       if (p.type === 'anime') return await anime.resumeAnime(p)
       if (p.type === 'manga') return await manga.openReader(p.anilistId, p.episode, p.position, String(p.id).startsWith('mgjc') ? 'ja' : 'en')
       if (p.type === 'manga-raw') return await manga.openReader(p.anilistId, p.episode, p.position, true)
+      if (p.type === 'manga-webnovel') return await novel.openWebNovel(String(p.id).slice(3), p.episode, p.position)
       if (p.type === 'manga-novel') return await novel.openNovel(p.anilistId, p.episode, Number(/:(\d+)$/.exec(p.videoId)?.[1]) || 0, p.position)
       current.meta = await api(`/api/meta?type=${p.type}&id=${p.id}`)
       current.progress = p

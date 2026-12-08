@@ -1,5 +1,5 @@
 // Light novels on the Manga tab: EPUB volumes from Nyaa (server/novels.js), their chapters, and the text reader.
-import { api, esc, toast, bg, current } from './app.js'
+import { api, esc, toast, bg, current, hero } from './app.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 
@@ -43,6 +43,54 @@ export async function novelSection(m) {
           <b>${esc(title)}</b><span>Volume ${v.volume} · ${i + 1} of ${v.chapters.length}</span>${here ? `<i class="saved">${at.pct ? `${at.pct}% read` : 'Up next'}</i>` : seen ? '<i class="read">Read</i>' : ''}</button></div>`
       }).join('')}</div></details>`).join('')}</div></section>`
   return html
+}
+
+// ----- Web novels (#/manga/wn-<slug>): read chapter by chapter from the site -----
+
+export async function webNovelPage(slug) {
+  const [b, list] = await Promise.all([api(`/api/webnovels/book?id=${encodeURIComponent(slug)}`), api('/api/progress').catch(() => [])])
+  const p = list.find((x) => x.id === `wn-${slug}`)
+  let at = p ? { n: Number(p.episode) || 1, pct: p.finished ? 0 : p.position || 0 } : null
+  if (p?.finished) at = p.next ? { n: p.next.episode, pct: 0 } : { n: Math.min(b.count, at.n + 1), pct: 0 }
+  const go = at || { n: 1, pct: 0 }
+  const ranges = Array.from({ length: Math.ceil(b.count / 100) }, (_, i) => [i * 100 + 1, Math.min(b.count, i * 100 + 100)])
+  let html = hero([{ background: b.cover, title: b.title }], { short: true })
+  html += `<div class="content"><div class="title-top">
+    <div class="cover" ${bg(b.cover)}></div>
+    <div class="head">
+      <h1>${esc(b.title)}</h1>
+      <div class="chips" style="display:flex;flex-wrap:wrap;gap:8px"><span class="chip">Web novel</span><span class="chip">${b.count} chapters</span><span class="chip">From ${esc(b.siteName)}</span></div>
+    </div>
+  </div>
+  <div class="title-head">
+    ${b.description ? `<p class="description" style="white-space:pre-line">${esc(b.description)}</p>` : ''}${(b.description || '').length > 240 ? '<button class="more-btn" data-action="more">More</button>' : ''}
+    ${b.author ? `<div class="people">By ${esc(b.author)}</div>` : ''}
+  </div>
+  <div class="buttons">
+    <button class="btn primary" data-action="webnovel-read" data-slug="${esc(slug)}" data-n="${go.n}" data-pct="${go.pct}">${icons.manga}${at ? `Continue · Chapter ${go.n}` : 'Read'}</button>
+    ${at && go.pct ? `<span class="list-count">${go.pct}% read</span>` : ''}
+  </div>
+  <section class="section"><div class="section-head"><h2>Chapters <span class="count">${b.count}</span></h2><span class="muted">New chapters show up here as the site adds them</span></div>
+    <div class="novel-volumes">${ranges.map(([from, to]) => `<details class="novel-volume" ${go.n >= from && go.n <= to ? 'open' : ''}>
+      <summary><b>Chapters ${from}–${to}</b></summary>
+      <div class="chapter-list">${Array.from({ length: to - from + 1 }, (_, i) => {
+        const n = from + i
+        const here = at && n === go.n
+        const seen = at && n < go.n
+        return `<div class="chapter ${seen ? 'seen' : ''}"><button class="go" data-action="webnovel-read" data-slug="${esc(slug)}" data-n="${n}" data-pct="${here ? go.pct : 0}">
+          <b>Chapter ${n}</b>${here ? `<i class="saved">${go.pct ? `${go.pct}% read` : 'Up next'}</i>` : seen ? '<i class="read">Read</i>' : ''}</button></div>`
+      }).join('')}</div></details>`).join('')}</div></section></div>`
+  return html
+}
+
+// "Read the novel" on a manga, manhwa or light novel page, when the site has the novel it came from.
+export async function webNovelLink(m) {
+  const names = [m.english, m.name, ...(m.synonyms || [])].filter(Boolean).filter((n, i, all) => all.indexOf(n) === i).slice(0, 3)
+  const { novel } = await api(`/api/webnovels/of?${names.map((n) => `name=${encodeURIComponent(n)}`).join('&')}`).catch(() => ({}))
+  const box = document.getElementById('webnovel-link')
+  if (!novel || !box || current.manga?.id !== m.id) return
+  box.innerHTML = `<a class="btn" href="#/manga/wn-${esc(novel.id)}">${icons.manga}Read the novel</a><span class="list-count">${esc(novel.title)} · web novel from ${esc(novel.siteName)}</span>`
+  box.hidden = false
 }
 
 // ----- Get volumes: Nyaa's packs in the side panel -----
@@ -127,9 +175,49 @@ const SIZES = [15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32]
 const SPACINGS = [1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.2]
 const pickNear = (list, v, fallback) => (list.includes(v) ? v : fallback)
 
+// A light novel's EPUB volumes on your PC.
 export async function openNovel(id, volume, index = 0, startPct = 0) {
   if (!current.manga || current.manga.id !== Number(id)) current.manga = await api(`/api/manga/${id}`)
   const m = current.manga
+  return readText({
+    name: m.name,
+    chapter: async (volumeNumber, chapterIndex) => {
+      // The last chapter of the volume before, when going back past a volume's start.
+      if (chapterIndex < 0) chapterIndex = (await api(`/api/novels/${m.id}/chapter?volume=${volumeNumber}&chapter=0`)).chapters.length - 1
+      return api(`/api/novels/${m.id}/chapter?volume=${volumeNumber}&chapter=${chapterIndex}`)
+    },
+    label: (c) => `Volume ${c.volume} · ${c.title}`,
+    last: "That's the last chapter on your PC.",
+    progress: (state, pct) => ({
+      id: `mgn${m.id}`, type: 'manga-novel', anilistId: m.id, name: m.originalName || m.name, english: m.english || '', poster: m.poster, background: m.background || m.poster,
+      videoId: `mgn${m.id}:${state.volume}:${state.index}`, episode: state.volume, episodeName: state.title || '', episodes: null,
+      position: pct, duration: 100,
+    }),
+  }, volume, index, startPct)
+}
+
+// A web novel, chapter by chapter from the site (chapter n is index n - 1 of one long "volume").
+export async function openWebNovel(slug, number = 1, startPct = 0) {
+  const b = await api(`/api/webnovels/book?id=${encodeURIComponent(slug)}`)
+  const names = (count) => Array.from({ length: count }, (_, i) => `Chapter ${i + 1}`)
+  return readText({
+    name: b.title,
+    chapter: async (volumeNumber, chapterIndex) => {
+      const c = await api(`/api/webnovels/chapter?id=${encodeURIComponent(slug)}&n=${chapterIndex + 1}`)
+      return { volume: 1, index: c.number - 1, chapters: names(c.count), volumes: [1], title: c.title, html: c.html }
+    },
+    label: (c) => c.title,
+    last: "That's the newest chapter. Come back later for more.",
+    progress: (state, pct) => ({
+      id: `wn-${slug}`, type: 'manga-webnovel', name: b.title, english: '', poster: b.cover, background: b.cover,
+      videoId: `wn-${slug}:${state.index + 1}`, episode: state.index + 1, episodeName: state.title || '', episodes: state.chapters.length,
+      position: pct, duration: 100,
+    }),
+  }, 1, Math.max(0, Number(number) - 1), startPct)
+}
+
+// The text reader itself. `src` says where chapters come from and how your place is saved.
+async function readText(src, volume, index = 0, startPct = 0) {
   const look = {
     size: pickNear(SIZES, Number(localStorage.getItem('novelSize')), document.documentElement.classList.contains('phone') ? 18 : 20),
     spacing: pickNear(SPACINGS, Number(localStorage.getItem('novelSpacing')), 1.7),
@@ -140,7 +228,7 @@ export async function openNovel(id, volume, index = 0, startPct = 0) {
   root.innerHTML = `<div class="reader novel-reader" tabindex="-1">
     <div class="reader-top">
       <button class="pbtn" data-r="close" aria-label="Back">${icons.back}</button>
-      <div class="names"><b>${esc(m.name)}</b><span class="chapter-name"></span></div>
+      <div class="names"><b>${esc(src.name)}</b><span class="chapter-name"></span></div>
       <div class="grow"></div>
       <button class="pbtn look-btn" data-r="look" aria-label="Text settings" aria-expanded="false" title="Text size and spacing">Aa</button>
       <button class="pbtn" data-r="fullscreen" aria-label="Full screen">${icons.fullscreen}</button>
@@ -206,22 +294,17 @@ export async function openNovel(id, volume, index = 0, startPct = 0) {
     scroller.innerHTML = '<div class="status"><div class="spinner"></div><span>Loading…</span></div>'
     let c
     try {
-      // The last chapter of the volume before, when going back past a volume's start.
-      if (chapterIndex < 0) {
-        const first = await api(`/api/novels/${m.id}/chapter?volume=${volumeNumber}&chapter=0`)
-        chapterIndex = first.chapters.length - 1
-      }
-      c = await api(`/api/novels/${m.id}/chapter?volume=${volumeNumber}&chapter=${chapterIndex}`)
+      c = await src.chapter(volumeNumber, chapterIndex)
     } catch (error) {
       scroller.innerHTML = `<div class="status"><span>Couldn't open this chapter: ${esc(error.message)}</span></div>`
       return
     }
     if (state.closed) return
     Object.assign(state, { volume: c.volume, index: c.index, chapters: c.chapters, volumes: c.volumes, title: c.title })
-    el.querySelector('.chapter-name').textContent = `Volume ${c.volume} · ${c.title}`
+    el.querySelector('.chapter-name').textContent = src.label(c)
     const next = neighbour(1)
     scroller.innerHTML = `<article class="novel-text" lang="en">${c.html || '<p class="muted">This part has no text.</p>'}</article>
-      <div class="novel-end">${next ? `<button class="btn primary" data-r="next-chapter">Next: ${next.volume !== c.volume ? `Volume ${next.volume}` : esc(c.chapters[next.index])}</button>` : '<span class="muted">That\'s the last chapter on your PC.</span>'}</div>`
+      <div class="novel-end">${next ? `<button class="btn primary" data-r="next-chapter">Next: ${next.volume !== c.volume ? `Volume ${next.volume}` : esc(c.chapters[next.index])}</button>` : `<span class="muted">${esc(src.last)}</span>`}</div>`
     el.querySelector('[data-r="prev-chapter"]').disabled = !neighbour(-1)
     el.querySelector('[data-r="next-chapter"]').disabled = !next
     // Pictures change the height as they load; the saved place is found again once they have.
@@ -246,11 +329,7 @@ export async function openNovel(id, volume, index = 0, startPct = 0) {
   async function save(done = false) {
     if (!state.chapters.length) return
     const pct = done ? 100 : Math.max(1, state.pct)
-    await api('/api/progress', {
-      id: `mgn${m.id}`, type: 'manga-novel', anilistId: m.id, name: m.originalName || m.name, english: m.english || '', poster: m.poster, background: m.background || m.poster,
-      videoId: `mgn${m.id}:${state.volume}:${state.index}`, episode: state.volume, episodeName: state.title || '', episodes: null,
-      position: pct, duration: 100,
-    }).catch(() => null)
+    await api('/api/progress', src.progress(state, pct)).catch(() => null)
   }
 
   let saveTimer = null
@@ -277,7 +356,7 @@ export async function openNovel(id, volume, index = 0, startPct = 0) {
 
   function go(step) {
     const n = neighbour(step)
-    if (!n) return toast(step > 0 ? "That's the last chapter on your PC." : "That's the first chapter.")
+    if (!n) return toast(step > 0 ? src.last : "That's the first chapter.")
     if (step > 0) save(true)
     load(n.volume, n.index)
   }

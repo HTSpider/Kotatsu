@@ -16,6 +16,7 @@ import * as anime from './anime.js'
 import * as manga from './manga.js'
 import * as raws from './raws.js'
 import * as novels from './novels.js'
+import * as webnovels from './webnovels.js'
 import * as rawsplit from './rawsplit.js'
 import * as local from './local.js'
 import * as news from './news.js'
@@ -1310,6 +1311,21 @@ route('GET', /^\/api\/manga\/(\d+)$/, async (req, res, q, [id]) => {
   })
 })
 
+// ----- Web novels (chapter by chapter from novel sites, found by name) -----
+
+route('GET', '/api/webnovels/search', async (req, res, q) => {
+  const words = String(q.get('q') || '').trim().slice(0, 100)
+  send(res, 200, words.length < 2 ? [] : await webnovels.search(words))
+})
+route('GET', '/api/webnovels/book', async (req, res, q) => send(res, 200, await webnovels.book(q.get('id'))))
+route('GET', '/api/webnovels/chapter', async (req, res, q) => {
+  send(res, 200, await webnovels.chapter(q.get('id'), Math.max(1, Number(q.get('n')) || 1)))
+})
+// The novel a manga or manhwa came from (its page offers "Read the novel").
+route('GET', '/api/webnovels/of', async (req, res, q) => {
+  send(res, 200, { novel: await webnovels.novelOf(q.getAll('name').map((n) => String(n).slice(0, 100)).slice(0, 3)) })
+})
+
 // ----- Light novels (EPUB volumes from Nyaa) -----
 
 route('GET', /^\/api\/novels\/(\d+)\/shelf$/, async (req, res, q, [id]) => send(res, 200, { shelf: novels.shelf(id) }))
@@ -1548,6 +1564,13 @@ async function nextAfter(b) {
     const n = volume != null && novels.nextChapter(String(b.anilistId), Number(volume), Number(index))
     return n ? { videoId: `mgn${b.anilistId}:${n.volume}:${n.index}`, season: null, episode: n.volume, episodeName: n.title } : null
   }
+  // Web novels: the next chapter on the site, once it's out.
+  if (b.type === 'manga-webnovel') {
+    const slug = String(b.id).slice(3)
+    const book = await webnovels.book(slug)
+    const n = Math.floor(Number(b.episode)) + 1
+    return n <= book.count ? { videoId: `wn-${slug}:${n}`, season: null, episode: n, episodeName: `Chapter ${n}` } : null
+  }
   // Manga: the next chapter the source (or your split volumes) has.
   if (b.type === 'manga' && b.anilistId) {
     const id = String(b.anilistId)
@@ -1658,7 +1681,7 @@ async function recycleVolume(id, volume) {
 
 route('POST', '/api/progress', async (req, res) => {
   const b = await readBody(req)
-  if (!/^(tt\d+|al\d+|mg(j|jc|n)?\d+)$/.test(b.id || '')) return send(res, 400, { error: 'Missing title' })
+  if (!/^(tt\d+|al\d+|mg(j|jc|n)?\d+|wn-[a-z0-9-]{1,100})$/.test(b.id || '')) return send(res, 400, { error: 'Missing title' })
   const isAnime = b.type === 'anime'
   const before = progress[b.id]
   const finished = watchedEnough(b)
