@@ -174,8 +174,8 @@ async function gql(query, variables = {}, { auth = true, keepFor = 0 } = {}) {
 
 // After you change your list, questions about it wait for a fresh answer once (the saved one is out of date).
 const forget = () => {
-  for (const key of cache.keys()) if (key.includes('MediaListCollection') || key.includes('mediaListEntry')) cache.delete(key)
-  for (const key of Object.keys(lastGood)) if (key.includes('MediaListCollection') || key.includes('mediaListEntry')) dirty.add(key)
+  for (const key of cache.keys()) if (key.includes('MediaList') || key.includes('mediaListEntry')) cache.delete(key)
+  for (const key of Object.keys(lastGood)) if (key.includes('MediaList') || key.includes('mediaListEntry')) dirty.add(key)
 }
 
 export function brief(m) {
@@ -250,6 +250,16 @@ export async function save(mediaId, { status, progress, repeat }) {
   { id: mediaId, status, progress, repeat })
   forget()
   return data.SaveMediaListEntry
+}
+
+// Takes an anime or manga off your AniList list altogether (Planning's remove button).
+export async function remove(mediaId) {
+  if (!settings.anilist?.token) throw new Error('Log in to AniList in Settings first.')
+  const data = await gql(`query ($id: Int, $u: Int) { MediaList(mediaId: $id, userId: $u) { id } }`, { id: mediaId, u: settings.anilist.userId }).catch(() => null)
+  const entry = data?.MediaList?.id
+  if (entry) await gql(`mutation ($e: Int) { DeleteMediaListEntry(id: $e) { deleted } }`, { e: entry })
+  forget()
+  return { removed: Boolean(entry) }
 }
 
 // ----- Browsing -----

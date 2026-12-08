@@ -803,10 +803,13 @@ const pages = {
       ? `<section class="section${show === 'all' ? '' : ' grid-section'}"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${items.map(card).join('')}</div></section>` : '')
     let html = `<div class="content planning-page"><h1 class="page-title">Planning</h1>
       <div class="seasons" role="tablist">${kinds.filter(([k, , n]) => n || k === 'all').map(([k, label, n]) => `<a role="tab" aria-selected="${k === show}" class="pill ${k === show ? 'on' : ''}" href="#/planning${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${n}</small></a>`).join('')}</div>`
-    html += grid('Movies', movies, (m) => posterCard(m, { sub: m.year }))
-    html += grid('Shows', shows, (m) => posterCard(m, { sub: m.year }))
-    html += grid('Anime', animePlan, (m) => anime.animeCard(m, { sub: animeSub(m) }))
-    html += grid('Manga', mangaPlan, (m) => manga.mangaCard(m, { sub: mangaSub(m) }))
+    // An × on each card takes it off Planning (anime and manga: off your AniList list too).
+    const unplan = (card, m, kind) => `<div class="removable">${card}<button class="forget" data-action="unplan" data-kind="${kind}" data-id="${esc(m.id)}" data-name="${esc(m.name)}"${kind === 'screen' ? ` data-item="${planItem(m)}"` : ''}
+      aria-label="Remove ${esc(m.name)} from Planning" title="${kind === 'screen' ? 'Remove from Planning' : 'Remove from Planning and your AniList'}">${icons.close}</button></div>`
+    html += grid('Movies', movies, (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen'))
+    html += grid('Shows', shows, (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen'))
+    html += grid('Anime', animePlan, (m) => unplan(anime.animeCard(m, { sub: animeSub(m) }), m, 'anilist'))
+    html += grid('Manga', mangaPlan, (m) => unplan(manga.mangaCard(m, { sub: mangaSub(m) }), m, 'anilist'))
     if (!plan.length && !animePlan.length && !mangaPlan.length) html += '<p class="empty">Nothing planned yet. The bookmark on a poster, or on a title’s page, adds it here (anime and manga come from your AniList Planning list).</p>'
     return html + '</div>'
   },
@@ -1114,7 +1117,9 @@ const whereNow = () => ({ top: page.scrollTop, rows: [...page.querySelectorAll('
 // The main tabs are also kept as they were drawn, so Back shows the very same page at once and the spot is still there
 // (drawing it again filled rows in later, after the spot had been given up on, and you landed at the top). Kept for 10
 // minutes, and dropped whenever something plays (Continue watching changes then).
-const SNAPSHOT_TABS = new Set(['home', 'movies', 'anime', 'manga'])
+const SNAPSHOT_TABS = new Set(['home', 'movies', 'anime', 'manga', 'planning'])
+// Only Back brings these back as they were; opening them from the side bar draws them fresh.
+const BACK_ONLY = new Set(['planning'])
 const snapshots = new Map() // history step -> { html, at, spot }
 // The same tab opened again from the side bar (Home after a movie's page, say) comes back the same way, where you were.
 const tabSnapshots = new Map() // tab -> { html, at, spot }
@@ -1178,7 +1183,7 @@ async function show() {
   else if (searchable) delete lastSearch[name]
   current.snapshot = !searching && !rest[0] && SNAPSHOT_TABS.has(name) ? name : null
   const redraw = returning && !leaving // the same page drawn again: never from a kept copy
-  const snap = current.snapshot && !redraw && (returning ? snapshots.get(step) : tabSnapshots.get(name))
+  const snap = current.snapshot && !redraw && (returning ? snapshots.get(step) : !BACK_ONLY.has(name) && tabSnapshots.get(name))
   const kept = snap?.at > Date.now() - 600000 ? snap.html : null
   if (kept) { current.slides = snap.slides; current.slide = snap.slide || 0 } // the banner goes on from the same slide
   const cached = kept ?? (searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null)
@@ -1834,6 +1839,31 @@ document.addEventListener('click', async (event) => {
       searchCache.clear()
       showPlanned(item.id, on)
       toast(on ? `Added ${item.name} to Planning` : `Removed ${item.name} from Planning`, 'good')
+    } else if (a.action === 'unplan') {
+      el.disabled = true
+      try {
+        if (a.kind === 'screen') { await api('/api/planning', { item: JSON.parse(a.item), on: false }); planned.delete(a.id) }
+        else await api(`/api/anime/${a.id}/list/remove`, {})
+      } catch (error) {
+        el.disabled = false
+        return toast(`Couldn't remove ${a.name}: ${error.message}`, 'bad')
+      }
+      forgetSnapshots()
+      searchCache.clear()
+      // The card goes at once; the counts catch up the next time Planning is drawn.
+      const card = el.closest('.removable')
+      card.style.transition = 'opacity .2s, transform .2s'
+      card.style.opacity = '0'
+      card.style.transform = 'scale(.96)'
+      setTimeout(() => {
+        const section = card.closest('.section')
+        card.remove()
+        // The row's count goes down; a row left empty goes too.
+        const left = section?.querySelectorAll('[data-action="unplan"]').length ?? 1
+        if (section && !left) section.remove()
+        else if (section?.querySelector('.count')) section.querySelector('.count').textContent = String(left)
+      }, 200)
+      toast(a.kind === 'screen' ? `Removed ${a.name} from Planning` : `Removed ${a.name} from Planning and your AniList`, 'good')
     } else if (a.action === 'forget') {
       await api('/api/progress/remove', { id: a.id })
       forgetSnapshots()

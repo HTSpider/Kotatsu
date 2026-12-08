@@ -1097,7 +1097,9 @@ route('POST', /^\/api\/anime\/(\d+)\/list$/, async (req, res, q, [id]) => {
   send(res, 200, await anilist.save(Number(id), { status: b.status || undefined, progress: b.progress ?? undefined }))
 })
 
-route('GET', '/api/anime/streams', async (req, res, q) => {
+route('POST', /^\/api\/anime\/(\d+)\/list\/remove$/, async (req, res, q, [id]) => send(res, 200, await anilist.remove(Number(id))))
+
+route('GET', '/api/anime/streams',async (req, res, q) => {
   const zip = await anime.aniZip(Number(q.get('id')))
   if (!zip.kitsu) return send(res, 200, { streams: [], best: null })
   const list = await media.streams('series', `kitsu:${zip.kitsu}:${Number(q.get('episode'))}`)
