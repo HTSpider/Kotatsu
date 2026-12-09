@@ -364,7 +364,7 @@ export async function media(id) {
 // ----- Manga -----
 
 const MANGA = `id title { userPreferred romaji english native } coverImage { extraLarge large color } bannerImage
-  chapters volumes status format averageScore genres countryOfOrigin startDate { year }`
+  chapters volumes status format averageScore genres countryOfOrigin startDate { year } tags { name rank }`
 
 export function mangaBrief(m) {
   return {
@@ -384,6 +384,7 @@ export function mangaBrief(m) {
     score: m.averageScore || null,
     genres: m.genres || [],
     country: m.countryOfOrigin,
+    strip: Boolean(m.tags?.some((t) => t.name === 'Long Strip' && t.rank >= 60)), // read top to bottom: a webtoon
   }
 }
 

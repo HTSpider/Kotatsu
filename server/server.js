@@ -1242,6 +1242,21 @@ route('POST', '/api/seanime/import', async (req, res) => {
 
 // ----- Manga -----
 
+// What kind each AniList title is (manga, manhwa, webtoon, light novel; TV, movie, OVA...), for the kind pills and
+// Planning: ?manga=1,2&anime=3,4 -> { manga: { id: { country, format, strip } }, anime: { id: { format } } }.
+route('GET', '/api/kinds', async (req, res, q) => {
+  const ids = (k) => [...new Set(String(q.get(k) || '').split(',').filter((id) => /^\d{1,9}$/.test(id)))].slice(0, 200)
+  const chunks = (list) => Array.from({ length: Math.ceil(list.length / 50) }, (_, i) => list.slice(i * 50, i * 50 + 50))
+  const [manga, anime] = await Promise.all([
+    Promise.all(chunks(ids('manga')).map((c) => anilist.mangaByIds(c).catch(() => []))),
+    Promise.all(chunks(ids('anime')).map((c) => anilist.byIds(c).catch(() => []))),
+  ])
+  send(res, 200, {
+    manga: Object.fromEntries(manga.flat().map((m) => [m.id, { country: m.country, format: m.format, strip: m.strip }])),
+    anime: Object.fromEntries(anime.flat().map((m) => [m.id, { format: m.format }])),
+  })
+})
+
 route('GET', '/api/manga/home', async (req, res) => {
   const [list, trending, popular] = await Promise.all([
     anilist.myMangaList().catch(() => null),

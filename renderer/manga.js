@@ -1,6 +1,6 @@
 // The Manga tab, manga pages and the reader. Your AniList manga list, chapters from Mangapill / MangaBuddy / MangaDex,
 // and chapters you've downloaded to read offline.
-import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills as appKindPills } from './app.js'
+import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills as appKindPills, pageKind, goingOfKind, kindRows } from './app.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 import { novelSection, webNovelPage, webNovelLink } from './novel.js'
@@ -36,13 +36,18 @@ const grid = (title, items, opts = () => ({}), count = false) => (items.length
 export const kindPills = (params) => appKindPills('manga', params)
 
 export async function mangaPage(params) {
-  const [data, forYou, discover] = await Promise.all([api('/api/manga/home'), recommended(['manga']), discoverRows('manga')])
-  const list = data.list || []
-  const listName = params.get('list') || 'CURRENT'
+  // A pill picked (Manhwa, Light novels...): the same page with that kind only, and its own Popular and genre rows.
+  const kind = pageKind('manga', params)
+  const fits = kind ? kind.fits : () => true
+  const [data, forYou, discover, rows] = await Promise.all([api('/api/manga/home'), recommended(['manga']), discoverRows('manga', kind), kind ? kindRows('manga', kind) : null])
+  const list = (data.list || []).filter(fits)
+  // Your list opens on Reading / Watching, or the first tab with something in it (a kind may have nothing there).
+  const listName = params.get('list') || (list.some((m) => m.list.status === 'CURRENT' || m.list.status === 'REPEATING') ? 'CURRENT' : list[0]?.list.status || 'CURRENT')
   const reading = list.filter((m) => m.list.status === 'CURRENT' || m.list.status === 'REPEATING')
   // What you've read most recently in Kotatsu (the same row as Home's, manga only), including the next chapter after one you finished.
-  const going = unfinished(await api('/api/progress').catch(() => [])).filter((p) => p.type === 'manga' || p.type === 'manga-raw' || p.type === 'manga-novel' || p.type === 'manga-webnovel')
-  const slides = (reading.length ? reading : data.trending).filter((m) => m.background).slice(0, 5).map((m) => (reading.length
+  const going = await goingOfKind('manga', kind, unfinished(await api('/api/progress').catch(() => [])).filter((p) => p.type === 'manga' || p.type === 'manga-raw' || p.type === 'manga-novel' || p.type === 'manga-webnovel'),
+    [...(data.list || []), ...data.library, ...data.trending, ...data.popular])
+  const slides = (reading.length ? reading : rows ? rows.popular : data.trending).filter((m) => m.background).slice(0, 5).map((m) => (reading.length
     ? {
         over: 'Continue reading', title: m.name, background: m.background,
         chips: [chapterText(m.list.progress + 1), m.chapters ? `${m.list.progress} of ${m.chapters} read` : `${m.list.progress} read`],
@@ -50,11 +55,11 @@ export async function mangaPage(params) {
       }
     : {
         over: 'Popular', title: m.name, background: m.background, score: score(m),
-        chips: [KIND[m.country] || 'Manga', m.year, ...m.genres.slice(0, 2)].filter(Boolean),
+        chips: [m.format === 'NOVEL' ? FORMATS.NOVEL : KIND[m.country] || 'Manga', m.year, ...m.genres.slice(0, 2)].filter(Boolean),
         button: `<a class="btn primary" href="#/manga/${m.id}">${icons.manga}Read</a>`,
       }))
   let html = hero(slides.length ? slides : [{ over: 'Manga', title: 'Manga' }])
-  html += `<div class="content">${kindPills()}`
+  html += `<div class="content">${kindPills(params)}`
   if (!data.account.loggedIn) {
     html += `<div class="setting"><div class="label"><b>Log in with AniList to see your lists and keep your progress in sync</b></div>
       <a class="btn small primary" href="#/settings">Log in</a></div>`
@@ -68,13 +73,14 @@ export async function mangaPage(params) {
     const counts = Object.fromEntries(TABS.map(([s]) => [s, list.filter((m) => tabOf(m.list.status) === s).length]))
     const shown = list.filter((m) => tabOf(m.list.status) === tabNow)
     html += `<section class="section list-section"><div class="section-head"><h2>Your list</h2></div>
-      <div class="seasons" role="tablist">${TABS.filter(([s]) => counts[s] || s === 'CURRENT').map(([s, label]) => `<a role="tab" aria-selected="${s === tabNow}" class="pill ${s === tabNow ? 'on' : ''}" href="#/manga?list=${s}">${label} <small>${counts[s]}</small></a>`).join('')}</div>
+      <div class="seasons" role="tablist">${TABS.filter(([s]) => counts[s] || s === 'CURRENT').map(([s, label]) => `<a role="tab" aria-selected="${s === tabNow}" class="pill ${s === tabNow ? 'on' : ''}" href="${kind ? kind.hash({ list: s }) : `#/manga?list=${s}`}">${label} <small>${counts[s]}</small></a>`).join('')}</div>
       ${shown.length ? `<div class="posters">${shown.map((m) => mangaCard(m, { sub: `${m.list.progress}${m.chapters ? ` / ${m.chapters}` : ''} chapter${(m.chapters || m.list.progress) === 1 ? '' : 's'}`, pct: m.chapters ? m.list.progress / m.chapters : 0, saved: Boolean(data.downloaded[m.id]) })).join('')}</div>` : '<p class="empty">Nothing here.</p>'}
     </section>`
   }
-  html += grid('On your PC', data.library, (m) => ({ sub: `${data.downloaded[m.id].length} chapter${data.downloaded[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
-  html += recommendedRow('Recommended manga', forYou.manga)
+  html += grid('On your PC', data.library.filter(fits), (m) => ({ sub: `${data.downloaded[m.id].length} chapter${data.downloaded[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
+  html += recommendedRow(`Recommended ${kind ? kind.noun : 'manga'}`, forYou.manga.filter(fits))
   html += discoverHtml('manga', discover, 'top')
+  if (rows) return html + rows.top + rows.genres + '</div>'
   html += grid('Popular manga', data.trending, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
   html += grid('Popular manhwa', data.popular, (m) => ({ sub: [KIND[m.country] || 'Manga', m.year].filter(Boolean).join(' · ') }))
   html += discoverHtml('manga', discover, 'genres')

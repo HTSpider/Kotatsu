@@ -236,13 +236,13 @@ export async function recommended(kinds) {
 const DISCOVER_TAB = { film: 'movies', anime: 'anime', manga: 'manga' }
 // The page never waits for these: discoverRows gives two empty boxes at once (top and genres) and fills them when the
 // rows arrive (the very first time they're still being worked out, so it asks again every few seconds for a while).
-export function discoverRows(tab) {
+export function discoverRows(tab, kind = null) {
   const id = `discover-${tab}-${Date.now()}`
   const fill = (d) => {
     for (const part of ['top', 'genres']) {
       const box = document.getElementById(`${id}-${part}`)
       if (!box) return false
-      box.outerHTML = discoverHtml(tab, d, part)
+      box.outerHTML = discoverHtml(tab, ofKind(d, kind), part)
     }
     makeCarousels(document.getElementById('page'))
     return true
@@ -253,6 +253,13 @@ export function discoverRows(tab) {
   }).catch(() => {})
   setTimeout(() => ask(15), 0)
   return { boxes: true, id }
+}
+// One kind only (a pill picked): each row keeps that kind, rows left short go, and the genre rows are the kind's own
+// (kindRows), not these.
+const ofKind = (d, kind) => {
+  if (!kind || !d || d.boxes) return d
+  const keep = (rows) => rows.map((row) => ({ ...row, list: row.list.filter(kind.fits) })).filter((row) => row.list.length >= 4)
+  return { ...d, because: keep(d.because || []), extra: [], genres: [] } // (New this year is one of the kind's own rows)
 }
 // part 'top': Because you watched X and New this year (under Recommended); 'genres': the chips and genre rows (lower down).
 export function discoverHtml(tab, d, part) {
@@ -409,7 +416,7 @@ function typePicker(tab, params) {
   return `<label class="type-pick"><span class="sr">Type</span><select data-type-pick aria-label="Type">${list.map((c) => `<option value="${esc(c.to)}" ${c.on ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>`
 }
 // A kind picked (pills or the type picker) and nothing else: a page like the tab's own, with rows of that kind only.
-const onlyKind = (tab, params) => { const k = kindNow(tab, params); return Boolean(k && k[0] !== 'All' && [...params.keys()].every((key) => kindKeys(tab).includes(key))) }
+const onlyKind = (tab, params) => { const k = kindNow(tab, params); return Boolean(k && k[0] !== 'All' && [...params.keys()].every((key) => key === 'list' || kindKeys(tab).includes(key))) }
 const filtersOn = (tab, params) => filtersFor(tab).some((f) => params.get(f.key))
 const webNovelsPicked = (tab, params) => tab === 'manga' && params.get('format') === 'WEBNOVEL'
 function filterBar(tab, params) {
@@ -646,16 +653,55 @@ function kindSlide(kind, m) {
   return { over: 'Popular', title: m.name, background: m.background, score: m.score ? (m.score / 10).toFixed(1) : '', chips: [m.year, ...(m.genres || []).slice(0, 2)].filter(Boolean),
     button: kind === 'anime' ? `<a class="btn primary" href="${href}">${icons.play}Watch</a>` : `<a class="btn primary" href="${href}">${icons.manga}Read</a>` }
 }
-async function kindHome(tab, params) {
-  const k = kindNow(tab, params)
-  const name = k[0]
-  const noun = KIND_NOUN[tab]?.[name] || name.toLowerCase()
-  const want = new URLSearchParams(k[1])
+// Which kind a manga is, for Planning's sections (by country first, so a Korean webtoon is under Manhwa).
+export const mangaKindOf = (m) => (m.type === 'webnovel' || String(m.id).startsWith('wn-') ? 'Web novels' : m.format === 'NOVEL' ? 'Light novels'
+  : m.country === 'KR' ? 'Manhwa' : m.country === 'CN' || m.country === 'TW' ? 'Manhua' : m.strip ? 'Webtoons' : 'Manga')
+// Does a title belong to a pill's kind? (The same as the pill's filters on AniList: Manhwa has Korean webtoons too.)
+function fitsKind(tab, want, m) {
+  if (!m) return false
+  if (tab === 'movies') return want.kind === 'shows' ? m.type === 'series' : m.type === 'movie'
+  if (tab === 'anime') return want.format === 'TV' ? ['TV', 'TV_SHORT'].includes(m.format) : m.format === want.format
+  if (want.format === 'WEBNOVEL') return mangaKindOf(m) === 'Web novels'
+  if (want.format === 'NOVEL') return m.format === 'NOVEL'
+  if (m.format === 'NOVEL' || mangaKindOf(m) === 'Web novels') return false
+  if (want.webtoon) return Boolean(m.strip)
+  return want.country === 'CN' ? ['CN', 'TW'].includes(m.country) : m.country === want.country
+}
+// The kind picked on a tab's page (null for All): its name, the word for it in headings, and which titles fit.
+export function pageKind(tab, params) {
+  const k = KINDS[tab] && kindNow(tab, params)
+  if (!k || k[0] === 'All') return null
+  const want = k[1]
+  return {
+    name: k[0], want, noun: KIND_NOUN[tab]?.[k[0]] || k[0].toLowerCase(), webnovel: want.format === 'WEBNOVEL',
+    fits: (m) => fitsKind(tab, want, m),
+    // The page's own address with more on it (Your list's tabs).
+    hash: (extra) => { const p = new URLSearchParams(want); for (const [a, b] of Object.entries(extra)) p.set(a, b); return `#/${tab}?${p}` },
+  }
+}
+// Continue watching / reading for one kind: anime and manga need AniList's word on what each one is (asked for the ones
+// the page doesn't know yet).
+export async function goingOfKind(tab, kind, going, known = []) {
+  if (!kind) return going
+  if (tab === 'movies') return going.filter((p) => kind.fits(p))
+  if (kind.webnovel) return going.filter((p) => p.type === 'manga-webnovel')
+  if (tab === 'manga' && kind.want.format === 'NOVEL') return going.filter((p) => p.type === 'manga-novel' || (p.type === 'manga' && known.find((m) => m.id === p.anilistId)?.format === 'NOVEL'))
+  const byId = new Map(known.map((m) => [m.id, m]))
+  const ask = [...new Set(going.map((p) => p.anilistId).filter((id) => id && !byId.has(id)))]
+  if (ask.length) {
+    const found = await api(`/api/kinds?${tab}=${ask.join(',')}`).catch(() => null)
+    for (const [id, m] of Object.entries(found?.[tab] || {})) byId.set(Number(id), m)
+  }
+  return going.filter((p) => p.type !== 'manga-novel' && p.type !== 'manga-webnovel' && kind.fits(byId.get(p.anilistId)))
+}
+// A kind's own rows: Popular, Top rated and New at once, then genre rows as you scroll near them. popular: for the banner.
+export async function kindRows(tab, kind) {
+  const grid = (extra) => kind.hash(extra)
   const query = (extra) => Object.entries(extra).map(([a, b]) => `&${a}=${encodeURIComponent(b)}`).join('')
-  const grid = (extra) => { const p = new URLSearchParams(want); for (const [a, b] of Object.entries(extra)) p.set(a, b); return `#/${tab}?${p}` }
-  let kind, rows
-  if (want.get('format') === 'WEBNOVEL') {
-    kind = 'webnovel'
+  const noun = kind.noun
+  let type, rows
+  if (kind.webnovel) {
+    type = 'webnovel'
     const at = (extra) => `/api/webnovels/popular?list=all${query(extra)}`
     rows = [
       [`Popular ${noun}`, at({}), grid({ wsort: 'popular' })],
@@ -664,8 +710,8 @@ async function kindHome(tab, params) {
       ...KIND_GENRES.webnovel.map(([g, label]) => [label, at({ genre: g }), grid({ wgenre: g })]),
     ]
   } else if (tab === 'movies') {
-    kind = want.get('kind') === 'shows' ? 'series' : 'movie'
-    const at = (extra) => `/api/catalog?type=${kind}${query(extra)}`
+    type = kind.want.kind === 'shows' ? 'series' : 'movie'
+    const at = (extra) => `/api/catalog?type=${type}${query(extra)}`
     rows = [
       [`Popular ${noun}`, at({}), ''],
       [`Top rated ${noun}`, at({ sort: 'rating' }), grid({ sort: 'rating' })],
@@ -673,8 +719,8 @@ async function kindHome(tab, params) {
       ...KIND_GENRES.movies.map((g) => [g, at({ genre: g }), grid({ genre: g })]),
     ]
   } else {
-    kind = tab
-    const at = (extra) => `/api/${tab}/browse?search=${query(Object.fromEntries(want))}${query(extra)}`
+    type = tab
+    const at = (extra) => `/api/${tab}/browse?search=${query(kind.want)}${query(extra)}`
     rows = [
       [`Popular ${noun}`, at({ sort: 'TRENDING_DESC' }), grid({ sort: 'TRENDING_DESC' })],
       [`Top rated ${noun}`, at({ sort: 'SCORE_DESC' }), grid({ sort: 'SCORE_DESC' })],
@@ -682,14 +728,22 @@ async function kindHome(tab, params) {
       ...KIND_GENRES[tab].map((g) => [g, at({ genre: g, sort: 'POPULARITY_DESC' }), grid({ genre: g, sort: 'POPULARITY_DESC' })]),
     ]
   }
-  // The first three at once (the banner comes from the first); the rest as you scroll.
   const first = await Promise.all(rows.slice(0, 3).map(([, url]) => api(url).catch(() => [])))
-  const popular = kind === 'movie' || kind === 'series' ? unseen(first[0]) : first[0]
-  const slides = popular.filter((m) => m.background || m.cover).slice(0, 5).map((m) => kindSlide(kind, m))
-  let html = hero(slides.length ? slides : [{ over: ALL_OF[tab] || 'Kotatsu', title: name }]) + `<div class="content">${kindPills(tab, params)}`
-  html += rows.slice(0, 3).map(([title, , more], i) => shelf(esc(title), i === 0 ? popular : first[i], kind, more)).join('')
-  html += rows.slice(3).map(([title, url, more]) => lazyShelf(title, url, kind, more)).join('')
-  if (!first.some((l) => l.length)) html += `<p class="empty">Couldn't load this right now. Try again in a little while.</p>`
+  const popular = type === 'movie' || type === 'series' ? unseen(first[0]) : first[0]
+  const top = rows.slice(0, 3).map(([title, , more], i) => shelf(esc(title), i === 0 ? popular : first[i], type, more)).join('')
+  const genres = rows.slice(3).map(([title, url, more]) => lazyShelf(title, url, type, more)).join('')
+  return { popular, slides: popular.filter((m) => m.background || m.cover).slice(0, 5).map((m) => kindSlide(type, m)), top, genres }
+}
+// The Web novels pill: what you're reading, the ones you've planned, then the novel site's rows.
+async function webNovelHome(params) {
+  const kind = pageKind('manga', params)
+  const [rows, progress, plan] = await Promise.all([kindRows('manga', kind), api('/api/progress').catch(() => []), loadPlanned()])
+  let html = hero(rows.slides.length ? rows.slides : [{ over: 'Manga', title: 'Web novels' }]) + `<div class="content">${kindPills('manga', params)}`
+  html += continueRow(unfinished(progress).filter((p) => p.type === 'manga-webnovel'))
+  const planned = plan.filter((m) => m.type === 'webnovel')
+  if (planned.length) html += `<section class="section"><div class="section-head"><h2>Planning</h2><a class="see-all" href="#/planning?kind=web-novels">See all</a></div><div class="posters">${planned.map((m) => manga.mangaCard(m, { sub: 'Web novel' })).join('')}</div></section>`
+  html += rows.top + rows.genres
+  if (!rows.popular.length) html += `<p class="empty">Couldn't reach the web novel site. Try again in a little while.</p>`
   return html + '</div>'
 }
 // Rows that load when you scroll near them (kindHome's genre rows).
@@ -817,26 +871,32 @@ const pages = {
     return html + '</div>'
   },
 
-  async movies() {
-    const [progress, jobs, movies, shows, found, forYou, plan, discover] = await Promise.all([
+  async movies(params = new URLSearchParams()) {
+    // Movies or Shows picked: the same page with that one only, and its own Popular and genre rows.
+    const kind = pageKind('movies', params)
+    const fits = kind ? kind.fits : () => true
+    const [progress, jobs, movies, shows, found, forYou, plan, discover, rows] = await Promise.all([
       api('/api/progress'), api('/api/jobs'), api('/api/catalog?type=movie'), api('/api/catalog?type=series'), api('/api/local').catch(() => []),
-      recommended(['movies', 'shows']), loadPlanned(), discoverRows('film'),
+      recommended(['movies', 'shows']), loadPlanned(), discoverRows('film', kind), kind ? kindRows('movies', kind) : null,
     ])
-    const going = unfinished(progress).filter((p) => p.type === 'movie' || p.type === 'series')
+    const going = unfinished(progress).filter((p) => (p.type === 'movie' || p.type === 'series') && fits(p))
     // One poster per title you've downloaded, even if several episodes are saved.
     const saved = new Map()
     for (const j of jobs) if (j.mode === 'download' && j.done && (j.kind === 'movie' || j.kind === 'series') && j.meta?.id && !saved.has(j.meta.id)) saved.set(j.meta.id, j.meta)
     for (const m of found) if (!saved.has(m.id)) saved.set(m.id, m)
-    let html = hero([...continueSlides(going), ...popularSlides(movies, shows)].slice(0, 6)) + `<div class="content">${kindPills('movies')}`
+    if (kind) for (const [id, m] of saved) if (m.type && !fits(m)) saved.delete(id)
+    const banner = rows ? rows.slides : popularSlides(movies, shows)
+    let html = hero([...continueSlides(going), ...banner].slice(0, 6)) + `<div class="content">${kindPills('movies', params)}`
     html += continueRow(going)
-    html += planningRow(plan.filter(isScreen))
+    html += planningRow(plan.filter(isScreen).filter(fits))
     if (saved.size) {
       html += `<section class="section"><div class="section-head"><h2>On your PC <span class="count">${saved.size}</span></h2></div>
         <div class="posters">${[...saved.values()].map((m) => posterCard(m, { tag: 'On your PC' })).join('')}</div></section>`
     }
-    html += recommendedRow('Recommended movies', forYou.movies)
-    html += recommendedRow('Recommended shows', forYou.shows)
+    if (!kind || kind.want.kind === 'movies') html += recommendedRow('Recommended movies', forYou.movies)
+    if (!kind || kind.want.kind === 'shows') html += recommendedRow('Recommended shows', forYou.shows)
     html += discoverHtml('film', discover, 'top')
+    if (rows) return html + rows.top + rows.genres + '</div>'
     html += `<section class="section"><div class="section-head"><h2>Popular movies</h2></div><div class="posters">${unseen(movies).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
     html += `<section class="section"><div class="section-head"><h2>Popular shows</h2></div><div class="posters">${unseen(shows).map((m) => posterCard(m, { sub: m.year })).join('')}</div></section>`
     html += discoverHtml('film', discover, 'genres')
@@ -927,25 +987,29 @@ const pages = {
     const at = (m) => (m.list?.updated || 0) * 1000
     const animePlan = (animeHome?.list || []).filter((m) => m.list?.status === 'PLANNING').sort((a, b) => at(b) - at(a))
     const mangaPlan = (mangaHome?.list || []).filter((m) => m.list?.status === 'PLANNING').sort((a, b) => at(b) - at(a))
-    const movies = plan.filter((m) => m.type === 'movie')
-    const shows = plan.filter((m) => m.type === 'series')
-    // Web novels you planned go with the manga (they're on your PC's Planning, not AniList).
-    const mangaAll = [...plan.filter((m) => m.type === 'webnovel'), ...mangaPlan]
-    const kinds = [['all', 'Everything', plan.length + animePlan.length + mangaPlan.length], ['movies', 'Movies', movies.length], ['shows', 'Shows', shows.length],
-      ['anime', 'Anime', animePlan.length], ['manga', 'Manga', mangaAll.length]]
-    const show = kinds.some(([k]) => k === params.get('kind')) ? params.get('kind') : 'all'
-    // Everything: a sliding row for each kind, like the rest of the app. One kind picked: all of it as a grid.
-    const grid = (title, items, card) => (items.length && (show === 'all' || show === title.toLowerCase())
-      ? `<section class="section${show === 'all' ? '' : ' grid-section'}"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${items.map(card).join('')}</div></section>` : '')
-    let html = `<div class="content planning-page"><h1 class="page-title">Planning</h1>
-      <div class="seasons" role="tablist">${kinds.filter(([k, , n]) => n || k === 'all').map(([k, label, n]) => `<a role="tab" aria-selected="${k === show}" class="pill ${k === show ? 'on' : ''}" href="#/planning${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${n}</small></a>`).join('')}</div>`
-    // An × on each card takes it off Planning (anime and manga: off your AniList list too).
+    // One section for each kind you have something planned in: Movies, Shows, Anime, then the Manga tab's kinds
+    // (manga, manhwa, manhua, webtoons, light novels, web novels). Web novels are on your PC's Planning, not AniList.
     const unplan = (card, m, kind) => `<div class="removable">${card}<button class="forget" data-action="unplan" data-kind="${kind}" data-id="${esc(m.id)}" data-name="${esc(m.name)}"${kind === 'screen' ? ` data-item="${planItem(m)}"` : ''}
       aria-label="Remove ${esc(m.name)} from Planning" title="${kind === 'screen' ? 'Remove from Planning' : 'Remove from Planning and your AniList'}">${icons.close}</button></div>`
-    html += grid('Movies', movies, (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen'))
-    html += grid('Shows', shows, (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen'))
-    html += grid('Anime', animePlan, (m) => unplan(anime.animeCard(m, { sub: animeSub(m) }), m, 'anilist'))
-    html += grid('Manga', mangaAll, (m) => (m.type === 'webnovel' ? unplan(manga.mangaCard(m, { sub: 'Web novel' }), m, 'screen') : unplan(manga.mangaCard(m, { sub: mangaSub(m) }), m, 'anilist')))
+    const screenCard = (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen')
+    const mangaPlanCard = (m) => (m.type === 'webnovel' ? unplan(manga.mangaCard(m, { sub: 'Web novel' }), m, 'screen') : unplan(manga.mangaCard(m, { sub: mangaSub(m) }), m, 'anilist'))
+    const allManga = [...plan.filter((m) => m.type === 'webnovel'), ...mangaPlan]
+    const sections = [
+      ['movies', 'Movies', plan.filter((m) => m.type === 'movie'), screenCard],
+      ['shows', 'Shows', plan.filter((m) => m.type === 'series'), screenCard],
+      ['anime', 'Anime', animePlan, (m) => unplan(anime.animeCard(m, { sub: animeSub(m) }), m, 'anilist')],
+      ...['Manga', 'Manhwa', 'Manhua', 'Webtoons', 'Light novels', 'Web novels'].map((name) => [name.toLowerCase().replace(' ', '-'), name, allManga.filter((m) => mangaKindOf(m) === name), mangaPlanCard]),
+    ].filter(([, , items]) => items.length)
+    const show = sections.some(([k]) => k === params.get('kind')) ? params.get('kind') : 'all'
+    const total = plan.length + animePlan.length + mangaPlan.length
+    let html = `<div class="content planning-page"><h1 class="page-title">Planning</h1>
+      <div class="seasons" role="tablist">${[['all', 'Everything', total], ...sections.map(([k, label, items]) => [k, label, items.length])].map(([k, label, n]) => `<a role="tab" aria-selected="${k === show}" class="pill ${k === show ? 'on' : ''}" href="#/planning${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${n}</small></a>`).join('')}</div>`
+    // Everything: a sliding row for each kind, like the rest of the app. One kind picked: all of it as a grid.
+    // An × on each card takes it off Planning (anime and manga: off your AniList list too).
+    for (const [k, title, items, card] of sections) {
+      if (show !== 'all' && show !== k) continue
+      html += `<section class="section${show === 'all' ? '' : ' grid-section'}"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${items.map(card).join('')}</div></section>`
+    }
     if (!plan.length && !animePlan.length && !mangaPlan.length) html += '<p class="empty">Nothing planned yet. The bookmark on a poster, or on a title’s page, adds it here (anime and manga come from your AniList Planning list).</p>'
     return html + '</div>'
   },
@@ -1324,7 +1388,7 @@ async function show() {
   const kept = snap?.at > Date.now() - 600000 ? snap.html : null
   if (kept) { current.slides = snap.slides; current.slide = snap.slide || 0 } // the banner goes on from the same slide
   const cached = kept ?? (searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null)
-  const draw = kept ? async () => kept : kindPage ? () => kindHome(name, params) : searching
+  const draw = kept ? async () => kept : kindPage ? (pageKind(name, params)?.webnovel ? () => webNovelHome(params) : pages[name]) : searching
     ? async () => cached ?? searchPage(name, q, params).then((h) => { if (!extra && !/^(critics|audience)$/.test(params.get('sort') || '')) searchCache.set(hash, { html: h, at: Date.now() }); return h })
     : pages[name] || extra?.page || pages.home
   const keepScroll = (draw === pages.title && current.drawn === pathPart) || Boolean(cached)

@@ -1,5 +1,5 @@
 // The Anime tab and anime pages: your AniList lists, the episodes on your PC, and everything else to stream or download.
-import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills } from './app.js'
+import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills, pageKind, goingOfKind, kindRows } from './app.js'
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
@@ -63,17 +63,21 @@ export function upNextCard(m, disk = {}) {
 }
 
 export async function animePage(params) {
-  const [data, progress, forYou, discover] = await Promise.all([api('/api/anime/home'), api('/api/progress').catch(() => []), recommended(['anime']), discoverRows('anime')])
+  // A pill picked (TV series, Movies...): the same page with that kind only, and its own Popular and genre rows.
+  const kind = pageKind('anime', params)
+  const fits = kind ? kind.fits : () => true
+  const [data, progress, forYou, discover, rows] = await Promise.all([api('/api/anime/home'), api('/api/progress').catch(() => []), recommended(['anime']), discoverRows('anime', kind), kind ? kindRows('anime', kind) : null])
   // What you've watched most recently in Kotatsu (the same row as Home's, anime only).
-  const going = unfinished(progress).filter((p) => p.type === 'anime')
+  const going = await goingOfKind('anime', kind, unfinished(progress).filter((p) => p.type === 'anime'), [...(data.list || []), ...data.library, ...data.trending, ...(data.season || [])])
   const disk = data.onDisk
-  const list = data.list || []
-  const listName = params.get('list') || 'CURRENT'
+  const list = (data.list || []).filter(fits)
+  // Your list opens on Reading / Watching, or the first tab with something in it (a kind may have nothing there).
+  const listName = params.get('list') || (list.some((m) => m.list.status === 'CURRENT' || m.list.status === 'REPEATING') ? 'CURRENT' : list[0]?.list.status || 'CURRENT')
   // Shows you're watching where the next episode is out.
   const upNext = waiting(list, data.hiddenNext, progress).filter((m) => !going.some((p) => p.id === `al${m.id}`))
   // Opening the Anime tab counts as seeing the new-episode dot.
   api('/api/news/seen', {}).then(() => { const dot = document.getElementById('anime-dot'); if (dot) dot.hidden = true }).catch(() => {})
-  const slides = (upNext.length ? upNext : data.trending).filter((m) => m.background).slice(0, 5).map((m) => (upNext.length
+  const slides = (upNext.length ? upNext : rows ? rows.popular : data.trending).filter((m) => m.background).slice(0, 5).map((m) => (upNext.length
     ? {
         over: 'Continue watching', title: m.name, background: m.background,
         chips: [`Episode ${m.list.progress + 1}`, m.episodes ? `${m.list.progress} of ${m.episodes} watched` : `${m.list.progress} watched`],
@@ -85,7 +89,7 @@ export async function animePage(params) {
         button: `<a class="btn primary" href="#/anime/${m.id}">${icons.play}Watch</a>`,
       }))
   let html = hero(slides.length ? slides : [{ over: 'Anime', title: 'Anime' }])
-  html += `<div class="content">${kindPills('anime')}`
+  html += `<div class="content">${kindPills('anime', params)}`
   if (!data.account.loggedIn) {
     html += `<div class="setting"><div class="label"><b>Log in with AniList to see your lists and keep your progress in sync</b></div>
       <a class="btn small primary" href="#/settings">Log in</a></div>`
@@ -101,13 +105,14 @@ export async function animePage(params) {
     const counts = Object.fromEntries(TABS.map(([s]) => [s, list.filter((m) => tabOf(m.list.status) === s).length]))
     const shown = list.filter((m) => tabOf(m.list.status) === tabNow)
     html += `<section class="section list-section"><div class="section-head"><h2>Your list</h2></div>
-      <div class="seasons" role="tablist">${TABS.filter(([s]) => counts[s] || s === 'CURRENT').map(([s, label]) => `<a role="tab" aria-selected="${s === tabNow}" class="pill ${s === tabNow ? 'on' : ''}" href="#/anime?list=${s}">${label} <small>${counts[s]}</small></a>`).join('')}</div>
+      <div class="seasons" role="tablist">${TABS.filter(([s]) => counts[s] || s === 'CURRENT').map(([s, label]) => `<a role="tab" aria-selected="${s === tabNow}" class="pill ${s === tabNow ? 'on' : ''}" href="${kind ? kind.hash({ list: s }) : `#/anime?list=${s}`}">${label} <small>${counts[s]}</small></a>`).join('')}</div>
       ${shown.length ? `<div class="posters">${shown.map((m) => animeCard(m, { sub: progressText(m), pct: m.episodes ? m.list.progress / m.episodes : 0, saved: Boolean(disk[m.id]) })).join('')}</div>` : '<p class="empty">Nothing here.</p>'}
     </section>`
   }
-  html += grid('On your PC', data.library, (m) => ({ sub: `${disk[m.id].length} episode${disk[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
-  html += recommendedRow('Recommended anime', forYou.anime)
+  html += grid('On your PC', data.library.filter(fits), (m) => ({ sub: `${disk[m.id].length} episode${disk[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
+  html += recommendedRow(`Recommended ${kind ? kind.noun : 'anime'}`, forYou.anime.filter(fits))
   html += discoverHtml('anime', discover, 'top')
+  if (rows) return html + rows.top + rows.genres + '</div>'
   // This season's shows, then everything else popular this week: one show is never in both rows (side by side they
   // looked like the same row twice).
   const inSeason = new Set((data.season || []).map((m) => m.id))
