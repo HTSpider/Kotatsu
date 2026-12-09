@@ -319,7 +319,7 @@ const ANILIST_SORT = [['POPULARITY_DESC', 'Most popular'], ['SCORE_DESC', 'Top r
 const SCREEN_SORT = [['rating', 'Top rated (IMDb)'], ['critics', 'Critics (Rotten Tomatoes)'], ['audience', 'Audience (Rotten Tomatoes)'], ['newest', 'Newest'], ['oldest', 'Oldest']]
 const FILTERS = {
   home: [
-    { key: 'kind', label: 'Everything', options: [['anime', 'Anime'], ['manga', 'Manga'], ['movies', 'Movies'], ['shows', 'Shows']] },
+    { key: 'kind', hidden: true, options: [['anime', 'Anime'], ['manga', 'Manga'], ['movies', 'Movies'], ['shows', 'Shows']] }, // the type picker in the search box
     { key: 'genre', label: 'Genre', options: SHARED_GENRES },
     { key: 'year', label: 'Year', options: YEARS },
     { key: 'sort', label: 'Order', options: SCREEN_SORT },
@@ -377,16 +377,39 @@ const kindKeys = (tab) => [...new Set((KINDS[tab] || []).flatMap(([, want]) => O
 const kindNow = (tab, params) => (KINDS[tab] || []).find(([, want]) => kindKeys(tab).every((k) => (params.get(k) || '') === (want[k] || '')))
 // The name of the kind picked, for the heading over the results (fallback when it's everything or something else).
 export const kindName = (tab, params, fallback) => { const k = kindNow(tab, params); return k && k[0] !== 'All' ? k[0] : fallback }
+// The address for one kind on a tab: the other filters stay, except the ones that don't apply to it (web novels have
+// their own filters, w...). keepWords: the words typed stay too.
+function kindHash(tab, params, kind, keepWords = true) {
+  const keys = kindKeys(tab), novels = kind[1].format === 'WEBNOVEL'
+  const p = new URLSearchParams()
+  for (const [k, v] of params) if (!keys.includes(k) && (keepWords || k !== 'q') && (k === 'q' || /^w[a-z]/.test(k) === novels)) p.set(k, v)
+  for (const [k, v] of Object.entries(kind[1])) p.set(k, v)
+  return `#/${tab}${p.toString() ? `?${p}` : ''}`
+}
 export function kindPills(tab, params = new URLSearchParams()) {
   if (!KINDS[tab]) return ''
-  const keys = kindKeys(tab), on = kindNow(tab, params)
-  return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS[tab].map((kind) => {
-    const p = new URLSearchParams()
-    for (const [k, v] of params) if (!keys.includes(k)) p.set(k, v)
-    for (const [k, v] of Object.entries(kind[1])) p.set(k, v)
-    return `<a role="tab" class="pill ${kind === on ? 'on' : ''}" aria-selected="${kind === on}" href="#/${tab}${p.toString() ? `?${p}` : ''}">${kind[0]}</a>`
-  }).join('')}</div>`
+  const on = kindNow(tab, params)
+  return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS[tab].map((kind) =>
+    `<a role="tab" class="pill ${kind === on ? 'on' : ''}" aria-selected="${kind === on}" href="${kindHash(tab, params, kind, false)}">${kind[0]}</a>`).join('')}</div>`
 }
+// The type picker at the start of the search box: the tab's own kinds (the same as the pills); on Home, every kind,
+// each taking you to its own tab (with the words typed).
+const ALL_OF = { anime: 'All anime', manga: 'All manga', movies: 'Movies & shows' }
+const HOME_TYPES = [['Everything', 'home', {}], ['Anime', 'anime', {}], ['Movies', 'movies', { kind: 'movies' }], ['Shows', 'movies', { kind: 'shows' }],
+  ...KINDS.manga.filter(([name]) => name !== 'All').map(([name, want]) => [name, 'manga', want])]
+function typeChoices(tab, params) {
+  if (tab === 'home') return HOME_TYPES.map(([label, to, want]) => ({ label, to: `#/${to}${Object.keys(want).length ? `?${new URLSearchParams(want)}` : ''}`, on: to === 'home' }))
+  if (!KINDS[tab]) return null
+  const on = kindNow(tab, params)
+  return KINDS[tab].map((kind) => ({ label: kind[0] === 'All' ? ALL_OF[tab] : kind[0], to: kindHash(tab, params, kind, false), on: kind === on }))
+}
+function typePicker(tab, params) {
+  const list = typeChoices(tab, params)
+  if (!list) return ''
+  return `<label class="type-pick"><span class="sr">Type</span><select data-type-pick aria-label="Type">${list.map((c) => `<option value="${esc(c.to)}" ${c.on ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>`
+}
+// A kind picked (pills or the type picker) and nothing else: a page like the tab's own, with rows of that kind only.
+const onlyKind = (tab, params) => { const k = kindNow(tab, params); return Boolean(k && k[0] !== 'All' && [...params.keys()].every((key) => kindKeys(tab).includes(key))) }
 const filtersOn = (tab, params) => filtersFor(tab).some((f) => params.get(f.key))
 const webNovelsPicked = (tab, params) => tab === 'manga' && params.get('format') === 'WEBNOVEL'
 function filterBar(tab, params) {
@@ -421,8 +444,13 @@ function filterValues(tab) {
 }
 const typedWords = (tab) => document.querySelector(`form[data-form="search"][data-tab="${tab}"] input`)?.value.trim() || ''
 
-const searchBox = (tab, q = '', params = new URLSearchParams()) => `<form class="search top-search" data-form="search" data-tab="${tab}" role="search">${icons.search}
-  <input name="q" aria-label="${searchText(tab)}" placeholder="${searchText(tab)}" value="${esc(q)}" autocomplete="off" spellcheck="false"></form>${filterBar(tab, params)}`
+const searchBox = (tab, q = '', params = new URLSearchParams()) => {
+  const picker = typePicker(tab, params)
+  const k = KINDS[tab] && kindNow(tab, params)
+  const words = k && k[0] !== 'All' ? `Search ${KIND_NOUN[tab]?.[k[0]] || k[0].toLowerCase()}` : searchText(tab)
+  return `<form class="search top-search ${picker ? 'typed' : ''}" data-form="search" data-tab="${tab}" role="search">${picker}${icons.search}
+  <input name="q" aria-label="${words}" placeholder="${words}" value="${esc(q)}" autocomplete="off" spellcheck="false"></form>${filterBar(tab, params)}`
+}
 
 // One search result's card, by kind (also for the ones loaded later as you scroll).
 const animeSub = (m) => [m.year, m.format === 'MOVIE' || !m.episodes ? '' : `${m.episodes} episode${m.episodes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
@@ -590,6 +618,101 @@ async function webNovelResults(q, params) {
   return `<div class="content search-results">${kindPills('manga', params)}<section class="section grid-section" data-kind="webnovel"${q ? '' : ` data-more="${POPULAR}" data-page="1"`}>
     <div class="section-head"><h2>${q ? 'Web novels' : picked ? 'Web novels' : 'Popular web novels'}</h2></div><div class="posters">${list.map((m) => resultCard('webnovel', m)).join('')}</div>
     ${q ? '' : '<div class="more-sentinel"><div class="spinner"></div></div>'}</section></div>`
+}
+
+// ----- One kind's own page (Manhwa, Light novels, TV series, Shows...) -----
+// Picked with the pills or the type picker: the same layout as the tab's main page (banner, then rows), of that kind
+// only. The first rows come at once; the genre rows are asked for as you scroll near them (AniList only allows so many
+// questions a minute). Every row has See all: the grid of that kind with the row's genre or order.
+const KIND_NOUN = {
+  anime: { 'TV series': 'anime series', Movies: 'anime movies', OVAs: 'OVAs', 'Web series': 'web series', Specials: 'specials' },
+  movies: { Movies: 'movies', Shows: 'shows' },
+}
+const KIND_GENRES = {
+  anime: ['Action', 'Romance', 'Comedy', 'Fantasy', 'Drama', 'Adventure', 'Slice of Life', 'Mystery', 'Sci-Fi', 'Psychological', 'Supernatural', 'Horror', 'Sports'],
+  manga: ['Action', 'Romance', 'Fantasy', 'Comedy', 'Drama', 'Adventure', 'Slice of Life', 'Mystery', 'Psychological', 'Supernatural', 'Sci-Fi', 'Horror'],
+  movies: ['Action', 'Comedy', 'Drama', 'Thriller', 'Romance', 'Sci-Fi', 'Horror', 'Crime', 'Adventure', 'Fantasy', 'Mystery', 'Animation', 'Family', 'Documentary'],
+  webnovel: [['fantasy', 'Fantasy'], ['xianxia', 'Xianxia'], ['xuanhuan', 'Xuanhuan'], ['martial-arts', 'Martial arts'], ['romance', 'Romance'], ['action', 'Action'], ['adventure', 'Adventure'],
+    ['isekai', 'Isekai'], ['game', 'Game'], ['harem', 'Harem'], ['sci-fi', 'Sci-fi'], ['urban-life', 'Urban life'], ['historical', 'Historical'], ['mystery', 'Mystery'], ['horror', 'Horror']],
+}
+const shelf = (title, items, kind, more) => (items.length
+  ? `<section class="section"><div class="section-head"><h2>${title}</h2>${more ? `<a class="see-all" href="${esc(more)}">See all</a>` : ''}</div><div class="posters">${items.slice(0, 24).map((m) => resultCard(kind, m)).join('')}</div></section>` : '')
+const lazyShelf = (title, url, kind, more) => `<section class="section lazy-row" data-url="${esc(url)}" data-kind="${kind}" data-title="${esc(title)}" data-more="${esc(more)}"><div class="section-head"><h2>${esc(title)}</h2></div>
+  <div class="posters">${'<div class="skeleton skeleton-poster"></div>'.repeat(7)}</div></section>`
+function kindSlide(kind, m) {
+  if (kind === 'webnovel') return { over: 'Popular', title: m.title, background: m.cover, chips: [m.chapters ? `${m.chapters} chapters` : '', m.status].filter(Boolean), button: `<a class="btn primary" href="#/manga/wn-${esc(m.id)}">${icons.manga}Read</a>` }
+  if (kind === 'movie' || kind === 'series') return { over: 'Popular', title: m.name, background: m.background, logo: m.logo, score: m.rating, chips: [m.year, ...(m.genres || []).slice(0, 2)].filter(Boolean), blurb: m.description, button: `<a class="btn primary" href="#/title/${m.type}/${m.id}">${icons.play}Watch</a>` }
+  const href = `#/${kind}/${m.id}`
+  return { over: 'Popular', title: m.name, background: m.background, score: m.score ? (m.score / 10).toFixed(1) : '', chips: [m.year, ...(m.genres || []).slice(0, 2)].filter(Boolean),
+    button: kind === 'anime' ? `<a class="btn primary" href="${href}">${icons.play}Watch</a>` : `<a class="btn primary" href="${href}">${icons.manga}Read</a>` }
+}
+async function kindHome(tab, params) {
+  const k = kindNow(tab, params)
+  const name = k[0]
+  const noun = KIND_NOUN[tab]?.[name] || name.toLowerCase()
+  const want = new URLSearchParams(k[1])
+  const query = (extra) => Object.entries(extra).map(([a, b]) => `&${a}=${encodeURIComponent(b)}`).join('')
+  const grid = (extra) => { const p = new URLSearchParams(want); for (const [a, b] of Object.entries(extra)) p.set(a, b); return `#/${tab}?${p}` }
+  let kind, rows
+  if (want.get('format') === 'WEBNOVEL') {
+    kind = 'webnovel'
+    const at = (extra) => `/api/webnovels/popular?list=all${query(extra)}`
+    rows = [
+      [`Popular ${noun}`, at({}), grid({ wsort: 'popular' })],
+      ['Recently updated', at({ sort: 'updated' }), grid({ wsort: 'updated' })],
+      ['Completed', at({ status: 'Completed' }), grid({ wstatus: 'Completed' })],
+      ...KIND_GENRES.webnovel.map(([g, label]) => [label, at({ genre: g }), grid({ wgenre: g })]),
+    ]
+  } else if (tab === 'movies') {
+    kind = want.get('kind') === 'shows' ? 'series' : 'movie'
+    const at = (extra) => `/api/catalog?type=${kind}${query(extra)}`
+    rows = [
+      [`Popular ${noun}`, at({}), ''],
+      [`Top rated ${noun}`, at({ sort: 'rating' }), grid({ sort: 'rating' })],
+      [`New ${noun}`, at({ year: THIS_YEAR }), grid({ year: THIS_YEAR })],
+      ...KIND_GENRES.movies.map((g) => [g, at({ genre: g }), grid({ genre: g })]),
+    ]
+  } else {
+    kind = tab
+    const at = (extra) => `/api/${tab}/browse?search=${query(Object.fromEntries(want))}${query(extra)}`
+    rows = [
+      [`Popular ${noun}`, at({ sort: 'TRENDING_DESC' }), grid({ sort: 'TRENDING_DESC' })],
+      [`Top rated ${noun}`, at({ sort: 'SCORE_DESC' }), grid({ sort: 'SCORE_DESC' })],
+      [`New ${noun}`, at({ year: THIS_YEAR, sort: 'POPULARITY_DESC' }), grid({ year: THIS_YEAR, sort: 'POPULARITY_DESC' })],
+      ...KIND_GENRES[tab].map((g) => [g, at({ genre: g, sort: 'POPULARITY_DESC' }), grid({ genre: g, sort: 'POPULARITY_DESC' })]),
+    ]
+  }
+  // The first three at once (the banner comes from the first); the rest as you scroll.
+  const first = await Promise.all(rows.slice(0, 3).map(([, url]) => api(url).catch(() => [])))
+  const popular = kind === 'movie' || kind === 'series' ? unseen(first[0]) : first[0]
+  const slides = popular.filter((m) => m.background || m.cover).slice(0, 5).map((m) => kindSlide(kind, m))
+  let html = hero(slides.length ? slides : [{ over: ALL_OF[tab] || 'Kotatsu', title: name }]) + `<div class="content">${kindPills(tab, params)}`
+  html += rows.slice(0, 3).map(([title, , more], i) => shelf(esc(title), i === 0 ? popular : first[i], kind, more)).join('')
+  html += rows.slice(3).map(([title, url, more]) => lazyShelf(title, url, kind, more)).join('')
+  if (!first.some((l) => l.length)) html += `<p class="empty">Couldn't load this right now. Try again in a little while.</p>`
+  return html + '</div>'
+}
+// Rows that load when you scroll near them (kindHome's genre rows).
+function lazyRows() {
+  const rows = [...page.querySelectorAll('.lazy-row')]
+  if (!rows.length) return
+  const ticket = current.ticket
+  const observer = new IntersectionObserver((seen) => {
+    for (const { isIntersecting, target: row } of seen) {
+      if (!isIntersecting) continue
+      observer.unobserve(row)
+      api(row.dataset.url).catch(() => []).then((list) => {
+        if (ticket !== current.ticket || !row.isConnected) return
+        const box = document.createElement('div')
+        box.innerHTML = shelf(esc(row.dataset.title), list, row.dataset.kind, row.dataset.more)
+        const fresh = box.firstElementChild
+        if (!fresh) return row.remove()
+        row.replaceWith(fresh)
+        makeCarousels(fresh.parentElement)
+      })
+    }
+  }, { root: page, rootMargin: '0px 0px 700px 0px' })
+  for (const row of rows) observer.observe(row)
 }
 
 // ----- Pages -----
@@ -1191,16 +1314,17 @@ async function show() {
   const q = (params.get('q') || '').trim()
   const extra = extraTabs[name]
   const searchable = searchText(name) && !rest[0] ? name : null
-  const searching = searchable && (q || filtersOn(name, params))
+  const kindPage = searchable && !q && onlyKind(name, params)
+  const searching = searchable && !kindPage && (q || filtersOn(name, params))
   if (searching) lastSearch[name] = hash
   else if (searchable) delete lastSearch[name]
-  current.snapshot = !searching && !rest[0] && SNAPSHOT_TABS.has(name) ? name : null
+  current.snapshot = !searching && !kindPage && !rest[0] && SNAPSHOT_TABS.has(name) ? name : null
   const redraw = returning && !leaving // the same page drawn again: never from a kept copy
   const snap = current.snapshot && !redraw && (returning ? snapshots.get(step) : !BACK_ONLY.has(name) && tabSnapshots.get(name))
   const kept = snap?.at > Date.now() - 600000 ? snap.html : null
   if (kept) { current.slides = snap.slides; current.slide = snap.slide || 0 } // the banner goes on from the same slide
   const cached = kept ?? (searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null)
-  const draw = kept ? async () => kept : searching
+  const draw = kept ? async () => kept : kindPage ? () => kindHome(name, params) : searching
     ? async () => cached ?? searchPage(name, q, params).then((h) => { if (!extra && !/^(critics|audience)$/.test(params.get('sort') || '')) searchCache.set(hash, { html: h, at: Date.now() }); return h })
     : pages[name] || extra?.page || pages.home
   const keepScroll = (draw === pages.title && current.drawn === pathPart) || Boolean(cached)
@@ -1234,6 +1358,7 @@ async function show() {
   current.drawnTicket = ticket
   dropNoSources(ticket)
   moreResults()
+  lazyRows()
   makeCarousels(page)
   anime.markFillerCards()
   const back = (returning && steps.get(step)) || (kept && snap.spot) || (searching && visits.get(hash))
@@ -1960,6 +2085,12 @@ document.addEventListener('submit', (event) => {
 })
 // Picking a filter lists what fits straight away (with the words typed, if any).
 document.addEventListener('change', (event) => {
+  const pick = event.target.closest('[data-type-pick]')
+  if (pick) {
+    const words = typedWords(pick.closest('form').dataset.tab)
+    location.hash = words ? `${pick.value}${pick.value.includes('?') ? '&' : '?'}q=${encodeURIComponent(words)}` : pick.value
+    return
+  }
   const select = event.target.closest('.filter-bar select')
   if (!select) return
   const tab = select.closest('.filter-bar').dataset.tab

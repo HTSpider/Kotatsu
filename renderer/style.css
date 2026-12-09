@@ -62,7 +62,7 @@ html.phone body::after { display: none; }
 .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 0%, rgba(12,12,14,0.55) 45%, rgba(12,12,14,0.1) 100%); }
 .hero-text { position: relative; z-index: 1; width: 100%; padding: 0 24px 16px; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
 .hero-text .over { font-size: 27px; font-weight: 700; color: #DADADF; }
-.hero-text h1 { font-size: 44px; font-weight: 800; letter-spacing: -0.01em; }
+.hero-text h1 { font-size: 44px; font-weight: 800; letter-spacing: -0.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } /* a very long name stays clear of the search box */
 .hero-logo { max-height: 110px; max-width: min(480px, 70%); object-fit: contain; object-position: left bottom; margin-top: 6px; }
 
 /* Wide "carry on" cards under the banner */
@@ -233,7 +233,7 @@ html.phone body::after { display: none; }
 .content { position: relative; z-index: 2; } /* above the banner's fade, so the title page poster shows whole */
 
 /* Banner: slides crossfade with a slow drift on the art */
-.hero { overflow: hidden; background: #141218; }
+.hero { overflow: hidden; background: #141218; touch-action: pan-y; } /* sideways swipes are the banner's own (a phone would otherwise take them and cancel the swipe) */
 .hero .slide { position: absolute; inset: 0; background: center 20% / cover no-repeat; opacity: 0; transition: opacity 1.1s ease; }
 .hero .slide.on { opacity: 1; animation: drift 16s ease-out both; }
 @keyframes drift { from { transform: scale(1.08); } to { transform: scale(1); } }
@@ -335,7 +335,7 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 /* ===== Sources panel (like Stremio's) ===== */
 .drawer-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); backdrop-filter: blur(2px); animation: fade .2s ease-out; }
 @keyframes fade { from { opacity: 0; } }
-.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; width: min(560px, 100vw); display: flex; flex-direction: column; background: rgba(16,16,20,.96); backdrop-filter: blur(24px); border-left: 1px solid rgba(255,255,255,.06); box-shadow: -20px 0 60px rgba(0,0,0,.5); animation: slide-in .25s cubic-bezier(.2,.8,.2,1); }
+.drawer { touch-action: pan-y; position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; width: min(560px, 100vw); display: flex; flex-direction: column; background: rgba(16,16,20,.96); backdrop-filter: blur(24px); border-left: 1px solid rgba(255,255,255,.06); box-shadow: -20px 0 60px rgba(0,0,0,.5); animation: slide-in .25s cubic-bezier(.2,.8,.2,1); }
 @keyframes slide-in { from { transform: translateX(40px); opacity: 0; } }
 .drawer-head { position: relative; padding: 48px 22px 18px; display: flex; gap: 16px; align-items: flex-end; background: center 25% / cover no-repeat; }
 .drawer-head::before { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgba(16,16,20,1), rgba(16,16,20,.55)); }
@@ -518,6 +518,18 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .top-search input { font-size: 14.5px; }
 .top-search input::placeholder { color: #8E8E98; }
 .top-search svg { width: 17px; height: 17px; color: #8E8E98; }
+/* The type picker at the start of the box (manga, manhwa, light novels...): a quiet chip, part of the box. */
+.top-search.typed { width: min(580px, calc(100% - 48px)); padding-left: 5px; }
+.top-search.typed ~ .filter-bar { left: calc(24px + min(580px, 100% - 48px) + 10px); }
+.type-pick { position: relative; display: inline-flex; flex: none; }
+.type-pick .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.type-pick select { appearance: none; -webkit-appearance: none; height: 32px; padding: 0 28px 0 13px; border: 0; border-radius: 16px; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; letter-spacing: .005em; cursor: pointer; field-sizing: content;
+  background: rgba(255,255,255,.075) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23C9C9D1' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center / 11px;
+  transition: background-color .15s; }
+.type-pick select:hover { background-color: rgba(255,255,255,.13); }
+.type-pick select:active { background-color: rgba(255,255,255,.17); }
+.type-pick select:focus-visible { outline: 2px solid var(--purple-bright); outline-offset: 1px; }
+.type-pick select option { background: #18181D; color: var(--text); }
 .search-results { padding-top: 116px; }
 .top-search ~ .content:not(.hero ~ .content) { padding-top: 116px; } /* no banner (e.g. it failed to load): keep the first row below the search box */
 .top-search ~ .hero:not(.short) { height: 440px; } /* room for the search box above the banner text */
@@ -832,6 +844,7 @@ html.phone .reader-bottom .page-slider { display: none; }
 .cast-buttons .pbtn { min-width: 64px; height: 56px; font-size: 17px; background: rgba(255,255,255,.1); }
 .cast-buttons .pbtn.big { min-width: 120px; background: var(--purple); }
 html.phone .top-search { top: 12px; left: 14px; width: calc(100% - 28px); }
+html.phone .top-search.typed { width: calc(100% - 28px); padding-left: 5px; }
 html.phone .filter-bar { top: 68px; left: 14px; right: 0; padding-right: 14px; flex-wrap: nowrap; overflow-x: auto; }
 html.phone .filter-bar > * { flex: none; }
 html.phone .search-results { padding-top: 124px; }
