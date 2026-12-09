@@ -124,6 +124,7 @@ export async function mangaTitle(params, [id]) {
   html += `<div class="buttons">
     ${next ? `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-lang="${m.lang}" data-chapter="${next.number}">${icons.manga}${!read ? 'Read' : next.number > read ? `Read chapter ${next.number}` : 'Read from the start'}</button>` : ''}
     ${chapters.length || m.volumesMode ? `<button class="btn" data-action="manga-download-panel">${icons.download}Download</button>` : ''}
+    ${m.loggedIn && (!m.list || m.list.status === 'PLANNING') ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${m.list?.status === 'PLANNING'}" title="Saved to your AniList Planning list">${icons.plan}<span>${m.list?.status === 'PLANNING' ? 'In Planning' : 'Add to Planning'}</span></button>` : ''}
     ${m.loggedIn && m.list ? `<span class="list-count">${(LISTS.find(([s]) => s === m.list.status) || [, ''])[1]}${m.list.status ? ' · ' : ''}${read}${m.chapters ? ` of ${m.chapters}` : ''} read</span>` : ''}
     <label class="list-status"><span>Source</span><select data-change="manga-source" aria-label="Source">
       ${m.sources.map((s) => `<option value="${s.key}" ${m.source?.source === s.key ? 'selected' : ''}>${s.name}</option>`).join('')}

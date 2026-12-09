@@ -1,16 +1,16 @@
-// Planning: movies and shows you want to watch later (the bookmark on a poster or a title page). Shown on Home and
+// Planning: movies, shows and web novels you want to watch later (the bookmark on a poster or a title page). Shown on Home and
 // Film & TV until you start one (then it's in Continue watching) or mark it seen. Goes to your other device through
 // the cloud mailbox, newest change wins; taking one off is remembered so the other device takes it off too.
 import { loadFile, saveFile } from './store.js'
 
 const FILE = 'planning.json'
-const ID = /^tt\d+$/
+const ID = /^(tt\d+|wn-[a-z0-9-]{1,100})$/
 // id -> { on, at, item: { id, type, name, poster, background, logo, year } }
 const data = loadFile(FILE, {})
 const save = () => saveFile(FILE, data)
 
 const clean = (m) => ({
-  id: String(m.id), type: m.type === 'series' ? 'series' : 'movie', name: String(m.name || '').slice(0, 300),
+  id: String(m.id), type: String(m.id).startsWith('wn-') ? 'webnovel' : m.type === 'series' ? 'series' : 'movie', name: String(m.name || '').slice(0, 300),
   poster: m.poster || '', background: m.background || '', logo: m.logo || '', year: m.year ? String(m.year).slice(0, 12) : '',
 })
 

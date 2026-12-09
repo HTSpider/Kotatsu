@@ -1,5 +1,5 @@
 // Light novels on the Manga tab: EPUB volumes from Nyaa (server/novels.js), their chapters, and the text reader.
-import { api, esc, toast, bg, current, hero } from './app.js'
+import { api, esc, toast, bg, current, hero, planBig } from './app.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 
@@ -68,6 +68,7 @@ export async function webNovelPage(slug) {
   </div>
   <div class="buttons">
     <button class="btn primary" data-action="webnovel-read" data-slug="${esc(slug)}" data-n="${go.n}" data-pct="${go.pct}">${icons.manga}${at ? `Continue · Chapter ${go.n}` : 'Read'}</button>
+    ${at ? '' : planBig({ id: `wn-${slug}`, type: 'webnovel', name: b.title, poster: b.cover, background: b.cover })}
     ${at && go.pct ? `<span class="list-count">${go.pct}% read</span>` : ''}
   </div>
   <section class="section"><div class="section-head"><h2>Chapters <span class="count">${b.count}</span></h2><span class="muted">New chapters show up here as the site adds them</span></div>

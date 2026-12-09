@@ -100,7 +100,7 @@ const isScreen = (item) => item.type === 'movie' || item.type === 'series'
 const planLabel = (on) => (on ? 'Remove from Planning' : 'Add to Planning')
 const planItem = (m) => esc(JSON.stringify({ id: m.id, type: m.type, name: m.name, poster: m.poster, background: m.background, logo: m.logo, year: m.year }))
 const planButton = (item) => (isScreen(item) && !item.seen ? `<button class="plan-toggle" data-action="plan" data-id="${esc(item.id)}" data-item="${planItem(item)}" aria-pressed="${planned.has(item.id)}" aria-label="${planLabel(planned.has(item.id))}: ${esc(item.name)}" title="${planLabel(planned.has(item.id))}">${icons.plan}</button>` : '')
-const planBig = (m) => `<button class="btn plan-btn" data-action="plan" data-id="${esc(m.id)}" data-item="${planItem(m)}" aria-pressed="${planned.has(m.id)}" title="${planLabel(planned.has(m.id))}">${icons.plan}<span>${planned.has(m.id) ? 'In Planning' : 'Add to Planning'}</span></button>`
+export const planBig = (m) => `<button class="btn plan-btn" data-action="plan" data-id="${esc(m.id)}" data-item="${planItem(m)}" aria-pressed="${planned.has(m.id)}" title="${planLabel(planned.has(m.id))}">${icons.plan}<span>${planned.has(m.id) ? 'In Planning' : 'Add to Planning'}</span></button>`
 
 // Any card with the eye around it (movies and shows everywhere; anime and manga in Recommended).
 const seenCard = (item, card) => `<div class="removable seenable${item.seen ? ' is-seen' : ''}${planned.has(item.id) ? ' is-planned' : ''}">${card}${seenButton(item)}${planButton(item)}</div>`
@@ -111,7 +111,7 @@ const planningRow = (items) => (items.length ? `<section class="section planning
 
 function posterCard(item, { tag, sub, pct, removable, plain } = {}) {
   const href = item.type === 'anime' ? `#/anime/${item.anilistId || String(item.id).replace(/^al/, '')}`
-    : item.type === 'manga' ? `#/manga/${item.anilistId || String(item.id).replace(/^mg/, '')}` : `#/title/${item.type}/${item.id}`
+    : item.type === 'manga' ? `#/manga/${item.anilistId || String(item.id).replace(/^mg/, '')}` : item.type === 'webnovel' ? `#/manga/${item.id}` : `#/title/${item.type}/${item.id}`
   if (removable) return `<div class="removable">${posterCard(item, { tag, sub, pct })}${forgetButton(item)}</div>`
   if ((item.type === 'movie' || item.type === 'series') && !plain) return seenCard(item, posterCard(item, { tag, sub, pct, plain: true }))
   return `<a class="poster" href="${href}">
@@ -347,6 +347,15 @@ const FILTERS = {
     { key: 'tag', label: 'Theme', options: ANIME_TAGS },
     { key: 'minScore', label: 'Score', options: MIN_SCORE },
     { key: 'sort', label: 'Order', options: ANILIST_SORT },
+    // The Web novels pill's own filters (the novel site's genres and lists; AniList's above don't apply to it).
+    { key: 'wgenre', label: 'Genre', webnovel: true, options: [['action', 'Action'], ['adventure', 'Adventure'], ['comedy', 'Comedy'], ['drama', 'Drama'], ['eastern-fantasy', 'Eastern fantasy'], ['fantasy', 'Fantasy'],
+      ['fantasy-romance', 'Fantasy romance'], ['game', 'Game'], ['harem', 'Harem'], ['historical', 'Historical'], ['horror', 'Horror'], ['isekai', 'Isekai'], ['josei', 'Josei'], ['magic', 'Magic'],
+      ['martial-arts', 'Martial arts'], ['mecha', 'Mecha'], ['military', 'Military'], ['mystery', 'Mystery'], ['psychological', 'Psychological'], ['romance', 'Romance'], ['school-life', 'School life'],
+      ['sci-fi', 'Sci-fi'], ['seinen', 'Seinen'], ['shoujo', 'Shoujo'], ['shounen', 'Shounen'], ['slice-of-life', 'Slice of life'], ['sports', 'Sports'], ['supernatural', 'Supernatural'],
+      ['suspense_thriller', 'Thriller'], ['travel_through_time', 'Time travel'], ['tragedy', 'Tragedy'], ['urban-life', 'Urban life'], ['video-games', 'Video games'], ['virtual-reality', 'Virtual reality'],
+      ['wuxia', 'Wuxia'], ['xianxia', 'Xianxia'], ['xuanhuan', 'Xuanhuan']] },
+    { key: 'wstatus', label: 'Status', webnovel: true, options: [['Ongoing', 'Ongoing'], ['Completed', 'Completed']] },
+    { key: 'wsort', label: 'Order', webnovel: true, options: [['popular', 'Most read'], ['updated', 'Recently updated'], ['newest', 'Newest']] },
   ],
   movies: [
     { key: 'kind', hidden: true }, // picked with the pills under the banner (movies or shows)
@@ -381,9 +390,10 @@ export function kindPills(tab, params = new URLSearchParams()) {
 const filtersOn = (tab, params) => filtersFor(tab).some((f) => params.get(f.key))
 const webNovelsPicked = (tab, params) => tab === 'manga' && params.get('format') === 'WEBNOVEL'
 function filterBar(tab, params) {
-  const list = filtersFor(tab).filter((f) => !f.hidden)
-  // Web novels come from a novel site, not AniList, so AniList's filters don't apply to them.
-  if (!list.length || webNovelsPicked(tab, params)) return ''
+  // Web novels come from a novel site, not AniList: they have their own filters instead of AniList's.
+  const novels = webNovelsPicked(tab, params)
+  const list = filtersFor(tab).filter((f) => !f.hidden && Boolean(f.webnovel) === novels)
+  if (!list.length) return ''
   return `<div class="filter-bar" data-tab="${tab}">${list.map((f) => {
     const value = params.get(f.key) || ''
     return `<label class="filter ${value ? 'on' : ''}"><span class="sr">${esc(f.label)}</span><select id="filter-${tab}-${f.key}" data-filter="${f.key}">
@@ -573,11 +583,12 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
 
 // The Web novels pill: the most read ones (more as you scroll), or the ones matching what you typed.
 async function webNovelResults(q, params) {
-  const POPULAR = '/api/webnovels/popular?list=all'
+  const picked = ['genre', 'status', 'sort'].filter((k) => params.get(`w${k}`)).map((k) => `&${k}=${encodeURIComponent(params.get(`w${k}`))}`).join('')
+  const POPULAR = `/api/webnovels/popular?list=all${picked}`
   const list = await api(q ? `/api/webnovels/search?q=${encodeURIComponent(q)}` : POPULAR).catch(() => [])
   if (!list.length) return `<div class="content search-results">${kindPills('manga', params)}<p class="empty">${q ? `No web novels found for “${esc(q)}”.` : "Couldn't reach the web novel site. Try again in a little while."}</p></div>`
   return `<div class="content search-results">${kindPills('manga', params)}<section class="section grid-section" data-kind="webnovel"${q ? '' : ` data-more="${POPULAR}" data-page="1"`}>
-    <div class="section-head"><h2>${q ? 'Web novels' : 'Popular web novels'}</h2></div><div class="posters">${list.map((m) => resultCard('webnovel', m)).join('')}</div>
+    <div class="section-head"><h2>${q ? 'Web novels' : picked ? 'Web novels' : 'Popular web novels'}</h2></div><div class="posters">${list.map((m) => resultCard('webnovel', m)).join('')}</div>
     ${q ? '' : '<div class="more-sentinel"><div class="spinner"></div></div>'}</section></div>`
 }
 
@@ -695,7 +706,7 @@ const pages = {
     for (const m of found) if (!saved.has(m.id)) saved.set(m.id, m)
     let html = hero([...continueSlides(going), ...popularSlides(movies, shows)].slice(0, 6)) + `<div class="content">${kindPills('movies')}`
     html += continueRow(going)
-    html += planningRow(plan)
+    html += planningRow(plan.filter(isScreen))
     if (saved.size) {
       html += `<section class="section"><div class="section-head"><h2>On your PC <span class="count">${saved.size}</span></h2></div>
         <div class="posters">${[...saved.values()].map((m) => posterCard(m, { tag: 'On your PC' })).join('')}</div></section>`
@@ -795,8 +806,10 @@ const pages = {
     const mangaPlan = (mangaHome?.list || []).filter((m) => m.list?.status === 'PLANNING').sort((a, b) => at(b) - at(a))
     const movies = plan.filter((m) => m.type === 'movie')
     const shows = plan.filter((m) => m.type === 'series')
+    // Web novels you planned go with the manga (they're on your PC's Planning, not AniList).
+    const mangaAll = [...plan.filter((m) => m.type === 'webnovel'), ...mangaPlan]
     const kinds = [['all', 'Everything', plan.length + animePlan.length + mangaPlan.length], ['movies', 'Movies', movies.length], ['shows', 'Shows', shows.length],
-      ['anime', 'Anime', animePlan.length], ['manga', 'Manga', mangaPlan.length]]
+      ['anime', 'Anime', animePlan.length], ['manga', 'Manga', mangaAll.length]]
     const show = kinds.some(([k]) => k === params.get('kind')) ? params.get('kind') : 'all'
     // Everything: a sliding row for each kind, like the rest of the app. One kind picked: all of it as a grid.
     const grid = (title, items, card) => (items.length && (show === 'all' || show === title.toLowerCase())
@@ -809,7 +822,7 @@ const pages = {
     html += grid('Movies', movies, (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen'))
     html += grid('Shows', shows, (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen'))
     html += grid('Anime', animePlan, (m) => unplan(anime.animeCard(m, { sub: animeSub(m) }), m, 'anilist'))
-    html += grid('Manga', mangaPlan, (m) => unplan(manga.mangaCard(m, { sub: mangaSub(m) }), m, 'anilist'))
+    html += grid('Manga', mangaAll, (m) => (m.type === 'webnovel' ? unplan(manga.mangaCard(m, { sub: 'Web novel' }), m, 'screen') : unplan(manga.mangaCard(m, { sub: mangaSub(m) }), m, 'anilist')))
     if (!plan.length && !animePlan.length && !mangaPlan.length) html += '<p class="empty">Nothing planned yet. The bookmark on a poster, or on a title’s page, adds it here (anime and manga come from your AniList Planning list).</p>'
     return html + '</div>'
   },
@@ -1839,6 +1852,24 @@ document.addEventListener('click', async (event) => {
       searchCache.clear()
       showPlanned(item.id, on)
       toast(on ? `Added ${item.name} to Planning` : `Removed ${item.name} from Planning`, 'good')
+    } else if (a.action === 'anilist-plan') {
+      // Anime and manga: Planning is your AniList Planning list.
+      const on = el.getAttribute('aria-pressed') !== 'true'
+      el.disabled = true
+      try {
+        if (on) await api(`/api/anime/${a.id}/list`, { status: 'PLANNING', progress: 0 })
+        else await api(`/api/anime/${a.id}/list/remove`, {})
+      } catch (error) {
+        el.disabled = false
+        return toast(`Couldn't change Planning: ${error.message}`, 'bad')
+      }
+      el.disabled = false
+      el.setAttribute('aria-pressed', String(on))
+      el.querySelector('span').textContent = on ? 'In Planning' : 'Add to Planning'
+      for (const m of [current.manga, current.anime]) if (m && String(m.id) === String(a.id)) m.list = on ? { status: 'PLANNING', progress: 0 } : null
+      forgetSnapshots()
+      searchCache.clear()
+      toast(on ? `Added ${a.name} to Planning (and your AniList)` : `Removed ${a.name} from Planning and your AniList`, 'good')
     } else if (a.action === 'unplan') {
       el.disabled = true
       try {

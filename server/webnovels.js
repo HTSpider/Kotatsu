@@ -45,10 +45,14 @@ export async function search(q) {
   return [...seen.values()].sort((a, b) => score(a) - score(b)).slice(0, 30)
 }
 
-// The most read novels on the site, 30 a page (page 1 first), for the Web novels pill on the Manga tab.
-export async function popular(page = 1) {
+// The site's lists, 30 a page (page 1 first), for the Web novels pill on the Manga tab: most read by default, or one
+// genre, finished or still going, newest or just updated.
+const ORDERS = { popular: 'onclick', newest: 'newstime', updated: 'lastdotime' }
+export async function popular(page = 1, { genre, status, sort } = {}) {
   const n = Math.max(1, Math.min(500, Math.floor(Number(page) || 1)))
-  const $ = cheerio.load(await get(`${BASE}/list/all/all-onclick-${n - 1}.html`, { keepFor: 60 * 60 * 1000 }))
+  const g = /^[a-z_-]{2,40}$/.test(genre || '') ? genre : 'all'
+  const st = ['Completed', 'Ongoing'].includes(status) ? status : 'all'
+  const $ = cheerio.load(await get(`${BASE}/list/${g}/${st}-${ORDERS[sort] || 'onclick'}-${n - 1}.html`, { keepFor: 60 * 60 * 1000 }))
   return $('li.novel-item').map((i, el) => {
     const a = $(el).find('a[href^="/novel/"]').first()
     const id = (/^\/novel\/([a-z0-9-]+)\.html$/i.exec(a.attr('href') || '') || [])[1]
