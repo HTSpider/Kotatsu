@@ -1,6 +1,6 @@
 {
   "name": "kotatsu",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "Watch anime, movies and shows, and read manga, in one app.",
   "main": "main.js",
   "type": "module",
