@@ -27,7 +27,23 @@ window.addEventListener('unhandledrejection', (e) => console.log('page error:', 
 
 // ----- Helpers -----
 
+// Pages warmed up before you click (a pointer resting on a poster or pill, a finger touching it): the page asks for the
+// same thing a moment later and gets the answer already on its way. Kept for 20 seconds.
+const warm = new Map()
+export function warmUp(path) {
+  const now = Date.now()
+  for (const [k, w] of warm) if (now - w.at > 20000) warm.delete(k)
+  if (warm.has(path)) return
+  const promise = api(path)
+  promise.catch(() => warm.delete(path))
+  warm.set(path, { promise, at: now })
+}
 export async function api(path, body, { wait } = {}) {
+  if (body === undefined && warm.has(path)) {
+    const w = warm.get(path)
+    warm.delete(path)
+    if (Date.now() - w.at < 20000) return w.promise
+  }
   // Never wait forever: a page that hears nothing for a while shows Try again instead of loading for ever.
   const signal = AbortSignal.timeout(wait || (body === undefined ? 30000 : 90000))
   let response
@@ -238,12 +254,11 @@ const DISCOVER_TAB = { film: 'movies', anime: 'anime', manga: 'manga' }
 // rows arrive (the very first time they're still being worked out, so it asks again every few seconds for a while).
 export function discoverRows(tab, kind = null) {
   const id = `discover-${tab}-${Date.now()}`
+  // Fills whichever boxes the page has (a kind's page has only the top one), then makes the new rows slide.
   const fill = (d) => {
-    for (const part of ['top', 'genres']) {
-      const box = document.getElementById(`${id}-${part}`)
-      if (!box) return false
-      box.outerHTML = discoverHtml(tab, ofKind(d, kind), part)
-    }
+    const boxes = ['top', 'genres'].map((part) => [part, document.getElementById(`${id}-${part}`)]).filter(([, box]) => box)
+    if (!boxes.length) return false
+    for (const [part, box] of boxes) box.outerHTML = discoverHtml(tab, ofKind(d, kind), part)
     makeCarousels(document.getElementById('page'))
     return true
   }
@@ -695,7 +710,7 @@ export async function goingOfKind(tab, kind, going, known = []) {
   return going.filter((p) => p.type !== 'manga-novel' && p.type !== 'manga-webnovel' && kind.fits(byId.get(p.anilistId)))
 }
 // A kind's own rows: Popular, Top rated and New at once, then genre rows as you scroll near them. popular: for the banner.
-export async function kindRows(tab, kind) {
+function kindRowList(tab, kind) {
   const grid = (extra) => kind.hash(extra)
   const query = (extra) => Object.entries(extra).map(([a, b]) => `&${a}=${encodeURIComponent(b)}`).join('')
   const noun = kind.noun
@@ -728,6 +743,10 @@ export async function kindRows(tab, kind) {
       ...KIND_GENRES[tab].map((g) => [g, at({ genre: g, sort: 'POPULARITY_DESC' }), grid({ genre: g, sort: 'POPULARITY_DESC' })]),
     ]
   }
+  return { type, rows }
+}
+export async function kindRows(tab, kind) {
+  const { type, rows } = kindRowList(tab, kind)
   const first = await Promise.all(rows.slice(0, 3).map(([, url]) => api(url).catch(() => [])))
   const popular = type === 'movie' || type === 'series' ? unseen(first[0]) : first[0]
   const top = rows.slice(0, 3).map(([title, , more], i) => shelf(esc(title), i === 0 ? popular : first[i], type, more)).join('')
@@ -1382,9 +1401,9 @@ async function show() {
   const searching = searchable && !kindPage && (q || filtersOn(name, params))
   if (searching) lastSearch[name] = hash
   else if (searchable) delete lastSearch[name]
-  current.snapshot = !searching && !kindPage && !rest[0] && SNAPSHOT_TABS.has(name) ? name : null
+  current.snapshot = !searching && !rest[0] && SNAPSHOT_TABS.has(name) ? (kindPage ? `${name}?${query}` : name) : null // a kind's page is kept on its own
   const redraw = returning && !leaving // the same page drawn again: never from a kept copy
-  const snap = current.snapshot && !redraw && (returning ? snapshots.get(step) : !BACK_ONLY.has(name) && tabSnapshots.get(name))
+  const snap = current.snapshot && !redraw && (returning ? snapshots.get(step) : !BACK_ONLY.has(name) && tabSnapshots.get(current.snapshot))
   const kept = snap?.at > Date.now() - 600000 ? snap.html : null
   if (kept) { current.slides = snap.slides; current.slide = snap.slide || 0 } // the banner goes on from the same slide
   const cached = kept ?? (searching && !extra && searchCache.get(hash)?.at > Date.now() - 600000 ? searchCache.get(hash).html : null)
@@ -2147,6 +2166,28 @@ document.addEventListener('submit', (event) => {
   event.preventDefault()
   location.hash = searchHash(form.dataset.tab, form.q.value.trim(), filterValues(form.dataset.tab))
 })
+// A pointer resting on a poster or a pill (or a finger touching it): the page it opens starts loading now.
+function warmLink(a) {
+  const href = a.getAttribute('href') || ''
+  let m
+  if ((m = href.match(/^#\/manga\/(\d+)$/))) return warmUp(`/api/manga/${m[1]}?lang=${localStorage.getItem(`mangaLang:${m[1]}`) === 'ja' ? 'ja' : 'en'}`)
+  if ((m = href.match(/^#\/manga\/wn-([a-z0-9-]+)$/))) return warmUp(`/api/webnovels/book?id=${encodeURIComponent(m[1])}`)
+  if ((m = href.match(/^#\/anime\/(\d+)$/))) return warmUp(`/api/anime/${m[1]}`)
+  if ((m = href.match(/^#\/title\/(movie|series)\/([\w-]+)$/))) return warmUp(`/api/meta?type=${m[1]}&id=${m[2]}`)
+  if ((m = href.match(/^#\/(manga|anime|movies)\?(.+)$/))) {
+    const params = new URLSearchParams(m[2])
+    const kind = onlyKind(m[1], params) && pageKind(m[1], params)
+    if (kind) for (const [, url] of kindRowList(m[1], kind).rows.slice(0, 3)) warmUp(url)
+  }
+}
+let warmTimer = null
+document.addEventListener('pointerover', (event) => {
+  const a = event.target.closest?.('a[href^="#/"]')
+  clearTimeout(warmTimer)
+  if (a) warmTimer = setTimeout(() => warmLink(a), 80) // resting on it, not just passing over
+})
+document.addEventListener('touchstart', (event) => { const a = event.target.closest?.('a[href^="#/"]'); if (a) warmLink(a) }, { passive: true })
+
 // Picking a filter lists what fits straight away (with the words typed, if any).
 document.addEventListener('change', (event) => {
   const pick = event.target.closest('[data-type-pick]')

@@ -55,7 +55,10 @@ function pump() {
     const i = queue.findIndex((t) => t.fg)
     const next = queue[i < 0 ? 0 : i]
     let wait = Math.max(coolUntil - now, sent.length < budget() ? 0 : sent[0] + 60000 - now)
-    if (!next.fg) wait = Math.max(wait, lastQuiet + 60000 / budget() - now)
+    // Background work keeps to half the minute, so a page you open (a pill, a title) always finds room at once
+    // instead of waiting behind it.
+    const half = Math.max(2, Math.floor(budget() / 2))
+    if (!next.fg) wait = Math.max(wait, lastQuiet + 60000 / half - now, sent.length < half ? 0 : sent[sent.length - half] + 60000 - now)
     if (wait > 0) {
       pumpTimer = setTimeout(pump, wait + 50)
       pumpTimer.unref?.() // waiting background work never keeps Kotatsu (or a test) from closing
