@@ -25,6 +25,7 @@ export const icons = {
   back: svg('<path d="M15 5l-7 7 7 7"/>', 'stroke-width="2.2"'),
   back10: svg('<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/><text x="12" y="15.5" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif" font-weight="700">10</text>'),
   forward10: svg('<path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v4h-4"/><text x="12" y="15.5" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif" font-weight="700">10</text>'),
+  nextEpisode: svg('<path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/>', 'stroke-width="2.2"'),
   volume: svg('<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>'),
   muted: svg('<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M16 9l5 6M21 9l-5 6"/>'),
   audio: svg('<path d="M4 7h10M4 12h10M4 17h6"/><circle cx="18" cy="16" r="2.5"/><path d="M20.5 16V6l-3 1"/>'),

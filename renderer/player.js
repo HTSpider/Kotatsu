@@ -283,6 +283,7 @@ export async function openPlayer(args) {
         <button class="pbtn" data-p="toggle" aria-label="Play or pause">${icons.pause}</button>
         <button class="pbtn" data-p="back" aria-label="Back 10 seconds">${icons.back10}</button>
         <button class="pbtn" data-p="forward" aria-label="Forward 10 seconds">${icons.forward10}</button>
+        ${next ? `<button class="pbtn" data-p="next" aria-label="Next episode" title="Next episode: ${esc(next.label || '')} (N)">${icons.nextEpisode}</button>` : ''}
         <span class="time">0:00 / 0:00</span>
         <div class="grow"></div>
         <button class="pbtn" data-p="save" aria-label="Save line to Anki Card Miner" title="Save this line to Anki (S)">${icons.save}</button>
@@ -878,7 +879,9 @@ export async function openPlayer(args) {
     skipBtn.dataset.to = part ? to : ''
     if (!next || !d) return
     const ending = (state.skips || []).find((s) => s.type === 'ed' || s.type === 'mixed-ed')
-    const from = ending && ending.start > d * 0.5 ? ending.start : d - 30
+    // No known ending (shows have no AniSkip times): a show's credits often run a few minutes, so the card comes up
+    // for the last 7% (about 4 minutes of an hour-long episode, 1.5 of a half-hour one), never less than 30 s.
+    const from = ending && ending.start > d * 0.5 ? ending.start : d - Math.max(30, Math.min(240, d * 0.07))
     if (t >= from && !state.stayed && card.hidden && !state.goingNext) {
       card.hidden = false
     } else if (t < from - 2) {
@@ -1085,6 +1088,7 @@ export async function openPlayer(args) {
       m: () => toggleMute(),
       f: () => window.kotatsu.toggleFullscreen(),
       s: () => saveLine(), // the Save line button (Anki)
+      n: () => playNext(), // the Next episode button (does nothing when there's no next episode)
       Escape: () => close(),
     }[e.key]
     if (handled) {
