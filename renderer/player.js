@@ -1174,6 +1174,9 @@ export async function openPlayer(args) {
     }
     // Home is drawn again once the save has landed (so it shows the right episode), but never waits more than 8 s.
     await Promise.race([saved, new Promise((r) => setTimeout(r, 8000))])
+    // Pages kept for Back (Home's Continue watching) were drawn before this save: a page opened while the video played
+    // (the mini player) showed the last episode for up to 10 minutes after closing (user saw it, 2026-12-15).
+    window.dispatchEvent(new Event('kotatsu-played'))
     const closed = key ? await api(`/api/jobs/${key}/close`, {}).catch(() => null) : null
     if (closed?.recycled) toast(`Moved ${closed.recycled} to the Recycle Bin`, 'good')
     if (!switching) onClose?.()

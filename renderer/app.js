@@ -234,9 +234,10 @@ const skeleton = `<div class="skeleton skeleton-hero"></div><div class="content"
   <div class="skeleton skeleton-line"></div>
   <div class="posters">${'<div class="skeleton skeleton-poster"></div>'.repeat(7)}</div></div>`
 
-// What's part-way through, plus the next episode of shows whose last-watched episode is finished.
+// What's part-way through, plus the next episode of shows whose last-watched episode is finished. An episode after the
+// first counts as soon as it's opened: closing episode 6 within 5 s took the show out of Continue watching altogether.
 export const unfinished = (list) => list
-  .filter((p) => (!p.finished && (String(p.type).startsWith('manga') ? p.position >= 1 : p.position > 5)) || (p.finished && p.next))
+  .filter((p) => (!p.finished && (String(p.type).startsWith('manga') ? p.position >= 1 : p.position > 5 || p.episode > 1)) || (p.finished && p.next))
   .map((p) => (p.finished ? { ...p, ...p.next, position: 0, upNext: true } : p))
 
 // Popular rows and banners leave out movies and shows you've seen (search still finds them, last; Continue watching shows a
