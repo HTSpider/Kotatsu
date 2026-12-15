@@ -362,7 +362,9 @@ export async function openPlayer(args) {
   let saving = Promise.resolve()
   // Back and Escape work even while the video is still being found.
   open = { close, state, video }
-  el.querySelectorAll('[data-p="close"]').forEach((b) => b.addEventListener('click', close))
+  // () => close(), not close: the click itself was taken as "switching" to another video, so Back never drew the page
+  // again and Home kept showing the episode before (user saw it, 2026-12-15).
+  el.querySelectorAll('[data-p="close"]').forEach((b) => b.addEventListener('click', () => close()))
   // Mini player works while it's still loading too (the rest of the buttons wait until the video is ready).
   el.querySelectorAll('[data-p="mini"]').forEach((b) => b.addEventListener('click', () => setMini(true)))
   el.querySelectorAll('[data-p="expand"]').forEach((b) => b.addEventListener('click', () => setMini(false)))
