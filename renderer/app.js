@@ -1066,6 +1066,12 @@ const pages = {
       ${app ? '' : `<section class="section"><div class="section-head"><h2>Anime on your PC</h2></div>
         <div class="setting"><div class="label"><b>${al.libraryEpisodes} episode${al.libraryEpisodes === 1 ? '' : 's'} on your PC</b></div>
           ${al.seanime ? '<button class="btn small" data-action="seanime-import">Bring in episodes from Seanime</button>' : ''}</div></section>`}
+      <section class="section"><div class="section-head"><h2>Subtitles for movies and shows</h2></div>
+        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.subdlKey ? 'Subtitles come from OpenSubtitles and SubDL, using your key' : 'Subtitles come from OpenSubtitles'}</b>
+          <span>Kotatsu lines them up with the dialogue by itself, and picks the one that fits best. ${s.subdlKey ? '' : 'A free SubDL key adds many more to choose from: make an account at subdl.com, open API in your account, and paste the key here.'}</span></div>
+          <div class="buttons">${s.subdlKey ? '' : '<button class="btn small" data-action="external" data-url="https://subdl.com/panel/api">Open SubDL</button>'}
+          <input class="field" name="subdl-key" placeholder="${s.subdlKey ? 'Key saved' : 'SubDL key'}" aria-label="SubDL key">
+          <button class="btn small primary" data-action="subdl-save">Save</button></div></div></section>
       <section class="section"><div class="section-head"><h2>Japanese subtitles for anime</h2></div>
         <div class="setting"><div class="label" style="flex:1 1 420px"><b>Japanese subtitles come from Jimaku${s.jimakuKey ? ', using your key' : ''}</b>
           <span>${s.jimakuKey ? 'Anime pages show which episodes have them; every episode gets them in the player.' : 'No key needed. A free Jimaku key is optional: make an account at jimaku.cc and paste the API key from your account page here.'}</span></div>
@@ -1962,6 +1968,12 @@ document.addEventListener('click', async (event) => {
       show()
     } else if (a.action === 'letterboxd-file') {
       el.nextElementSibling.click()
+    } else if (a.action === 'subdl-save') {
+      const value = document.querySelector('[name="subdl-key"]').value.trim()
+      if (!value) return toast('Paste your SubDL key first.', 'bad')
+      await api('/api/settings', { subdlKey: value })
+      toast('SubDL key saved', 'good')
+      show()
     } else if (a.action === 'jimaku-save') {
       const value = document.querySelector('[name="jimaku-key"]').value.trim()
       if (!value) return toast('Paste your Jimaku key first.', 'bad')

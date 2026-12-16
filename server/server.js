@@ -43,6 +43,7 @@ import * as subsync from './subsync.js'
 import { settings, saveSettings, progress, saveProgress, loadFile, saveFile } from './store.js'
 import { episodeInPack, animeEpisodeInPack } from './packs.js'
 import crypto from 'node:crypto'
+import { unzipSync } from 'fflate'
 
 const RENDERER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'renderer')
 const TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wasm': 'application/wasm' }
@@ -983,7 +984,17 @@ route('GET', /^\/api\/logo\/(tt\d+)$/, async (req, res, q, [imdb]) => {
 // inside: Japanese, or English with ?lang=eng. The few whose release names are most like the video's file are fetched;
 // the closest one is sent at once, and then each is lined up with the dialogue (server/subsync.js) and the one that fits
 // best is used. Until that's settled the reply says syncing, and the player asks again.
-const openSubs = new Map() // key:lang -> { first: Promise of cues, files: [cues], result: { cues, delay } | null, busy }
+const openSubs = new Map() // key:lang -> { first: Promise of cues, files: [cues], result: { cues, delay, ratio } | null, busy }
+// Lined-up subtitles are kept for each video file, so opening it again has them at once (kept for six months).
+const LINED = path.join(app.getPath('userData'), 'subs-lined')
+fs.mkdirSync(LINED, { recursive: true })
+try {
+  for (const name of fs.readdirSync(LINED)) {
+    const file = path.join(LINED, name)
+    if (Date.now() - fs.statSync(file).mtimeMs > 180 * 86400000) fs.rmSync(file, { force: true })
+  }
+} catch { /* next time */ }
+const linedFile = (found, id, lang) => path.join(LINED, crypto.createHash('sha1').update(`${id}|${found.fileName || found.title}|${found.size || 0}|${lang}`).digest('hex').slice(0, 24) + '.json')
 route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)
   const meta = found.meta || {}
@@ -993,15 +1004,22 @@ route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
   if (!/^tt\d+(:\d+:\d+)?$/.test(id)) return send(res, 200, { cues: [] })
   const saved = `${key}:${lang}`
   if (!openSubs.has(saved)) {
-    const entry = { files: [], result: null, busy: null, tries: 0 }
-    entry.first = (async () => {
+    const entry = { files: [], result: null, busy: null, tries: 0, file: linedFile(found, id, lang) }
+    try {
+      const kept = JSON.parse(fs.readFileSync(entry.file, 'utf8'))
+      if (kept.cues?.length) entry.result = { cues: kept.cues, delay: kept.delay || 0, ratio: kept.ratio || 1 }
+    } catch { /* not lined up before */ }
+    entry.first = entry.result ? Promise.resolve(entry.result.cues) : (async () => {
       const list = await fetch(`https://opensubtitles-v3.strem.io/subtitles/${type}/${id}.json`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json())
       const words = (t) => new Set(String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1))
       const mine = words(found.fileName || found.title)
       const score = (s) => [...words(`${s.movieReleaseName} ${s.subtitleFileName}`)].filter((w) => mine.has(w)).length
       const picks = (list.subtitles || []).filter((s) => s.lang === lang).sort((a, b) => score(b) - score(a)).slice(0, 5)
-      const texts = await Promise.all(picks.map((s) => fetch(s.url, { signal: AbortSignal.timeout(15000) }).then((r) => r.text()).catch(() => '')))
-      entry.files = texts.map((t) => player.parseSrt(t.replace(/^\uFEFF/, ''))).filter((cues) => cues.length > 20)
+      const [texts, more] = await Promise.all([
+        Promise.all(picks.map((s) => fetch(s.url, { signal: AbortSignal.timeout(15000) }).then((r) => r.text()).catch(() => ''))),
+        subdlTexts(id, type, lang, score).catch(() => []),
+      ])
+      entry.files = [...texts, ...more].map((t) => player.parseSrt(t.replace(/^\uFEFF/, ''))).filter((cues) => cues.length > 20)
       return entry.files[0] || []
     })().catch(() => { openSubs.delete(saved); return [] })
     openSubs.set(saved, entry)
@@ -1009,12 +1027,35 @@ route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const entry = openSubs.get(saved)
   const first = await entry.first
   if (!first.length || found.web) return send(res, 200, { cues: first })
-  if (entry.result) return send(res, 200, { cues: entry.result.cues })
+  const done = () => ({ cues: entry.result.cues, lined: { delay: entry.result.delay, ratio: entry.result.ratio } })
+  if (entry.result) return send(res, 200, done())
   if (!entry.busy) entry.busy = lineUp(key, found, entry, meta.name || found.title, lang).finally(() => { entry.busy = null })
   // A finished file is checked in a second or two: worth waiting for. A stream answers now and is asked again.
   if (found.done || found.mode === 'local') await Promise.race([entry.busy, new Promise((r) => setTimeout(r, 15000))])
-  send(res, 200, entry.result ? { cues: entry.result.cues } : { cues: first, syncing: entry.tries < 60 })
+  send(res, 200, entry.result ? done() : { cues: first, syncing: entry.tries < 60 })
 })
+
+// More subtitle files from SubDL, with your free SubDL key (Settings): often full English subtitles where OpenSubtitles
+// has only a few, or none. The few whose release names are most like the video's file; each is a zip with the .srt in it.
+async function subdlTexts(id, type, lang, score) {
+  if (!settings.subdlKey) return []
+  const [imdb, season, episode] = id.split(':')
+  const query = new URLSearchParams({ api_key: settings.subdlKey, imdb_id: imdb, type: type === 'series' ? 'tv' : 'movie', languages: lang === 'eng' ? 'EN' : 'JA', subs_per_page: '30' })
+  if (season) { query.set('season_number', season); query.set('episode_number', episode) }
+  const reply = await fetch(`https://api.subdl.com/api/v1/subtitles?${query}`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json())
+  if (!reply.status) { note(`SubDL: ${reply.error || 'no answer'}`); return [] }
+  const named = (s) => ({ movieReleaseName: s.release_name, subtitleFileName: s.name })
+  const picks = (reply.subtitles || []).filter((s) => !s.full_season || !season).sort((a, b) => score(named(b)) - score(named(a))).slice(0, 3)
+  const texts = await Promise.all(picks.map(async (s) => {
+    const zip = new Uint8Array(await fetch(`https://dl.subdl.com${s.url}`, { signal: AbortSignal.timeout(15000) }).then((r) => r.arrayBuffer()))
+    const files = Object.entries(unzipSync(zip)).filter(([name]) => /\.srt$/i.test(name))
+    // A zip with several episodes: the one named for this episode.
+    const mark = season ? new RegExp(`s0*${season}[ ._-]?e0*${episode}(?!\\d)|\\b0*${season}x0*${episode}(?!\\d)`, 'i') : null
+    const file = (mark && files.find(([name]) => mark.test(name))) || files[0]
+    return file ? new TextDecoder().decode(file[1]) : ''
+  }).map((p) => p.catch(() => '')))
+  return texts
+}
 
 // One go at lining a video's subtitle files up with its audio. While it's still downloading, only stretches already
 // on the PC are read; with too few of those yet it's left for the next ask.
@@ -1030,19 +1071,20 @@ async function lineUp(key, found, entry, name, lang) {
     const there = await torrents.have(key, starts.map((s) => [s / duration - 0.01, (s + subsync.STRETCH) / duration + 0.01]))
     starts = starts.filter((s, i) => there[i])
     const half = duration / 2
-    // Both halves of the video are needed, and a few stretches, before it can be judged.
-    if (starts.length < 4 || !starts.some((s) => s < half) || !starts.some((s) => s >= half)) return
+    // Both halves of the video are needed, and eight stretches, before it can be judged (fewer can't tell a real fit
+    // from a lucky one, see subsync.fit).
+    if (starts.length < 8 || !starts.some((s) => s < half) || !starts.some((s) => s >= half)) return
   }
   const track = await subsync.speechTrack(inputFor(found), duration, starts)
   const fits = entry.files.map((cues) => ({ cues, ...subsync.fit(track, cues) }))
   const best = [...fits].sort((a, b) => b.score - a.score)[0]
   if (!best || !best.sure) return
   const which = fits.indexOf(best)
-  note(`${name}: ${lang} subtitles from file ${which + 1} of ${fits.length}, ${best.delay ? `moved ${best.delay > 0 ? 'later' : 'earlier'} by ${Math.abs(best.delay)} s` : 'left as they were'}`
-    + ` (read ${track.read} stretches; best ${best.found} s, halves ${best.halves.join('/')}, ${best.score.toFixed(3)} vs ${best.atZero.toFixed(3)})`)
-  // Not sure yet while streaming and only part of it was read: kept for now, checked again with more.
-  const cues = best.delay ? best.cues.map((c) => ({ ...c, start: c.start + best.delay, end: c.end + best.delay })) : best.cues
-  if (whole || starts.length >= 8 || best.delay) entry.result = { cues, delay: best.delay }
+  const sped = best.ratio !== 1 ? `, speed ${best.ratio > 1 ? 'slowed' : 'quickened'} ${(Math.abs(1 - best.ratio) * 100).toFixed(1)}%` : ''
+  note(`${name}: ${lang} subtitles from file ${which + 1} of ${fits.length}, ${best.delay || best.ratio !== 1 ? `moved ${best.delay >= 0 ? 'later' : 'earlier'} by ${Math.abs(best.delay)} s${sped}` : 'left as they were'}`
+    + ` (read ${track.read} stretches; best ${best.found} s at ${best.foundRatio.toFixed(4)}, halves ${best.halves.join('/')}, stands out ${best.z.toFixed(1)}, ${best.score.toFixed(3)} vs ${best.atZero.toFixed(3)})`)
+  entry.result = { cues: subsync.apply(best.cues, best), delay: best.delay, ratio: best.ratio }
+  try { fs.writeFileSync(entry.file, JSON.stringify({ at: Date.now(), ...entry.result })) } catch { /* lined up again next time */ }
 }
 
 route('POST', '/api/now', async (req, res) => {
@@ -1843,7 +1885,7 @@ if (settings.omdbKey && omdbKeyOf(settings.omdbKey) !== settings.omdbKey) {
 const settingsWatchers = []
 export const watchSettings = (fn) => settingsWatchers.push(fn)
 
-const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
+const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), subdlKey: Boolean(settings.subdlKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
   discord: { on: Boolean(settings.discord?.on), appId: settings.discord?.appId || '' } })
 route('GET', '/api/settings', async (req, res) => send(res, 200, safeSettings()))
 // Updates (installed copies): where it stands; look now, get the one that's out, put it in now, or automatic on/off.
@@ -1906,6 +1948,7 @@ route('POST', '/api/settings', async (req, res) => {
     saveSettings()
     await seen.refresh({ force: true })
   }
+  if (typeof b.subdlKey === 'string') settings.subdlKey = b.subdlKey.trim()
   if (typeof b.jimakuKey === 'string') {
     settings.jimakuKey = b.jimakuKey.trim()
     miner.shareJimaku(settings.jimakuKey).then((ok) => { if (ok) { settings.jimakuShared = settings.jimakuKey; saveSettings() } })
