@@ -39,6 +39,7 @@ import { withSources, standAside, without, heard } from './available.js'
 import * as updates from './updates.js'
 import { mergeProgress, gone as progressGone, forget as forgetProgress } from './progress-merge.js'
 import { note } from './log.js'
+import * as subsync from './subsync.js'
 import { settings, saveSettings, progress, saveProgress, loadFile, saveFile } from './store.js'
 import { episodeInPack, animeEpisodeInPack } from './packs.js'
 import crypto from 'node:crypto'
@@ -1000,7 +1001,16 @@ route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
       for (const s of picks.slice(0, 3)) {
         const text = await fetch(s.url, { signal: AbortSignal.timeout(15000) }).then((r) => r.text()).catch(() => '')
         const cues = player.parseSrt(text.replace(/^\uFEFF/, ''))
-        if (cues.length > 20) return cues
+        if (cues.length <= 20) continue
+        // Lined up with the dialogue when the whole video is on the PC (reading a half-downloaded torrent's audio would
+        // fetch all of it). Made for another release, these can run many seconds early or late.
+        const file = found.done && found.filePath
+        if (!file) return cues
+        const probed = probes.has(key) ? await probes.get(key).catch(() => null) : null
+        const sync = await subsync.findDelay(file, cues, probed?.duration).catch((error) => ({ delay: 0, error: error.message }))
+        note(`${meta.name || found.title}: ${lang} subtitles ${sync.delay ? `moved ${sync.delay > 0 ? 'later' : 'earlier'} by ${Math.abs(sync.delay)} s` : 'left as they were'}`
+          + (sync.error ? ` (${sync.error})` : ` (best ${sync.found} s, halves ${sync.halves?.join('/')}, ${sync.score?.toFixed(3)} vs ${sync.atZero?.toFixed(3)})`))
+        return sync.delay ? cues.map((c) => ({ ...c, start: c.start + sync.delay, end: c.end + sync.delay })) : cues
       }
       return []
     })().catch(() => { openSubs.delete(saved); return [] }))
