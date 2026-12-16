@@ -701,6 +701,7 @@ export async function openPlayer(args) {
         state.cues.en = reply.cues
         state.complete.en = true
         state.tracks.en = 'opensubs'
+        if (reply.syncing) syncLater('eng')
       }
     }
     // No Japanese inside the file: ask Anki Card Miner (beside the file, or Jimaku), the same as the Seanime plugin.
@@ -731,6 +732,7 @@ export async function openPlayer(args) {
         state.cues.ja = reply.cues
         state.complete.ja = true
         state.tracks.ja = 'opensubs'
+        if (reply.syncing) syncLater('jpn')
       }
     }
     // Japanese lines from elsewhere (Jimaku, Anki Card Miner, OpenSubtitles) are often timed for another release, a few
@@ -857,6 +859,23 @@ export async function openPlayer(args) {
     if (!box || !d) return
     box.innerHTML = (state.skips || []).filter((s) => s.end > s.start).map((s) => `<i class="mark ${s.type}" style="left:${(s.start / d) * 100}%;width:${((s.end - s.start) / d) * 100}%"
       title="${PART_NAME[s.type] || 'Skippable'} · ${clock(s.start)}–${clock(s.end)}"></i>`).join('')
+  }
+
+  // Downloaded subtitles are lined up with the dialogue on Kotatsu's side (server/subsync.js). While that's still going
+  // (a stream that hasn't downloaded enough yet), the lines as found show, and the lined-up ones replace them when ready.
+  function syncLater(lang) {
+    const which = lang === 'eng' ? 'en' : 'ja'
+    const again = async () => {
+      if (state.closed) return
+      const reply = await api(`/api/opensubs/${key}${lang === 'eng' ? '?lang=eng' : ''}`).catch(() => null)
+      if (state.closed) return
+      if (reply?.cues?.length) {
+        state.cues[which] = reply.cues
+        if (which === 'ja') { state.jaAsFound = reply.cues; state.alignedWith = 0 } // lined up with English again
+      }
+      if (!reply || reply.syncing) timers.push(setTimeout(again, 20000))
+    }
+    timers.push(setTimeout(again, 20000))
   }
 
   // ----- Skip opening / ending, and Next episode -----

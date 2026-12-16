@@ -410,7 +410,22 @@ async function stopAll() {
   await new Promise((resolve) => client.destroy(() => resolve()))
 }
 
-const methods = { open, warm, filesIn, close, pause, resume, remove, cachePathsInUse, stopAll }
+// Which parts of a playing file are on the PC: for each [from, to] fraction of the file, whether every piece of it has
+// arrived (subtitle timing is checked against the audio of those, server/subsync.js).
+function have(key, parts) {
+  const job = jobs.get(key)
+  if (!job) return parts.map(() => false)
+  if (job.done) return parts.map(() => true)
+  const torrent = job.torrent, file = job.file
+  if (!torrent?.bitfield || !file || file.whole || !torrent.pieceLength) return parts.map(() => false)
+  return parts.map(([from, to]) => {
+    const first = Math.floor((file.offset + Math.max(0, from) * file.length) / torrent.pieceLength)
+    const last = Math.floor((file.offset + Math.min(1, to) * file.length - 1) / torrent.pieceLength)
+    for (let i = first; i <= last; i++) if (!torrent.bitfield.get(i)) return false
+    return true
+  })
+}
+const methods = { open, warm, filesIn, close, pause, resume, remove, cachePathsInUse, stopAll, have }
 
 parent.on('message', async (e) => {
   const msg = e.data

@@ -129,6 +129,12 @@ function handle(msg) {
 // ----- What the rest of Kotatsu uses -----
 
 export const get = (key) => jobs.get(key)
+// For each [from, to] fraction of a playing file, whether all of it has downloaded (your own files: all of it).
+export function have(key, parts) {
+  const job = jobs.get(key)
+  if (!job || job.mode === 'local' || job.done) return Promise.resolve(parts.map(() => Boolean(job)))
+  return call('have', key, parts).catch(() => parts.map(() => false))
+}
 
 // How a torrent is doing right now, if it's open (warmed up or playing). Up to half a second old.
 export function live(infoHash) {

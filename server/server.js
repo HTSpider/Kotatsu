@@ -980,9 +980,10 @@ route('GET', /^\/api\/logo\/(tt\d+)$/, async (req, res, q, [imdb]) => {
 })
 
 // Subtitles for a movie or show episode from OpenSubtitles (through Stremio's free service), for videos with none
-// inside: Japanese, or English with ?lang=eng. The one whose release name is most like the video's file is picked, so
-// the timing is likeliest to match.
-const openSubs = new Map()
+// inside: Japanese, or English with ?lang=eng. The few whose release names are most like the video's file are fetched;
+// the closest one is sent at once, and then each is lined up with the dialogue (server/subsync.js) and the one that fits
+// best is used. Until that's settled the reply says syncing, and the player asks again.
+const openSubs = new Map() // key:lang -> { first: Promise of cues, files: [cues], result: { cues, delay } | null, busy }
 route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)
   const meta = found.meta || {}
@@ -992,31 +993,57 @@ route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
   if (!/^tt\d+(:\d+:\d+)?$/.test(id)) return send(res, 200, { cues: [] })
   const saved = `${key}:${lang}`
   if (!openSubs.has(saved)) {
-    openSubs.set(saved, (async () => {
+    const entry = { files: [], result: null, busy: null, tries: 0 }
+    entry.first = (async () => {
       const list = await fetch(`https://opensubtitles-v3.strem.io/subtitles/${type}/${id}.json`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json())
       const words = (t) => new Set(String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1))
       const mine = words(found.fileName || found.title)
       const score = (s) => [...words(`${s.movieReleaseName} ${s.subtitleFileName}`)].filter((w) => mine.has(w)).length
-      const picks = (list.subtitles || []).filter((s) => s.lang === lang).sort((a, b) => score(b) - score(a))
-      for (const s of picks.slice(0, 3)) {
-        const text = await fetch(s.url, { signal: AbortSignal.timeout(15000) }).then((r) => r.text()).catch(() => '')
-        const cues = player.parseSrt(text.replace(/^\uFEFF/, ''))
-        if (cues.length <= 20) continue
-        // Lined up with the dialogue when the whole video is on the PC (reading a half-downloaded torrent's audio would
-        // fetch all of it). Made for another release, these can run many seconds early or late.
-        const file = found.done && found.filePath
-        if (!file) return cues
-        const probed = probes.has(key) ? await probes.get(key).catch(() => null) : null
-        const sync = await subsync.findDelay(file, cues, probed?.duration).catch((error) => ({ delay: 0, error: error.message }))
-        note(`${meta.name || found.title}: ${lang} subtitles ${sync.delay ? `moved ${sync.delay > 0 ? 'later' : 'earlier'} by ${Math.abs(sync.delay)} s` : 'left as they were'}`
-          + (sync.error ? ` (${sync.error})` : ` (best ${sync.found} s, halves ${sync.halves?.join('/')}, ${sync.score?.toFixed(3)} vs ${sync.atZero?.toFixed(3)})`))
-        return sync.delay ? cues.map((c) => ({ ...c, start: c.start + sync.delay, end: c.end + sync.delay })) : cues
-      }
-      return []
-    })().catch(() => { openSubs.delete(saved); return [] }))
+      const picks = (list.subtitles || []).filter((s) => s.lang === lang).sort((a, b) => score(b) - score(a)).slice(0, 5)
+      const texts = await Promise.all(picks.map((s) => fetch(s.url, { signal: AbortSignal.timeout(15000) }).then((r) => r.text()).catch(() => '')))
+      entry.files = texts.map((t) => player.parseSrt(t.replace(/^\uFEFF/, ''))).filter((cues) => cues.length > 20)
+      return entry.files[0] || []
+    })().catch(() => { openSubs.delete(saved); return [] })
+    openSubs.set(saved, entry)
   }
-  send(res, 200, { cues: await openSubs.get(saved) })
+  const entry = openSubs.get(saved)
+  const first = await entry.first
+  if (!first.length || found.web) return send(res, 200, { cues: first })
+  if (entry.result) return send(res, 200, { cues: entry.result.cues })
+  if (!entry.busy) entry.busy = lineUp(key, found, entry, meta.name || found.title, lang).finally(() => { entry.busy = null })
+  // A finished file is checked in a second or two: worth waiting for. A stream answers now and is asked again.
+  if (found.done || found.mode === 'local') await Promise.race([entry.busy, new Promise((r) => setTimeout(r, 15000))])
+  send(res, 200, entry.result ? { cues: entry.result.cues } : { cues: first, syncing: entry.tries < 60 })
 })
+
+// One go at lining a video's subtitle files up with its audio. While it's still downloading, only stretches already
+// on the PC are read; with too few of those yet it's left for the next ask.
+async function lineUp(key, found, entry, name, lang) {
+  entry.tries++
+  const probed = probes.has(key) ? await probes.get(key).catch(() => null) : null
+  const duration = probed?.duration
+  if (!(duration > 120)) return
+  let starts = subsync.stretches(duration)
+  const whole = found.done || found.mode === 'local'
+  if (whole) starts = starts.filter((s, i) => i % 2 === 1 || starts.length === 1) // eight is plenty
+  else {
+    const there = await torrents.have(key, starts.map((s) => [s / duration - 0.01, (s + subsync.STRETCH) / duration + 0.01]))
+    starts = starts.filter((s, i) => there[i])
+    const half = duration / 2
+    // Both halves of the video are needed, and a few stretches, before it can be judged.
+    if (starts.length < 4 || !starts.some((s) => s < half) || !starts.some((s) => s >= half)) return
+  }
+  const track = await subsync.speechTrack(inputFor(found), duration, starts)
+  const fits = entry.files.map((cues) => ({ cues, ...subsync.fit(track, cues) }))
+  const best = [...fits].sort((a, b) => b.score - a.score)[0]
+  if (!best || !best.sure) return
+  const which = fits.indexOf(best)
+  note(`${name}: ${lang} subtitles from file ${which + 1} of ${fits.length}, ${best.delay ? `moved ${best.delay > 0 ? 'later' : 'earlier'} by ${Math.abs(best.delay)} s` : 'left as they were'}`
+    + ` (read ${track.read} stretches; best ${best.found} s, halves ${best.halves.join('/')}, ${best.score.toFixed(3)} vs ${best.atZero.toFixed(3)})`)
+  // Not sure yet while streaming and only part of it was read: kept for now, checked again with more.
+  const cues = best.delay ? best.cues.map((c) => ({ ...c, start: c.start + best.delay, end: c.end + best.delay })) : best.cues
+  if (whole || starts.length >= 8 || best.delay) entry.result = { cues, delay: best.delay }
+}
 
 route('POST', '/api/now', async (req, res) => {
   const body = await readBody(req)
