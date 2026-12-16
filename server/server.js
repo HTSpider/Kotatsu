@@ -1020,6 +1020,10 @@ route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
         subdlTexts(id, type, lang, score).catch(() => []),
       ])
       entry.files = [...texts, ...more].map((t) => player.parseSrt(t.replace(/^\uFEFF/, ''))).filter((cues) => cues.length > 20)
+      // The first one was made for this very copy (the same release group, e.g. both YIFY): nearly always right as it is.
+      const group = releaseGroup(found.fileName || '')
+      const firstName = picks[texts.findIndex((t) => player.parseSrt(t.replace(/^\uFEFF/, '')).length > 20)]
+      entry.sameCopy = Boolean(group && firstName && words(`${firstName.movieReleaseName} ${firstName.subtitleFileName}`).has(group))
       return entry.files[0] || []
     })().catch(() => { openSubs.delete(saved); return [] })
     openSubs.set(saved, entry)
@@ -1032,8 +1036,18 @@ route('GET', /^\/api\/opensubs\/([\w-]+)$/, async (req, res, q, [key]) => {
   if (!entry.busy) entry.busy = lineUp(key, found, entry, meta.name || found.title, lang).finally(() => { entry.busy = null })
   // A finished file is checked in a second or two: worth waiting for. A stream answers now and is asked again.
   if (found.done || found.mode === 'local') await Promise.race([entry.busy, new Promise((r) => setTimeout(r, 15000))])
-  send(res, 200, entry.result ? done() : { cues: first, syncing: entry.tries < 60 })
+  send(res, 200, entry.result ? done() : { cues: first, syncing: entry.tries < 60, sameCopy: entry.sameCopy })
 })
+
+// The group that made a release, from its file name: "Captain.Phillips.2013.1080p.BluRay.x264.YIFY.mp4" -> "yify",
+// "Show.S01E01.1080p.WEB.h264-ETHEL.mkv" -> "ethel". Not a codec, size or source word.
+const NOT_GROUP = /^(mp4|mkv|avi|m4v|webm|x264|x265|h264|h265|hevc|avc|aac\d*|ac3|dts|ddp?\d*|atmos|\d{3,4}p|web|webrip|dl|bluray|brrip|bdrip|hdtv|remux|10bit|hdr|dv|proper|repack|internal|\d+)$/i
+function releaseGroup(fileName) {
+  const parts = fileName.replace(/\.[a-z0-9]{2,4}$/i, '').split(/[^a-zA-Z0-9]+/).filter(Boolean)
+  if (parts.length < 4) return null // "movie.mp4": no release name to go on
+  for (let i = parts.length - 1; i >= Math.max(0, parts.length - 2); i--) if (!NOT_GROUP.test(parts[i]) && parts[i].length >= 2) return parts[i].toLowerCase()
+  return null
+}
 
 // More subtitle files from SubDL, with your free SubDL key (Settings): often full English subtitles where OpenSubtitles
 // has only a few, or none. The few whose release names are most like the video's file; each is a zip with the .srt in it.
@@ -1066,6 +1080,8 @@ async function lineUp(key, found, entry, name, lang) {
   if (!(duration > 120)) return
   let starts = subsync.stretches(duration)
   const whole = found.done || found.mode === 'local'
+  // While streaming, only stretches already downloaded are read: fetching them first was tried (to check before the film
+  // starts) and a fresh Captain Phillips stream had 197 MB after three minutes, people sending the parts being played.
   if (whole) starts = starts.filter((s, i) => i % 2 === 1 || starts.length === 1) // eight is plenty
   else {
     const there = await torrents.have(key, starts.map((s) => [s / duration - 0.01, (s + subsync.STRETCH) / duration + 0.01]))

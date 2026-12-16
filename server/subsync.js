@@ -68,13 +68,17 @@ function speechPiece(input, from, length) {
 }
 
 // The whole video's length of frames, filled in for the stretches read (starts, in seconds).
-export async function speechTrack(input, duration, starts) {
+// onPiece(done, total): after each stretch is read, for a progress bar.
+export async function speechTrack(input, duration, starts, onPiece = () => {}) {
   const frames = Math.ceil(duration * FPS)
   const value = new Float64Array(frames), have = new Uint8Array(frames)
   const length = starts.length === 1 && starts[0] === 0 && duration <= 8 * STRETCH ? duration : STRETCH
   const pieces = []
+  let finished = 0
+  onPiece(0, starts.length)
   for (let i = 0; i < starts.length; i += 4) { // four at a time
-    pieces.push(...await Promise.all(starts.slice(i, i + 4).map((s) => speechPiece(input, s, length).catch(() => null))))
+    pieces.push(...await Promise.all(starts.slice(i, i + 4).map((s) => speechPiece(input, s, length).catch(() => null)
+      .finally(() => onPiece(++finished, starts.length)))))
   }
   let read = 0
   starts.forEach((s, k) => {

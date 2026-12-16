@@ -698,10 +698,14 @@ export async function openPlayer(args) {
       state.askedEnglish = true
       const reply = await api(`/api/opensubs/${key}?lang=eng`).catch(() => null)
       if (reply?.cues?.length) {
-        state.cues.en = reply.cues
+        // Still being checked against the dialogue: none shown until then (unchecked ones can be many seconds out:
+        // lines for Captain Phillips' Somali scenes landed on English talking, user saw it 2026-12-16).
+        // Made for another copy and still being checked: held back until then (unchecked, they can be many seconds out:
+        // lines for Captain Phillips' Somali scenes landed on English talking). Made for this very copy: shown at once.
+        state.cues.en = reply.syncing && !reply.sameCopy ? [] : reply.cues
         state.complete.en = true
         state.tracks.en = 'opensubs'
-        if (reply.syncing) syncLater('eng')
+        if (reply.syncing) syncLater('eng', reply.cues)
         sayLined(reply.lined)
       }
     }
@@ -730,10 +734,10 @@ export async function openPlayer(args) {
       state.askedOpenSubs = true
       const reply = await api(`/api/opensubs/${key}`).catch(() => null)
       if (reply?.cues?.length) {
-        state.cues.ja = reply.cues
+        state.cues.ja = reply.syncing && !reply.sameCopy ? [] : reply.cues
         state.complete.ja = true
         state.tracks.ja = 'opensubs'
-        if (reply.syncing) syncLater('jpn')
+        if (reply.syncing) syncLater('jpn', reply.cues)
         sayLined(reply.lined)
       }
     }
@@ -863,30 +867,40 @@ export async function openPlayer(args) {
       title="${PART_NAME[s.type] || 'Skippable'} · ${clock(s.start)}–${clock(s.end)}"></i>`).join('')
   }
 
-  // Downloaded subtitles are lined up with the dialogue on Kotatsu's side (server/subsync.js). While that's still going
-  // (a stream that hasn't downloaded enough yet), the lines as found show, and the lined-up ones replace them when ready.
   // A word when downloaded subtitles were moved to fit, so you know they were checked.
   function sayLined(lined) {
-    if (!lined || (!lined.delay && (lined.ratio || 1) === 1)) return
+    if (!lined || (!lined.delay && (lined.ratio || 1) === 1) || state.saidLined) return
+    state.saidLined = true
     const parts = []
     if (lined.delay) parts.push(`${Math.abs(lined.delay).toFixed(1)} s ${lined.delay > 0 ? 'later' : 'earlier'}`)
     if ((lined.ratio || 1) !== 1) parts.push('speed matched')
     toast(`Subtitles lined up with the dialogue (${parts.join(', ')})`, 'good')
   }
-  function syncLater(lang) {
+  // Downloaded subtitles are lined up with the dialogue on Kotatsu's side (server/subsync.js). While that's still going
+  // (a stream that hasn't downloaded enough yet) none show; the lined-up ones appear when ready. If it still can't tell
+  // after 3 minutes, the lines as found show meanwhile (better than none), and are swapped if it settles later.
+  function syncLater(lang, found) {
     const which = lang === 'eng' ? 'en' : 'ja'
+    const since = performance.now()
+    let fallback = false
+    const use = (cues) => {
+      state.cues[which] = cues
+      if (which === 'ja') { state.jaAsFound = cues; state.alignedWith = 0 } // lined up with English again
+    }
     const again = async () => {
       if (state.closed) return
       const reply = await api(`/api/opensubs/${key}${lang === 'eng' ? '?lang=eng' : ''}`).catch(() => null)
       if (state.closed) return
-      if (reply?.cues?.length) {
-        state.cues[which] = reply.cues
-        if (which === 'ja') { state.jaAsFound = reply.cues; state.alignedWith = 0 } // lined up with English again
+      if (reply?.cues?.length) found = reply.cues
+      if (reply && !reply.syncing) {
+        use(found)
         sayLined(reply.lined)
+        return
       }
-      if (!reply || reply.syncing) timers.push(setTimeout(again, 20000))
+      if (!fallback && performance.now() - since > 180000) { fallback = true; use(found) }
+      timers.push(setTimeout(again, 15000))
     }
-    timers.push(setTimeout(again, 20000))
+    timers.push(setTimeout(again, 15000))
   }
 
   // ----- Skip opening / ending, and Next episode -----
