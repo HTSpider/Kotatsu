@@ -402,11 +402,18 @@ export function scoreStream(s, { english = false, country = '' } = {}) {
   const local = !dub && localDual(s, country)
   if (dub) points -= 400
   if (local) points -= 300
+  // Made in English (an American or British film): every copy has English, so naming it earns nothing, and a second
+  // track ("DUAL", English · Portuguese) is a dub made for another country, not a choice you'd want. Captain Phillips'
+  // Brazilian "DUAL" with 52 seeders beat YIFY's with 120 of the same quality (user asked, 2026-12-16).
+  const madeInEnglish = /United States|United Kingdom|Canada|Australia|Ireland|New Zealand/i.test(country) && !english
+  const otherTrack = String(s.flags || '').split(' · ').some((f) => f && !/English|Multi/i.test(f))
+  if (madeInEnglish) { if (otherTrack || OTHER_LANGUAGE.test(text)) points -= 60 }
+  else if (local) { /* counted above */ }
   else if (/English/i.test(s.flags || '') && !localFirst(s, country)) points += 40 // English audio or subtitles named
   // A release made for another country first (a Russian name, a Russian dub as the first track, "Dub + Original"):
   // English is in there, but it isn't what plays or shows by default.
   if (!dub && !local && localFirst(s, country)) points -= 80
-  if (!dub && !local && /dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b|jpn?[ ._+&/-]*eng|eng[ ._+&/-]*jpn?|japanese[ ._+&/-]*english|english[ ._+&/-]*japanese/i.test(text) || (/English/i.test(s.flags || '') && /Japanese/i.test(s.flags || ''))) points += 120
+  if (!madeInEnglish && !dub && !local && /dual[ ._-]?audio|multi[ ._-]?audio|\bdual\b|jpn?[ ._+&/-]*eng|eng[ ._+&/-]*jpn?|japanese[ ._+&/-]*english|english[ ._+&/-]*japanese/i.test(text) || (/English/i.test(s.flags || '') && /Japanese/i.test(s.flags || ''))) points += 120
   if (/multi[ ._-]?subs?|multiple[ ._-]subtitle|jpn?[ ._-]?subs?|japanese[ ._-]subs?/i.test(text)) points += 60
   if (/(?<!erai-)\braws?\b/i.test(text) && !/sub/i.test(text)) points -= 150
   if (english) points += DUBBED.test(text) ? 400 : -200

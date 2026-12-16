@@ -425,7 +425,8 @@ export async function openPlayer(args) {
 
   // How much of the torrent is on the PC so far (the icon by the volume; hover for speed and people connected).
   const dl = $('.dl-progress')
-  const mb = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`)
+  // Counted in 1024s, like the sources list (26.18 GB there showed as 28.11 GB here).
+  const mb = (n) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : `${Math.round(n / 2 ** 20)} MB`)
   const showDownload = async () => {
     if (state.closed || !key) return
     const job = (await api('/api/jobs').catch(() => [])).find((j) => j.key === key)

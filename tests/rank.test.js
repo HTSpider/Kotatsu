@@ -39,3 +39,10 @@ test("on the phone, HEVC it can't decode is passed over", () => {
   assert.equal(best([s('1080p', 150, 'Show.1080p.x265'), avc]), avc)
   delete settings.deviceCodecs
 })
+
+test('a film made in English: a busier plain copy beats a dual-audio one made for another country', () => {
+  delete settings.quality
+  const yify = s('1080p', 120, 'Captain Phillips (2013) 1080p BrRip x264 - YIFY')
+  const dual = s('1080p', 52, 'Capitão.Phillips.2013.WEB-DL.1080p.x264.DUAL.5.1', { flags: 'English · Portuguese' })
+  assert.equal(best([dual, yify], { country: 'United States, United Kingdom' }), yify)
+})

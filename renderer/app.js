@@ -1603,11 +1603,16 @@ async function start(videoId, mode, chosen) {
   // skip: sources the player already gave up on (nobody connected), so the next best one is used.
   const prepare = async (skip = []) => {
     let stream = chosen && !skip.length ? { ...chosen, picked: true } : null // picked yourself: Resume keeps it even if it looks bad
-    // Resuming uses the same source as last time, so the spot matches.
-    if (!stream && !skip.length && mode === 'stream' && saved?.videoId === videoId && saved.stream) stream = saved.stream
+    // Resuming uses the same source as last time, so the spot matches: always one you picked yourself, otherwise only
+    // while it isn't far bigger than today's best (Captain Phillips came back on a 26 GB REMUX at 0.4 MB/s when a
+    // 2-4 GB copy was there, user saw it 2026-12-16).
+    const last = !stream && !skip.length && mode === 'stream' && saved?.videoId === videoId ? saved.stream : null
+    if (last?.picked) stream = last
     if (!stream) {
       const { streams, best } = await api(`/api/streams?type=${info.type}&id=${encodeURIComponent(videoId)}`)
-      stream = best && !skip.includes(best.infoHash) ? best : streams.find((s) => !skip.includes(s.infoHash) && s.seeders >= 5)
+      const gb = (size) => { const m = /([\d.]+)\s*([KMGT])B/i.exec(size || ''); return m ? Number(m[1]) * { K: 1e-6, M: 1e-3, G: 1, T: 1000 }[m[2].toUpperCase()] : null }
+      if (last && (!best || !(gb(last.size) > 2 * gb(best.size)))) stream = last
+      else stream = best && !skip.includes(best.infoHash) ? best : streams.find((s) => !skip.includes(s.infoHash) && s.seeders >= 5)
       if (!stream) throw new Error("Couldn't find any sources for this one.")
     }
     const { key } = await api('/api/open', {
