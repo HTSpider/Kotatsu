@@ -28,6 +28,8 @@ const emit = (name, job, extra = {}) => send({ type: 'event', name, key: job.key
 // Every open connection takes a line in the home router's connection table, which only has room for a few thousand.
 // 150 per torrent, with a dozen warm-ups open at once, filled it, and the router then dropped everyone else's new
 // connections (Discord voice, web pages, Anki sync). 80 people at once is still plenty to stream from.
+// maxConns alone wasn't enough: WebTorrent only counts people already connected, so it still dialled hundreds at once.
+// tools/patch-webtorrent.cjs also caps attempts across all torrents (24 at once, 8 new a second).
 const client = new WebTorrent({ maxConns: 80 })
 
 // Warm-ups are guesses, so they're kept small: only the newest few are open (each list of streams warms its top 5),
