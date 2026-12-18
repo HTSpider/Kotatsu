@@ -15,6 +15,7 @@ function patch(file, from, to, label) {
   const full = path.join(lib, file)
   let text = fs.readFileSync(full, 'utf8')
   if (text.includes(to)) return console.log(`webtorrent patch already in: ${label}`)
+  if (Array.isArray(from)) from = [...from].reverse().find((f) => text.includes(f)) || from[0] // the newest older version first
   if (!text.includes(from)) throw new Error(`webtorrent patch "${label}" no longer fits ${file}; WebTorrent may have changed`)
   text = text.replace(from, to)
   fs.writeFileSync(full, text)
@@ -41,18 +42,49 @@ patch('torrent.js',
       if (peer.retries >= RECONNECT_WAIT.length) {`,
   'uTP failure falls back to TCP at once')
 
+// Older Kotatsu versions of the patches below, so an already-patched WebTorrent (the built app's) is upgraded in place.
+const older = require('./webtorrent-patch-0.2.19.json')
+
 patch('torrent.js',
-  `import VERSION from '../version.cjs'
-`,
+  [`import VERSION from '../version.cjs'
+`, older.helpers],
   `import VERSION from '../version.cjs'
 
 // Kotatsu: every connection attempt takes a line in the home router's connection table, and one that nobody answers
 // keeps it for a minute or two. So attempts are capped across all torrents: at most KOTATSU_DIALING at once, and at most
 // KOTATSU_DIALS_PER_SECOND new ones a second. People waiting their turn stay in each torrent's queue.
-const KOTATSU_DIALING = 24
-const KOTATSU_DIALS_PER_SECOND = 8
-function kotatsuMayDial (client) {
-  if ((client.kotatsuDialing || 0) >= KOTATSU_DIALING) return false
+// What you're playing or downloading goes first: warm-ups (torrent.peek) get at most KOTATSU_WARM_DIALING of the places,
+// and none while a real torrent still has people to try. Freed places go round the torrents in turn, newest first, so an
+// old torrent with hundreds of dead addresses can't take every one.
+// Attempts are counted from the ones actually still open, and one older than KOTATSU_DIAL_GIVE_UP no longer counts. A
+// running count that missed a single "done" crept up over a long session until nothing dialled at all (every film sat
+// at 0 people, 2026-12-18).
+const KOTATSU_DIALING = 48
+const KOTATSU_DIALS_PER_SECOND = 16
+const KOTATSU_WARM_DIALING = 12
+const KOTATSU_DIAL_GIVE_UP = 30_000
+function kotatsuDialing (client, torrent) {
+  const pending = client.kotatsuPending
+  let all = 0; let warm = 0; let mine = 0
+  if (!pending) return { all, warm, mine }
+  const now = Date.now()
+  for (const [conn, a] of pending) {
+    if (now - a.at > KOTATSU_DIAL_GIVE_UP || conn.destroyed || a.torrent.destroyed) { pending.delete(conn); continue }
+    all++
+    if (a.warm) warm++
+    if (a.torrent === torrent) mine++
+  }
+  return { all, warm, mine }
+}
+const kotatsuWants = (t) => !t.destroyed && !t.paused && t._queue && t._queue.length > 0 &&
+  t._numConns + kotatsuDialing(t.client, t).mine < t.client.maxConns
+function kotatsuMayDial (client, torrent) {
+  const n = kotatsuDialing(client, torrent)
+  if (n.all >= KOTATSU_DIALING) { kotatsuDrainSoon(client); return false }
+  if (torrent.peek) {
+    if (n.warm >= KOTATSU_WARM_DIALING) { kotatsuDrainSoon(client); return false }
+    if (client.torrents.some((t) => !t.peek && kotatsuWants(t))) { kotatsuDrainSoon(client); return false }
+  }
   const now = Date.now()
   const b = client.kotatsuDials || (client.kotatsuDials = { tokens: KOTATSU_DIALS_PER_SECOND, at: now })
   b.tokens = Math.min(KOTATSU_DIALS_PER_SECOND, b.tokens + (now - b.at) * KOTATSU_DIALS_PER_SECOND / 1000)
@@ -61,53 +93,52 @@ function kotatsuMayDial (client) {
   kotatsuDrainSoon(client)
   return false
 }
+// While anyone is held back, look again shortly (also catches places freed by the 30-second give-up).
 function kotatsuDrainSoon (client) {
   if (client.kotatsuWake || client.destroyed) return
-  client.kotatsuWake = setTimeout(() => { client.kotatsuWake = null; kotatsuDrainAll(client) }, Math.ceil(1000 / KOTATSU_DIALS_PER_SECOND))
+  client.kotatsuWake = setTimeout(() => { client.kotatsuWake = null; kotatsuDrainAll(client) }, 250)
   if (client.kotatsuWake.unref) client.kotatsuWake.unref()
 }
 function kotatsuDrainAll (client) {
   if (client.destroyed || !client.torrents) return
-  for (const t of client.torrents) if (!t.destroyed && t._queue.length) t._drain()
+  const list = client.torrents.filter(kotatsuWants).reverse()
+  list.sort((x, y) => (x.peek ? 1 : 0) - (y.peek ? 1 : 0))
+  // Each _drain dials at most one person: go round until a whole round dials nobody.
+  for (let round = 0; round < 64; round++) {
+    const before = client.kotatsuPending ? client.kotatsuPending.size : 0
+    for (const t of list) if (!t.destroyed) t._drain()
+    if ((client.kotatsuPending ? client.kotatsuPending.size : 0) === before) break
+  }
 }
 `,
-  'shared cap on connection attempts (helpers)')
+  'shared cap on connection attempts (helpers, v2)')
 
 patch('torrent.js',
-  `this._numConns >= this.client.maxConns) {
+  [`this._numConns >= this.client.maxConns) {
       return
     }
-`,
-  `this._numConns + (this._kotatsuDialing || 0) >= this.client.maxConns) { // Kotatsu: attempts count too
+`, older.check],
+  `this._numConns >= this.client.maxConns) { // Kotatsu: attempts count too (in kotatsuWants)
       return
     }
-    if (!this._queue.length || !kotatsuMayDial(this.client)) return // Kotatsu: shared cap on attempts
+    if (!kotatsuWants(this) || !kotatsuMayDial(this.client, this)) return // Kotatsu: shared cap on attempts
 `,
-  'shared cap on connection attempts (check)')
+  'shared cap on connection attempts (check, v2)')
 
 patch('torrent.js',
-  `    peer.startConnectTimeout()
-`,
+  [`    peer.startConnectTimeout()
+`, older.count],
   `    peer.startConnectTimeout()
 
     // Kotatsu: this attempt holds a place until it connects or fails, then the next one waiting (any torrent) goes.
-    // The timer is only a safety net in case a connection never reports either.
     // The client is kept here: a closed torrent forgets it, and its connections can still finish after that.
     const kotatsuClient = this.client
-    this._kotatsuDialing = (this._kotatsuDialing || 0) + 1
-    kotatsuClient.kotatsuDialing = (kotatsuClient.kotatsuDialing || 0) + 1
-    let kotatsuDialDone = false
+    const kotatsuPending = kotatsuClient.kotatsuPending || (kotatsuClient.kotatsuPending = new Map())
+    kotatsuPending.set(conn, { at: Date.now(), warm: Boolean(this.peek), torrent: this })
     const kotatsuDialOver = () => {
-      if (kotatsuDialDone) return
-      kotatsuDialDone = true
-      clearTimeout(kotatsuDialNet)
-      this._kotatsuDialing -= 1
-      kotatsuClient.kotatsuDialing -= 1
-      queueMicrotask(() => kotatsuDrainAll(kotatsuClient))
+      if (kotatsuPending.delete(conn)) queueMicrotask(() => kotatsuDrainAll(kotatsuClient))
     }
-    const kotatsuDialNet = setTimeout(kotatsuDialOver, 30_000)
-    if (kotatsuDialNet.unref) kotatsuDialNet.unref()
     conn.once('connect', kotatsuDialOver)
     conn.once('close', kotatsuDialOver)
 `,
-  'shared cap on connection attempts (count)')
+  'shared cap on connection attempts (count, v2)')

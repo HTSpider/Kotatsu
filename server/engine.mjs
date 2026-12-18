@@ -470,6 +470,6 @@ setInterval(() => {
     t.kotatsuSince ||= Date.now()
     if (Date.now() - t.kotatsuSince > 60000) continue
     const kinds = t.wires.reduce((m, w) => ((m[w.type] = (m[w.type] || 0) + 1), m), {})
-    note(`${t.peek ? 'warm-up' : 'playing'} ${t.infoHash.slice(0, 8)} ${Math.round((Date.now() - t.kotatsuSince) / 1000)}s: details=${t.ready} found=${t.foundPeers?.size ?? '-'} connected=${t.numPeers} ${JSON.stringify(kinds)} ${(t.downloadSpeed / 1e6).toFixed(1)} MB/s`)
+    note(`${t.peek ? 'warm-up' : 'playing'} ${t.infoHash.slice(0, 8)} ${Math.round((Date.now() - t.kotatsuSince) / 1000)}s: details=${t.ready} found=${t.foundPeers?.size ?? '-'} connected=${t.numPeers} waiting=${t._queue?.length ?? '-'} trying=${client.kotatsuPending?.size ?? '-'} ${JSON.stringify(kinds)} ${(t.downloadSpeed / 1e6).toFixed(1)} MB/s`)
   }
 }, 4000)
