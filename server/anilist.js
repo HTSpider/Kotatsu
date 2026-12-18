@@ -347,7 +347,7 @@ export function thisSeason(now = new Date()) {
 
 export async function media(id) {
   const loggedIn = Boolean(settings.anilist?.token)
-  const data = await gql(`query ($id: Int) { Media(id: $id, type: ANIME) { ${MEDIA} description(asHtml: false)
+  const data = await gql(`query ($id: Int) { Media(id: $id, type: ANIME) { ${MEDIA} description(asHtml: false) trailer { id site }
       studios(isMain: true) { nodes { name } } ${loggedIn ? 'mediaListEntry { status progress repeat updatedAt score(format: POINT_10_DECIMAL) }' : ''}
       relations { edges { relationType node { id type format title { userPreferred english } coverImage { large } } } } } }`,
   { id: Number(id) }, { keepFor: 30 * 1000 })
@@ -356,6 +356,7 @@ export async function media(id) {
     ...brief(m),
     description: (m.description || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim(),
     studios: (m.studios?.nodes || []).map((s) => s.name),
+    trailer: m.trailer?.site === 'youtube' && /^[\w-]{11}$/.test((m.trailer.id || '').trim()) ? m.trailer.id.trim() : null, // some ids end in a tab
     list: m.mediaListEntry || null,
     loggedIn,
     related: (m.relations?.edges || [])

@@ -156,6 +156,8 @@ export async function meta(type, id) {
     director: [].concat(m.director || []),
     rating: m.imdbRating || '',
     country: m.country || '',
+    // A YouTube trailer, when Cinemeta knows one.
+    trailer: [...(m.trailers || []).map((t) => t.source), ...(m.trailerStreams || []).map((t) => t.ytId)].map((y) => String(y || '').trim()).find((y) => /^[\w-]{11}$/.test(y || '')) || null,
     episodes,
   }
 }

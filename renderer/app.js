@@ -60,6 +60,9 @@ export async function api(path, body, { wait } = {}) {
 }
 
 export const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+// A title's YouTube trailer, shown on its page beside the poster and name (nothing plays until you press it).
+export const trailerFrame = (yt) => (/^[\w-]{11}$/.test(yt || '')
+  ? `<div class="trailer"><iframe src="https://www.youtube-nocookie.com/embed/${yt}?rel=0&modestbranding=1&playsinline=1" title="Trailer" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>` : '')
 export const bg = (url) => (url ? `style="background-image:url('${esc(url)}')"` : '')
 
 export function toast(text, kind = '') {
@@ -953,6 +956,7 @@ const pages = {
         ${meta.logo ? `<img class="logo-img" src="${esc(meta.logo)}" alt="${esc(meta.name)}" onerror="this.replaceWith(Object.assign(document.createElement('h1'),{textContent:this.alt}))">` : `<h1>${esc(meta.name)}</h1>`}
         <div class="chips" style="display:flex;flex-wrap:wrap;gap:8px">${chips.join('')}</div>
       </div>
+      ${trailerFrame(meta.trailer)}
     </div>
     <div class="title-head">
       <p class="description">${esc(meta.description)}</p>${(meta.description || '').length > 240 ? '<button class="more-btn" data-action="more">More</button>' : ''}

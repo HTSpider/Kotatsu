@@ -1,5 +1,5 @@
 // The Anime tab and anime pages: your AniList lists, the episodes on your PC, and everything else to stream or download.
-import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills, pageKind, goingOfKind, kindRows } from './app.js'
+import { api, esc, trailerFrame, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills, pageKind, goingOfKind, kindRows } from './app.js'
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
@@ -153,6 +153,7 @@ export async function animeTitle(params, [id]) {
       ${m.english && m.english !== m.name ? `<div class="muted" style="font-size:16px">${esc(m.english)}${m.native ? ` · <span lang="ja">${esc(m.native)}</span>` : ''}</div>` : m.native ? `<div class="muted" lang="ja" style="font-size:16px">${esc(m.native)}</div>` : ''}
       <div class="chips" style="display:flex;flex-wrap:wrap;gap:8px">${chips.join('')}<span class="chip jp-chip" id="jp-chip" hidden></span></div>
     </div>
+    ${trailerFrame(m.trailer)}
   </div>
   <div class="title-head">
     ${m.description ? `<p class="description" style="white-space:pre-line">${esc(m.description)}</p>` : ''}${(m.description || '').length > 240 ? '<button class="more-btn" data-action="more">More</button>' : ''}
