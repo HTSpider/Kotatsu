@@ -21,6 +21,9 @@ export const icons = {
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
   mini: svg('<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><rect x="11.5" y="11" width="7.5" height="6" rx="1.2" fill="currentColor" stroke="none"/>'),
   expand: svg('<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>'),
+  // A clock with its hands turning back: what you watched and read lately.
+  history: svg('<path d="M3.6 12.5A8.5 8.5 0 1 0 6.2 5.8"/><path d="M3.5 4v4.2h4.2"/><path d="M12 7.6V12l3 1.9"/>', 'stroke-width="2"'),
+  check: svg('<path d="M5 12.5l4.2 4.2L19 7"/>', 'stroke-width="2.4"'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>', 'stroke-width="2.2"'),
   back: svg('<path d="M15 5l-7 7 7 7"/>', 'stroke-width="2.2"'),
   back10: svg('<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/><text x="12" y="15.5" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif" font-weight="700">10</text>'),

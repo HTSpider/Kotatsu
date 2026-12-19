@@ -87,7 +87,7 @@ const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${(n / 1e6).toF
 const episodeLabel = (season, episode) => `S${season} E${episode}`
 
 // Side bar icons
-const RAIL_NAMES = { home: 'Home', movies: 'Film &amp; TV', anime: 'Anime', manga: 'Manga', planning: 'Planning', downloads: 'Downloads', settings: 'Settings' }
+const RAIL_NAMES = { home: 'Home', movies: 'Film &amp; TV', anime: 'Anime', manga: 'Manga', planning: 'Planning', history: 'History', downloads: 'Downloads', settings: 'Settings' }
 icons.planning ||= icons.plan
 for (const link of document.querySelectorAll('.rail a[data-tab]')) link.insertAdjacentHTML('afterbegin', `${icons[link.dataset.tab]}<span class="rail-name">${RAIL_NAMES[link.dataset.tab]}</span>`)
 
@@ -865,6 +865,92 @@ function waitForTrakt() {
   }, 3000)
 }
 
+// ----- History (the page is in pages.history) -----
+// The day heading for a time: Today, Yesterday, the weekday this week, else the date.
+function dayName(at) {
+  const d = new Date(at)
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((start(new Date()) - start(d)) / 86400000)
+  if (days <= 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  if (days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' })
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
+}
+// Where a line takes you: the title's own page.
+const historyHref = (h) => (h.type === 'movie' || h.type === 'series' ? `#/title/${h.type}/${h.id}`
+  : h.type === 'anime' && h.anilistId ? `#/anime/${h.anilistId}`
+  : h.type === 'manga-webnovel' ? `#/manga/${h.id}`
+  : String(h.type).startsWith('manga') && h.anilistId ? `#/manga/${h.anilistId}` : '')
+function historyWhat(h) {
+  if (h.type === 'movie') return 'Film'
+  if (h.type === 'series') return `${episodeLabel(h.season, h.episode)}${h.episodeName ? ` · ${h.episodeName}` : ''}`
+  if (h.type === 'anime') return `Episode ${h.episode}${h.episodeName ? ` · ${h.episodeName}` : ''}`
+  if (h.type === 'manga') return `Chapter ${h.episode}`
+  if (h.type === 'manga-raw') return `Volume ${h.episode} · Japanese`
+  if (h.type === 'manga-novel') return `Volume ${h.episode}${h.episodeName ? ` · ${h.episodeName}` : ''}`
+  if (h.type === 'manga-webnovel') return h.episodeName || `Chapter ${h.episode}`
+  return h.episodeName || (h.episode != null ? `Part ${h.episode}` : '')
+}
+function historyLine(h, now) {
+  const reading = String(h.type).startsWith('manga')
+  const pct = h.type === 'manga-novel' || h.type === 'manga-webnovel' ? h.position / 100 : h.position / (h.duration || 1)
+  const stateText = reading ? (h.type === 'manga-novel' || h.type === 'manga-webnovel' ? `${Math.round(h.position)}% read` : `Page ${h.position} of ${h.duration}`) : `${Math.max(1, Math.round((h.duration - h.position) / 60))}m left`
+  const state = h.finished ? `<span class="done">${icons.check || ''}${reading ? 'Read' : 'Watched'}</span>`
+    : reading ? `<span>${h.type === 'manga-novel' || h.type === 'manga-webnovel' ? `${Math.round(h.position)}% read` : `Page ${h.position} of ${h.duration}`}</span>`
+      : `<span>${Math.max(1, Math.round((h.duration - h.position) / 60))}m left</span>`
+  const time = new Date(h.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  // Resume: only on the line where you are in that title now, when it isn't finished.
+  const p = now.get(h.id)
+  const resume = p && p.videoId === h.videoId && !p.finished ? `<button class="btn small" data-action="resume" data-id="${esc(h.id)}" aria-label="${reading ? 'Continue' : 'Resume'} ${esc(h.name)}">${icons.play}<span>${reading ? 'Continue' : 'Resume'}</span></button>` : ''
+  const href = historyHref(h)
+  const tag = href ? 'a' : 'div'
+  return `<div class="history-line removable" data-name="${esc(`${h.name} ${h.english || ''}`.toLowerCase())}">
+    <${tag} class="history-open"${href ? ` href="${href}"` : ''}>
+      <div class="shot" ${bg(h.background || h.poster)}>${h.finished ? '' : `<div class="bar"><i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i></div>`}</div>
+      <div class="words"><b>${esc(h.name)}</b><span class="what">${esc(historyWhat(h))}</span><span class="when">${time} · ${h.finished ? (reading ? 'Read' : 'Watched') : stateText}</span></div>
+    </${tag}>
+    <div class="history-side"><time>${time}</time>${state}</div>
+    <div class="history-actions">${resume}<button class="forget" data-action="history-remove" data-key="${esc(h.key)}" aria-label="Remove ${esc(h.name)} from History" title="Remove from History">${icons.close}</button></div>
+  </div>`
+}
+// The next lines of History (150 at a time), under their day headings.
+const HISTORY_STEP = 150
+function moreHistory() {
+  const h = current.history
+  const box = document.getElementById('history-days')
+  if (!h || !box) return
+  const next = h.lines.slice(h.drawn, h.drawn + HISTORY_STEP)
+  let html = ''
+  let carry = '' // lines of the day already on the page (Show more carrying on with it)
+  let open = false
+  let day = h.drawn ? dayName(h.lines[h.drawn - 1].at) : null
+  for (const line of next) {
+    const name = dayName(line.at)
+    if (name !== day) {
+      if (open) html += '</div></section>'
+      html += `<section class="history-day"><h2>${esc(name)}</h2><div class="history-lines">`
+      open = true
+      day = name
+    }
+    if (open) html += historyLine(line, h.now)
+    else carry += historyLine(line, h.now)
+  }
+  if (open) html += '</div></section>'
+  if (carry) box.querySelector('.history-day:last-of-type .history-lines')?.insertAdjacentHTML('beforeend', carry)
+  if (html) box.insertAdjacentHTML('beforeend', html)
+  h.drawn += next.length
+  const more = document.querySelector('.history-more')
+  if (more) more.innerHTML = h.drawn < h.lines.length ? `<button class="btn" data-action="history-more">Show more</button>` : ''
+  filterHistory()
+}
+// The search box: lines whose title has the words; days left empty are hidden.
+function filterHistory() {
+  const words = (document.getElementById('history-search')?.value || '').trim().toLowerCase()
+  for (const line of document.querySelectorAll('.history-line')) line.hidden = Boolean(words) && !line.dataset.name.includes(words)
+  for (const day of document.querySelectorAll('.history-day')) day.hidden = ![...day.querySelectorAll('.history-line')].some((l) => !l.hidden)
+}
+document.addEventListener('input', (event) => { if (event.target.id === 'history-search') filterHistory() })
+
 const pages = {
   async home() {
     const [progress, movies, shows, popularAnime, animeHome, forYou, plan] = await Promise.all([
@@ -1036,6 +1122,28 @@ const pages = {
     }
     if (!plan.length && !animePlan.length && !mangaPlan.length) html += '<p class="empty">Nothing planned yet. The bookmark on a poster, or on a title’s page, adds it here (anime and manga come from your AniList Planning list).</p>'
     return html + '</div>'
+  },
+
+  // Everything you've watched and read lately, one line per episode, film or chapter, by day (server/history.js).
+  async history(params) {
+    const [lines, progress] = await Promise.all([api('/api/history'), api('/api/progress').catch(() => [])])
+    const kinds = [['all', 'Everything', () => true], ['movies', 'Movies', (h) => h.type === 'movie'], ['shows', 'Shows', (h) => h.type === 'series'],
+      ['anime', 'Anime', (h) => h.type === 'anime'], ['manga', 'Manga', (h) => h.type === 'manga' || h.type === 'manga-raw'],
+      ['light-novels', 'Light novels', (h) => h.type === 'manga-novel'], ['web-novels', 'Web novels', (h) => h.type === 'manga-webnovel']]
+    const present = kinds.filter(([k, , fits]) => k === 'all' || lines.some(fits))
+    const show = present.find(([k]) => k === params.get('kind')) || present[0]
+    const shown = lines.filter(show[2])
+    // Where you are in each title now: its newest line gets Resume (older ones open the title's page).
+    const now = new Map(progress.map((p) => [p.id, p]))
+    current.history = { lines: shown, now, drawn: 0 }
+    let html = `<div class="content history-page"><div class="page-head"><h1 class="page-title">History</h1>
+      ${lines.length ? '<button class="btn small" data-action="history-clear">Clear history</button>' : ''}</div>`
+    if (!lines.length) return `${html}<p class="empty">Nothing yet. Every episode, film and chapter you watch or read shows up here, newest first.</p></div>`
+    html += `<div class="seasons" role="tablist">${present.map(([k, label, fits]) => `<a role="tab" aria-selected="${k === show[0]}" class="pill ${k === show[0] ? 'on' : ''}" href="#/history${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${lines.filter(fits).length}</small></a>`).join('')}</div>
+      <label class="history-search">${icons.search}<input id="history-search" placeholder="Search your history" aria-label="Search your history" autocomplete="off" spellcheck="false"></label>
+      <div id="history-days"></div><div class="history-more"></div></div>`
+    setTimeout(() => moreHistory(), 0)
+    return html
   },
 
   async downloads() {
@@ -2100,6 +2208,25 @@ document.addEventListener('click', async (event) => {
       forgetSnapshots()
       searchCache.clear()
       toast(on ? `Added ${a.name} to Planning (and your AniList)` : `Removed ${a.name} from Planning and your AniList`, 'good')
+    } else if (a.action === 'history-more') {
+      moreHistory()
+    } else if (a.action === 'history-remove') {
+      el.disabled = true
+      try { await api('/api/history/remove', { key: a.key }) } catch (error) { el.disabled = false; return toast(error.message, 'bad') }
+      const line = el.closest('.history-line')
+      line.style.transition = 'opacity .2s, transform .2s'
+      line.style.opacity = '0'
+      line.style.transform = 'translateX(12px)'
+      setTimeout(() => {
+        const day = line.closest('.history-day')
+        line.remove()
+        if (day && !day.querySelector('.history-line')) day.remove()
+      }, 200)
+    } else if (a.action === 'history-clear') {
+      if (!confirm('Clear your whole History? Continue watching and your lists stay as they are.')) return
+      await api('/api/history/clear', {})
+      show()
+      toast('History cleared', 'good')
     } else if (a.action === 'unplan') {
       el.disabled = true
       try {

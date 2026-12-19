@@ -32,6 +32,7 @@ import * as pcsync from './pcsync.js'
 import * as cloud from './cloud.js'
 import * as seen from './seen.js'
 import * as planning from './planning.js'
+import * as history from './history.js'
 import * as recs from './recs.js'
 import * as remote from './remote.js'
 import * as trakt from './trakt.js'
@@ -1647,6 +1648,15 @@ route('GET', '/api/progress', async (req, res) => {
   send(res, 200, Object.values(progress).map(keep).sort((a, b) => b.updated - a.updated))
 })
 
+// History: every episode, film and chapter you've watched or read lately, newest first (server/history.js).
+route('GET', '/api/history', async (req, res) => send(res, 200, history.list()))
+route('POST', '/api/history/remove', async (req, res) => {
+  const b = await readBody(req)
+  history.remove({ key: typeof b.key === 'string' ? b.key : null, id: typeof b.id === 'string' ? b.id : null })
+  send(res, 200, { ok: true })
+})
+route('POST', '/api/history/clear', async (req, res) => { history.clear(); send(res, 200, { ok: true }) })
+
 // Takes something out of Continue watching. Your AniList list isn't touched.
 route('POST', '/api/progress/remove', async (req, res) => {
   const b = await readBody(req)
@@ -1811,6 +1821,7 @@ route('POST', '/api/progress', async (req, res) => {
   }
   if (finished) progress[b.id].next = before?.videoId === b.videoId && before.next ? before.next : await nextAfter(b).catch(() => null)
   saveProgress()
+  history.note(progress[b.id])
   if (finished && !(before?.finished && before.videoId === b.videoId)) { rememberFinished(progress[b.id]); trakt.syncSoon() }
   pcsync.progressChanged(finished) // the phone app tells your PC by itself
   cloud.progressChanged(finished) // and the cloud mailbox, for when the other device is off
