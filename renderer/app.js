@@ -866,15 +866,31 @@ function waitForTrakt() {
 }
 
 // ----- History (the page is in pages.history) -----
-// The day heading for a time: Today, Yesterday, the weekday this week, else the date.
+// How many days ago a time was (0 = today).
+function daysAgo(at) {
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  return Math.round((start(new Date()) - start(new Date(at))) / 86400000)
+}
+// The heading a time goes under: Today, Yesterday, This week, This month, then the month (and year when it isn't this one).
+// Wide groups, so each row fills up with cards instead of one card a day.
 function dayName(at) {
   const d = new Date(at)
-  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
-  const days = Math.round((start(new Date()) - start(d)) / 86400000)
+  const now = new Date()
+  const days = daysAgo(at)
   if (days <= 0) return 'Today'
   if (days === 1) return 'Yesterday'
-  if (days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' })
-  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
+  if (days < 7) return 'This week'
+  if (d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) return 'Earlier this month'
+  return d.toLocaleDateString(undefined, { month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })
+}
+// When on a card: the time for today and yesterday, the weekday this week, else the date.
+function whenLabel(at) {
+  const d = new Date(at)
+  const days = daysAgo(at)
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  if (days <= 1) return time
+  if (days < 7) return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 // Where a line takes you: the title's own page.
 const historyHref = (h) => (h.type === 'movie' || h.type === 'series' ? `#/title/${h.type}/${h.id}`
@@ -891,27 +907,28 @@ function historyWhat(h) {
   if (h.type === 'manga-webnovel') return h.episodeName || `Chapter ${h.episode}`
   return h.episodeName || (h.episode != null ? `Part ${h.episode}` : '')
 }
+// One History card: the same card as Continue watching. Where you are in that title now plays on click; older ones open its page.
 function historyLine(h, now) {
   const reading = String(h.type).startsWith('manga')
-  const pct = h.type === 'manga-novel' || h.type === 'manga-webnovel' ? h.position / 100 : h.position / (h.duration || 1)
-  const stateText = reading ? (h.type === 'manga-novel' || h.type === 'manga-webnovel' ? `${Math.round(h.position)}% read` : `Page ${h.position} of ${h.duration}`) : `${Math.max(1, Math.round((h.duration - h.position) / 60))}m left`
-  const state = h.finished ? `<span class="done">${icons.check || ''}${reading ? 'Read' : 'Watched'}</span>`
-    : reading ? `<span>${h.type === 'manga-novel' || h.type === 'manga-webnovel' ? `${Math.round(h.position)}% read` : `Page ${h.position} of ${h.duration}`}</span>`
-      : `<span>${Math.max(1, Math.round((h.duration - h.position) / 60))}m left</span>`
-  const time = new Date(h.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  // Resume: only on the line where you are in that title now, when it isn't finished.
+  const novel = h.type === 'manga-novel' || h.type === 'manga-webnovel'
+  const pct = novel ? h.position / 100 : h.position / (h.duration || 1)
+  const left = reading ? (novel ? `${Math.round(h.position)}% read` : `Page ${h.position} of ${h.duration}`) : `${Math.max(1, Math.round((h.duration - h.position) / 60))}m left`
+  const time = whenLabel(h.at)
+  const badge = h.type === 'movie' ? 'Film' : h.type === 'series' ? episodeLabel(h.season, h.episode) : h.type === 'anime' ? `Episode ${h.episode}`
+    : h.type === 'manga-raw' ? `第${h.episode}巻` : h.type === 'manga-novel' ? `Vol. ${h.episode}` : `Chapter ${h.episode}`
+  const what = h.type === 'movie' ? 'Film' : h.type === 'series' || h.type === 'anime' ? (h.episodeName || badge) : historyWhat(h)
   const p = now.get(h.id)
-  const resume = p && p.videoId === h.videoId && !p.finished ? `<button class="btn small" data-action="resume" data-id="${esc(h.id)}" aria-label="${reading ? 'Continue' : 'Resume'} ${esc(h.name)}">${icons.play}<span>${reading ? 'Continue' : 'Resume'}</span></button>` : ''
+  const resumable = p && p.videoId === h.videoId && !p.finished
   const href = historyHref(h)
-  const tag = href ? 'a' : 'div'
-  return `<div class="history-line removable" data-name="${esc(`${h.name} ${h.english || ''}`.toLowerCase())}">
-    <${tag} class="history-open"${href ? ` href="${href}"` : ''}>
-      <div class="shot" ${bg(h.background || h.poster)}>${h.finished ? '' : `<div class="bar"><i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i></div>`}</div>
-      <div class="words"><b>${esc(h.name)}</b><span class="what">${esc(historyWhat(h))}</span><span class="when">${time} · ${h.finished ? (reading ? 'Read' : 'Watched') : stateText}</span></div>
-    </${tag}>
-    <div class="history-side"><time>${time}</time>${state}</div>
-    <div class="history-actions">${resume}<button class="forget" data-action="history-remove" data-key="${esc(h.key)}" aria-label="Remove ${esc(h.name)} from History" title="Remove from History">${icons.close}</button></div>
-  </div>`
+  const open = resumable ? `href="#" data-action="resume" data-id="${esc(h.id)}"` : `href="${href || '#'}"`
+  return `<div class="removable history-line" data-name="${esc(`${h.name} ${h.english || ''}`.toLowerCase())}"><a class="resume" ${open}>
+    <div class="shot" ${bg(h.background || h.poster)}>
+      <span class="ep">${badge}</span>${h.finished ? `<span class="seen">${icons.check}${reading ? 'Read' : 'Watched'}</span>` : ''}
+      ${resumable ? `<div class="play"><span>${icons.play}</span></div>` : ''}
+      ${h.finished ? '' : `<div class="bar"><i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i></div>`}</div>
+    <span class="name">${esc(h.name)}</span>
+    <div class="line"><b>${esc(what)}</b><small>${h.finished ? time : `${left} · ${time}`}</small></div>
+  </a><button class="forget" data-action="history-remove" data-key="${esc(h.key)}" aria-label="Remove ${esc(h.name)} from History" title="Remove from History">${icons.close}</button></div>`
 }
 // The next lines of History (150 at a time), under their day headings.
 const HISTORY_STEP = 150
@@ -928,7 +945,7 @@ function moreHistory() {
     const name = dayName(line.at)
     if (name !== day) {
       if (open) html += '</div></section>'
-      html += `<section class="history-day"><h2>${esc(name)}</h2><div class="history-lines">`
+      html += `<section class="section history-day"><div class="section-head"><h2>${esc(name)}</h2></div><div class="resume-row history-lines">`
       open = true
       day = name
     }
@@ -1139,9 +1156,9 @@ const pages = {
     let html = `<div class="content history-page"><div class="page-head"><h1 class="page-title">History</h1>
       ${lines.length ? '<button class="btn small" data-action="history-clear">Clear history</button>' : ''}</div>`
     if (!lines.length) return `${html}<p class="empty">Nothing yet. Every episode, film and chapter you watch or read shows up here, newest first.</p></div>`
-    html += `<div class="seasons" role="tablist">${present.map(([k, label, fits]) => `<a role="tab" aria-selected="${k === show[0]}" class="pill ${k === show[0] ? 'on' : ''}" href="#/history${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${lines.filter(fits).length}</small></a>`).join('')}</div>
-      <label class="history-search">${icons.search}<input id="history-search" placeholder="Search your history" aria-label="Search your history" autocomplete="off" spellcheck="false"></label>
-      <div id="history-days"></div><div class="history-more"></div></div>`
+    html += `<div class="history-bar"><div class="seasons" role="tablist">${present.map(([k, label, fits]) => `<a role="tab" aria-selected="${k === show[0]}" class="pill ${k === show[0] ? 'on' : ''}" href="#/history${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${lines.filter(fits).length}</small></a>`).join('')}</div>
+      <label class="history-search">${icons.search}<input id="history-search" placeholder="Search your history" aria-label="Search your history" autocomplete="off" spellcheck="false"></label></div>
+      <div id="history-days" class="history-days"></div><div class="history-more"></div></div>`
     setTimeout(() => moreHistory(), 0)
     return html
   },
