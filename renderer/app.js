@@ -907,28 +907,22 @@ function historyWhat(h) {
   if (h.type === 'manga-webnovel') return h.episodeName || `Chapter ${h.episode}`
   return h.episodeName || (h.episode != null ? `Part ${h.episode}` : '')
 }
-// One History card: the same card as Continue watching. Where you are in that title now plays on click; older ones open its page.
+// One History row: small picture, the title and episode to read down, when and how far on the right.
+// Where you are in that title now plays on click; older rows open its page.
 function historyLine(h, now) {
   const reading = String(h.type).startsWith('manga')
   const novel = h.type === 'manga-novel' || h.type === 'manga-webnovel'
   const pct = novel ? h.position / 100 : h.position / (h.duration || 1)
   const left = reading ? (novel ? `${Math.round(h.position)}% read` : `Page ${h.position} of ${h.duration}`) : `${Math.max(1, Math.round((h.duration - h.position) / 60))}m left`
-  const time = whenLabel(h.at)
-  const badge = h.type === 'movie' ? 'Film' : h.type === 'series' ? episodeLabel(h.season, h.episode) : h.type === 'anime' ? `Episode ${h.episode}`
-    : h.type === 'manga-raw' ? `第${h.episode}巻` : h.type === 'manga-novel' ? `Vol. ${h.episode}` : `Chapter ${h.episode}`
-  const what = h.type === 'movie' ? 'Film' : h.type === 'series' || h.type === 'anime' ? (h.episodeName || badge) : historyWhat(h)
   const p = now.get(h.id)
   const resumable = p && p.videoId === h.videoId && !p.finished
   const href = historyHref(h)
   const open = resumable ? `href="#" data-action="resume" data-id="${esc(h.id)}"` : `href="${href || '#'}"`
-  return `<div class="removable history-line" data-name="${esc(`${h.name} ${h.english || ''}`.toLowerCase())}"><a class="resume" ${open}>
-    <div class="shot" ${bg(h.background || h.poster)}>
-      <span class="ep">${badge}</span>${h.finished ? `<span class="seen">${icons.check}${reading ? 'Read' : 'Watched'}</span>` : ''}
-      ${resumable ? `<div class="play"><span>${icons.play}</span></div>` : ''}
-      ${h.finished ? '' : `<div class="bar"><i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i></div>`}</div>
-    <span class="name">${esc(h.name)}</span>
-    <div class="line"><b>${esc(what)}</b><small>${h.finished ? time : `${left} · ${time}`}</small></div>
-  </a><button class="forget" data-action="history-remove" data-key="${esc(h.key)}" aria-label="Remove ${esc(h.name)} from History" title="Remove from History">${icons.close}</button></div>`
+  return `<div class="history-line" data-name="${esc(`${h.name} ${h.english || ''}`.toLowerCase())}"><a class="history-open" ${open}>
+    <div class="thumb" ${bg(h.background || h.poster)}>${resumable ? `<span class="go">${icons.play}</span>` : ''}${h.finished ? '' : `<i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i>`}</div>
+    <div class="words"><b>${esc(h.name)}</b><span>${esc(historyWhat(h))}</span></div>
+    <div class="when"><time>${whenLabel(h.at)}</time>${h.finished ? `<span class="done">${icons.check}${reading ? 'Read' : 'Watched'}</span>` : `<span class="${resumable ? 'going' : ''}">${left}</span>`}</div>
+  </a><button class="history-x" data-action="history-remove" data-key="${esc(h.key)}" aria-label="Remove ${esc(h.name)} from History" title="Remove from History">${icons.close}</button></div>`
 }
 // The next lines of History (150 at a time), under their day headings.
 const HISTORY_STEP = 150
@@ -945,7 +939,7 @@ function moreHistory() {
     const name = dayName(line.at)
     if (name !== day) {
       if (open) html += '</div></section>'
-      html += `<section class="section history-day"><div class="section-head"><h2>${esc(name)}</h2></div><div class="resume-row history-lines">`
+      html += `<section class="section history-day"><div class="section-head"><h2>${esc(name)}</h2></div><div class="history-lines">`
       open = true
       day = name
     }
