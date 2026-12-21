@@ -318,12 +318,12 @@ const MOVIE_GENRE = { Action: 28, Adventure: 12, Animation: 16, Comedy: 35, Crim
 const TV_GENRE = { Action: 10759, Adventure: 10759, Animation: 16, Comedy: 35, Crime: 80, Documentary: 99, Drama: 18, Family: 10751,
   Fantasy: 10765, 'Sci-Fi': 10765, Mystery: 9648, War: 10768, Western: 37 }
 const weekly = {}
-async function tmdbCards(type, route, params) {
+async function tmdbCards(type, route, params, pageList = [1, 2, 3, 4, 5]) {
   const kind = type === 'series' ? 'tv' : 'movie'
-  const cacheKey = `${route} ${JSON.stringify(params)}`
+  const cacheKey = `${route} ${JSON.stringify(params)} ${pageList}`
   const hit = weekly[cacheKey]
   if (hit && Date.now() - hit.at < 6 * 3600 * 1000) return hit.list
-  const pages = await Promise.all([1, 2, 3, 4, 5].map((page) => tmdb(route, { ...params, page }).catch(() => null)))
+  const pages = await Promise.all(pageList.map((page) => tmdb(route, { ...params, page }).catch(() => null)))
   const found = pages.flatMap((p) => p?.results || []).filter((r) => !(r.genre_ids || []).some((g) => SKIP_TV.has(g)))
   if (!found.length) return hit?.list || null
   saved.imdbOf ||= {}
@@ -351,6 +351,63 @@ export async function popularInGenre(type, genre) {
   const id = (type === 'series' ? TV_GENRE : MOVIE_GENRE)[genre]
   if (!tmdbKey() || !id || (type !== 'movie' && type !== 'series')) return null
   return tmdbCards(type, `/discover/${type === 'series' ? 'tv' : 'movie'}`, { with_genres: id, sort_by: 'popularity.desc', 'vote_count.gte': 100 })
+}
+
+// Themes (Film & TV's Theme filter: heist, martial arts...): TMDB's keywords, which go much finer than genres. Each
+// theme is one or more keyword names (any of them counts); their ids are looked up once and remembered. The other
+// filters picked go along (genre, year, rating, order), and each page of results is three of TMDB's. null without a
+// TMDB key.
+export const THEMES = {
+  Heist: ['heist', 'bank robbery'], 'Martial arts': ['martial arts', 'kung fu'], Superhero: ['superhero'],
+  Spy: ['spy', 'espionage', 'secret agent'], Assassin: ['assassin', 'hitman'], Gangster: ['gangster', 'mafia', 'organized crime'],
+  Cop: ['police', 'detective', 'cop'], 'Serial killer': ['serial killer'], Revenge: ['revenge'], Prison: ['prison', 'prison escape'],
+  'Con artist': ['con artist', 'swindle'], Hacker: ['hacker', 'hacking'], Conspiracy: ['conspiracy'], Courtroom: ['courtroom', 'lawyer'],
+  'Car chase & racing': ['car chase', 'car race', 'street racing'], Survival: ['survival'], Disaster: ['disaster', 'natural disaster'],
+  'Post-apocalyptic': ['post-apocalyptic future', 'apocalypse'], Dystopia: ['dystopia'], Cyberpunk: ['cyberpunk'], 'Time travel': ['time travel'],
+  'Time loop': ['time loop'], Space: ['space', 'outer space', 'space travel'], Aliens: ['alien', 'alien invasion'], 'Robots & AI': ['robot', 'artificial intelligence (a.i.)'],
+  'Monster & kaiju': ['monster', 'kaiju', 'giant monster'], Dinosaurs: ['dinosaur'], Zombies: ['zombie'], Vampires: ['vampire'], Werewolves: ['werewolf'],
+  Ghosts: ['ghost', 'haunted house'], Witches: ['witch', 'witchcraft'], Demons: ['demon', 'possession', 'exorcism'], Slasher: ['slasher'],
+  'Found footage': ['found footage'], 'Psychological': ['psychological thriller'], 'Twist ending': ['plot twist', 'twist ending'],
+  Mythology: ['mythology', 'greek mythology', 'norse mythology'], Dragons: ['dragon'], 'Sword & sorcery': ['sword and sorcery', 'magic'],
+  Pirates: ['pirate'], Samurai: ['samurai'], 'World War II': ['world war ii'], 'Cold War': ['cold war'], Military: ['military', 'soldier'],
+  'Based on a true story': ['based on true story'], 'Based on a book': ['based on novel or book'], 'Based on a comic': ['based on comic'],
+  'Coming of age': ['coming of age'], 'High school': ['high school'], Sports: ['sports', 'underdog'], Boxing: ['boxing'],
+  'Road trip': ['road trip'], 'Treasure hunt': ['treasure hunt'], Christmas: ['christmas'], 'Dark comedy': ['dark comedy'],
+  'Romantic comedy': ['romantic comedy'], 'Feel-good': ['feel good', 'heartwarming', 'uplifting'], Mockumentary: ['mockumentary'], 'Video games': ['based on video game', 'video game'],
+}
+async function keywordIds(names) {
+  saved.keywords ||= {}
+  const ids = []
+  for (const name of names) {
+    if (!(name in saved.keywords)) {
+      const found = (await tmdb('/search/keyword', { query: name }).catch(() => null))?.results
+      if (!found) continue // TMDB not reached: asked again next time
+      saved.keywords[name] = found.find((k) => k.name.toLowerCase() === name)?.id ?? null
+    }
+    if (saved.keywords[name]) ids.push(saved.keywords[name])
+  }
+  store()
+  return ids
+}
+export async function themed(type, { theme, genre, year, minRating, sort, page = 1 } = {}) {
+  if (!tmdbKey() || !THEMES[theme] || (type !== 'movie' && type !== 'series')) return null
+  const tv = type === 'series'
+  const ids = await keywordIds(THEMES[theme])
+  if (!ids.length) return []
+  const genreId = genre ? (tv ? TV_GENRE : MOVIE_GENRE)[genre] : undefined
+  if (genre && !genreId) return [] // a genre TMDB doesn't have for this kind (Game-Show...)
+  const when = tv ? 'first_air_date' : 'primary_release_date'
+  const params = {
+    with_keywords: ids.join('|'), with_genres: genreId,
+    sort_by: sort === 'rating' ? 'vote_average.desc' : sort === 'newest' ? `${when}.desc` : sort === 'oldest' ? `${when}.asc` : 'popularity.desc',
+    // Enough votes that the order means something (fewer needed for shows and for one year).
+    'vote_count.gte': sort === 'rating' ? (tv ? 100 : 300) : year ? 10 : 40,
+    'vote_average.gte': minRating || undefined,
+    [tv ? 'first_air_date_year' : 'primary_release_year']: year || undefined,
+    [`${when}.lte`]: new Date().toISOString().slice(0, 10), // out already
+  }
+  const first = (page - 1) * 3 + 1
+  return (await tmdbCards(type, `/discover/${tv ? 'tv' : 'movie'}`, params, [first, first + 1, first + 2])) || []
 }
 
 // Genres you like most, from the pool of picks made for your taste (most common first).

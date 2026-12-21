@@ -329,11 +329,27 @@ const named = (list) => list.map((x) => [x, x])
 const ANIME_GENRES = named(['Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Mahou Shoujo', 'Mecha', 'Music', 'Mystery', 'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller'])
 const SCREEN_GENRES = named(['Action', 'Adventure', 'Animation', 'Biography', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family', 'Fantasy', 'Game-Show', 'History', 'Horror', 'Music', 'Musical', 'Mystery', 'News', 'Reality-TV', 'Romance', 'Sci-Fi', 'Sport', 'Talk-Show', 'Thriller', 'War', 'Western'])
 // AniList's tags (themes, settings, who it's written for): many more ways in than its genres.
-const ANIME_TAGS = named(['Isekai', 'Reincarnation', 'Shounen', 'Seinen', 'Shoujo', 'Josei', 'Iyashikei', 'School', 'Super Power', 'Martial Arts', 'Magic',
-  'Military', 'Survival', 'Revenge', 'Villainess', 'Cultivation', 'Dungeon', 'Video Games', 'Idol', 'Detective', 'Anti-Hero', 'Female Protagonist',
-  'Male Protagonist', 'Found Family', 'Coming of Age', 'Tragedy', 'Gore', 'Vampire', 'Demons', 'Dragons', 'Zombie', 'Post-Apocalyptic', 'Space',
-  'Cyberpunk', 'Historical', 'Samurai', 'Ninja', 'Office', 'Politics', 'Assassins', 'Mafia', 'Gods', 'Elf', 'Kingdom Management', 'Love Triangle',
-  "Boys' Love", 'Yuri', 'Episodic', 'Primarily Female Cast'])
+const ANIME_TAGS = named(['Afterlife', 'Agriculture', 'Alchemy', 'Aliens', 'Alternate Universe', 'Amnesia', 'Anti-Hero', 'Archery', 'Artificial Intelligence',
+  'Assassins', 'Band', 'Baseball', 'Basketball', 'Battle Royale', 'Body Swapping', 'Boxing', "Boys' Love", 'Card Battle', 'Cars',
+  'Cohabitation', 'Coming of Age', 'Conspiracy', 'Cosmic Horror', 'Creature Taming', 'Crime', 'Criminal Organization', 'Cultivation',
+  'Curses', 'Cute Girls Doing Cute Things', 'Cyberpunk', 'Death Game', 'Delinquents', 'Demons', 'Detective', 'Dinosaurs', 'Dragons',
+  'Dungeon', 'Dystopian', 'Elf', 'Ensemble Cast', 'Episodic', 'Espionage', 'Exorcism', 'Fake Relationship', 'Family Life',
+  'Female Protagonist', 'Food', 'Football', 'Found Family', 'Fugitive', 'Gambling', 'Gangs', 'Ghost', 'Gods', 'Gore', 'Guns', 'Henshin',
+  'Historical', 'Idol', 'Isekai', 'Iyashikei', 'Josei', 'Kaiju', 'Kemonomimi', 'Kingdom Management', 'Lost Civilization', 'Love Triangle',
+  'Mafia', 'Magic', 'Maids', 'Male Protagonist', 'Martial Arts', 'Medieval', 'Military', 'Monster Girl', 'Mythology', 'Natural Disaster',
+  'Necromancy', 'Ninja', 'Noir', 'Office', 'Orphan', 'Pandemic', 'Parenthood', 'Pirates', 'Police', 'Politics', 'Post-Apocalyptic',
+  'Primarily Adult Cast', 'Primarily Female Cast', 'Prison', 'Real Robot', 'Reincarnation', 'Revenge', 'Reverse Isekai', 'Robots',
+  'Rock Music', 'Royal Affairs', 'Samurai', 'School', 'Seinen', 'Shapeshifting', 'Shoujo', 'Shounen', 'Space', 'Space Opera', 'Steampunk',
+  'Super Power', 'Super Robot', 'Superhero', 'Survival', 'Swordplay', 'Teacher', 'Time Loop', 'Time Manipulation', 'Tokusatsu', 'Tragedy',
+  'Travel', 'Unrequited Love', 'Urban Fantasy', 'Vampire', 'Video Games', 'Villainess', 'Virtual World', 'Volleyball', 'Witch', 'Wuxia',
+  'Yakuza', 'Youkai', 'Yuri', 'Zombie'])
+// Film & TV's themes, finer than its genres (from TMDB's keywords; the same names as THEMES in server/recs.js).
+const SCREEN_THEMES = named(['Aliens', 'Assassin', 'Based on a book', 'Based on a comic', 'Based on a true story', 'Boxing', 'Car chase & racing', 'Christmas',
+  'Cold War', 'Coming of age', 'Con artist', 'Conspiracy', 'Cop', 'Courtroom', 'Cyberpunk', 'Dark comedy', 'Demons', 'Dinosaurs', 'Disaster', 'Dragons',
+  'Dystopia', 'Feel-good', 'Found footage', 'Gangster', 'Ghosts', 'Hacker', 'Heist', 'High school', 'Martial arts', 'Military', 'Mockumentary',
+  'Monster & kaiju', 'Mythology', 'Pirates', 'Post-apocalyptic', 'Prison', 'Psychological', 'Revenge', 'Road trip', 'Robots & AI', 'Romantic comedy',
+  'Samurai', 'Serial killer', 'Slasher', 'Space', 'Sports', 'Spy', 'Superhero', 'Survival', 'Sword & sorcery', 'Time loop', 'Time travel',
+  'Treasure hunt', 'Twist ending', 'Vampires', 'Video games', 'Werewolves', 'Witches', 'World War II', 'Zombies'])
 const MIN_SCORE = [['85', '85+ score'], ['80', '80+ score'], ['70', '70+ score'], ['60', '60+ score']]
 const MIN_RATING = [['8', 'IMDb 8+'], ['7', 'IMDb 7+'], ['6', 'IMDb 6+']]
 const COUNTRIES = [['JP', 'Japan'], ['KR', 'Korea'], ['CN', 'China']]
@@ -386,6 +402,7 @@ const FILTERS = {
   movies: [
     { key: 'kind', hidden: true }, // picked with the pills under the banner (movies or shows)
     { key: 'genre', label: 'Genre', options: SCREEN_GENRES },
+    { key: 'theme', label: 'Theme', options: SCREEN_THEMES },
     { key: 'year', label: 'Year', options: YEARS },
     { key: 'minRating', label: 'Rating', options: MIN_RATING },
     { key: 'sort', label: 'Order', options: SCREEN_SORT },
@@ -543,8 +560,8 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   const urls = {
     anime: `/api/anime/browse?search=${enc}${pick(['genre', 'year', 'season', 'format', 'status', 'tag', 'source', 'country', 'minScore', ...(tab === 'home' ? [] : ['sort'])])}`,
     manga: `/api/manga/browse?search=${enc}${pick(['genre', 'year', 'format', 'country', 'webtoon', 'status', 'tag', 'minScore', ...(tab === 'home' ? [] : ['sort'])])}`,
-    movie: `/api/catalog?type=movie&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
-    series: `/api/catalog?type=series&search=${enc}${pick(['genre', 'year', 'sort', 'minRating'])}`,
+    movie: `/api/catalog?type=movie&search=${enc}${pick(['genre', 'theme', 'year', 'sort', 'minRating'])}`,
+    series: `/api/catalog?type=series&search=${enc}${pick(['genre', 'theme', 'year', 'sort', 'minRating'])}`,
   }
   // Web novels (read chapter by chapter from a site) when you search the Manga tab by name for all kinds or light novels.
   const novelsToo = tab === 'manga' && q.length > 1 && ['', 'NOVEL'].includes(params.get('format') || '') && !params.get('country') && !params.get('webtoon')

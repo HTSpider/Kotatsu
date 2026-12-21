@@ -240,7 +240,17 @@ route('GET', '/api/catalog', async (req, res, q) => {
   // With no words or filters (the Popular rows and banner), this week's most popular, so they keep changing.
   const page = Math.min(40, Math.max(1, Number(q.get('page')) || 1))
   const minRating = [6, 7, 8].includes(Number(q.get('minRating'))) ? Number(q.get('minRating')) : 0
-  const plain = !q.get('search') && !q.get('genre') && !q.get('year') && !q.get('sort') && !minRating && page === 1
+  const plain = !q.get('search') && !q.get('genre') && !q.get('year') && !q.get('sort') && !minRating && !q.get('theme') && page === 1
+  // A theme (heist, martial arts...) comes from TMDB's keywords, with the other filters; words typed narrow it by title.
+  if (q.get('theme')) {
+    const year = /^(19|20)\d\d$/.test(q.get('year') || '') ? Number(q.get('year')) : undefined
+    let themed = await recs.themed(q.get('type'), { theme: q.get('theme'), genre: q.get('genre'), year, minRating, sort: q.get('sort'), page })
+    if (!themed) return send(res, 200, [])
+    const words = String(q.get('search') || '').toLowerCase().trim()
+    if (words) themed = themed.filter((m) => String(m.name || '').toLowerCase().includes(words))
+    if (q.get('sort') === 'critics' || q.get('sort') === 'audience') themed = await media.byRottenTomatoes(await media.withRatings(themed), q.get('sort'))
+    return send(res, 200, seen.decorate(withSources(themed), { keepOrder: true }))
+  }
   let list = (plain && await recs.popularThisWeek(q.get('type')).catch(() => null)) ||
     await media.catalog(q.get('type'), { search: q.get('search'), genre: q.get('genre'), year: q.get('year'), sort: q.get('sort'), page })
   // At least this IMDb rating (searches come without ratings, so theirs are looked up first).
