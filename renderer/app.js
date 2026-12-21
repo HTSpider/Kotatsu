@@ -389,6 +389,8 @@ const FILTERS = {
     { key: 'year', label: 'Year', options: YEARS },
     { key: 'minRating', label: 'Rating', options: MIN_RATING },
     { key: 'sort', label: 'Order', options: SCREEN_SORT },
+    // Leaves out the movies and shows you've seen (the eye), here on the page, so a page of only seen ones moves on.
+    { key: 'hideSeen', label: 'Seen', options: [['hide', 'Hide seen']] },
   ],
 }
 const filtersFor = (tab) => (extraTabs[tab] ? extraTabs[tab].filters?.() || [] : FILTERS[tab] || [])
@@ -502,8 +504,16 @@ function moreResults() {
     const found = await api(`${section.dataset.more}&page=${next}`).catch(() => null)
     if (ticket !== current.ticket) return observer.disconnect()
     if (!found) { busy = false; return } // a hiccup: tried again when you scroll
+    // Hide seen: a page of only seen ones is skipped and the next one asked for straight away.
+    const shown = 'hideSeen' in section.dataset ? found.filter((m) => !m.seen) : found
+    if (found.length && !shown.length) {
+      section.dataset.page = String(next)
+      busy = false
+      observer.unobserve(sentinel), observer.observe(sentinel)
+      return
+    }
     const box = document.createElement('div')
-    box.innerHTML = found.map((m) => resultCard(section.dataset.kind, m)).join('')
+    box.innerHTML = shown.map((m) => resultCard(section.dataset.kind, m)).join('')
     const fresh = [...box.children].filter((card) => {
       const href = card.querySelector('a[href]')?.getAttribute('href') || card.getAttribute('href')
       if (!href || seenHref.has(href)) return false
@@ -539,7 +549,21 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
   // Web novels (read chapter by chapter from a site) when you search the Manga tab by name for all kinds or light novels.
   const novelsToo = tab === 'manga' && q.length > 1 && ['', 'NOVEL'].includes(params.get('format') || '') && !params.get('country') && !params.get('webtoon')
   const webNovelsFound = novelsToo ? api(`/api/webnovels/search?q=${enc}`).catch(() => []) : none
-  let [animeFound, mangaFound, movies, shows] = await Promise.all(['anime', 'manga', 'movie', 'series'].map((k) => (want(k) ? api(urls[k]).catch(() => []) : none)))
+  // Hide seen: movies and shows you've seen are left out; pages of only seen ones are skipped (a few at most).
+  const hideSeen = tab === 'movies' && params.get('hideSeen') === 'hide'
+  let lastPage = 1
+  const unseenOnly = async (url) => {
+    let out = []
+    for (let p = 1; p <= 6; p++) {
+      const found = await api(p === 1 ? url : `${url}&page=${p}`).catch(() => [])
+      lastPage = Math.max(lastPage, p)
+      out = [...out, ...found.filter((m) => !m.seen)]
+      if (!found.length || out.length >= 20) break
+    }
+    return out
+  }
+  const fetchKind = (k) => (hideSeen && (k === 'movie' || k === 'series') ? unseenOnly(urls[k]) : api(urls[k]).catch(() => []))
+  let [animeFound, mangaFound, movies, shows] = await Promise.all(['anime', 'manga', 'movie', 'series'].map((k) => (want(k) ? fetchKind(k) : none)))
   const webNovels = (await webNovelsFound).slice(0, 12).map((r) => ({ id: `wn-${r.id}`, name: r.title, poster: r.cover }))
   // Ones with a poster come first (the order is otherwise kept).
   const withArtFirst = (items) => [...items].sort((a, b) => Number(!a.poster) - Number(!b.poster))
@@ -621,7 +645,7 @@ async function searchPage(tab, q, params = new URLSearchParams()) {
     const list = { anime: byYear(animeFound), manga: byYear(mangaFound), movie: movies, series: shows }[oneKind]
     const title = oneKind === 'manga' ? kindName('manga', params, 'Manga') : oneKind === 'anime' ? kindName('anime', params, 'Anime') : { movie: 'Movies', series: 'Shows' }[oneKind]
     if (!list.length && !webNovels.length) return `<div class="content search-results"><p class="empty">${q ? `Nothing found for “${esc(q)}”.` : 'Nothing matches these filters.'}</p></div>`
-    return `<div class="content search-results">${kindPills(tab, params)}${webNovelRow}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="1">
+    return `<div class="content search-results">${kindPills(tab, params)}${webNovelRow}<section class="section grid-section" data-more="${esc(urls[oneKind])}" data-kind="${oneKind}" data-page="${hideSeen ? lastPage : 1}"${hideSeen ? ' data-hide-seen' : ''}>
       <div class="section-head"><h2>${title}</h2></div><div class="posters">${withArtFirst(list).map((m) => resultCard(oneKind, m)).join('')}</div>
       <div class="more-sentinel"><div class="spinner"></div></div></section></div>`
   }
@@ -2296,6 +2320,8 @@ function showSeen(id, on) {
       b.title = seenLabel(on)
       b.setAttribute('aria-label', b.getAttribute('aria-label').replace(/^[^:]+/, seenLabel(on)))
     } else b.querySelector('span').textContent = on ? 'Seen' : 'Mark as seen'
+    // Hide seen is on: it goes from the grid.
+    if (on && b.closest('[data-hide-seen]')) b.closest('.seenable')?.remove()
   }
 }
 // The Letterboxd export, from Settings.
