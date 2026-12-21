@@ -113,9 +113,17 @@ html.phone body::after { display: none; }
 .facts b { color: var(--text); font-weight: 600; }
 .description { font-size: 16px; line-height: 1.6; color: #D4D4D8; max-width: 860px; }
 .people { font-size: 14px; color: var(--muted); }
-.seasons { display: flex; flex-wrap: wrap; gap: 8px; }
-.seasons button { min-height: 40px; padding: 0 18px; border-radius: 999px; border: 0; background: #18181E; color: #C9C9D1; font-weight: 600; font-size: 15px; }
-.seasons button.on { background: var(--text); color: var(--bg); }
+/* Tabs and choices (kinds, seasons, lists, settings): one soft track; the one picked is a gently raised chip. */
+.seasons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px; width: fit-content; max-width: 100%; align-self: flex-start; border-radius: 14px;
+  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.06); }
+.seasons button, .seasons .pill { min-height: 34px; padding: 0 15px; border-radius: 10px; border: 0; background: transparent; color: #9A9AA6; font: inherit;
+  font-weight: 600; font-size: 14px; letter-spacing: .005em; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; cursor: pointer;
+  transition: background-color .15s, color .15s, box-shadow .15s; }
+.seasons button:hover, .seasons .pill:hover { color: #E4E4EA; background: rgba(255,255,255,.04); }
+.seasons button.on, .seasons .pill.on { background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.08)); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 2px 8px rgba(0,0,0,.35); }
+.seasons small { font-size: 12px; font-weight: 600; opacity: .55; }
+.seasons .on small { opacity: .7; }
 .episodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
 .episode { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--panel); }
 .episode .shot { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; background: var(--card) center / cover no-repeat; overflow: hidden; }
@@ -348,8 +356,9 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .drawer-head span { font-size: 14px; color: #C9C9D1; }
 .drawer-head .close { position: absolute; top: 44px; right: 14px; }
 .drawer-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 22px; border-bottom: 1px solid rgba(255,255,255,.06); }
-.drawer-filters button { min-height: 34px; padding: 0 14px; border-radius: 999px; border: 0; background: #1F1F26; color: #C9C9D1; font-weight: 600; font-size: 13px; }
-.drawer-filters button.on { background: var(--text); color: var(--bg); }
+.drawer-filters button { min-height: 32px; padding: 0 13px; border-radius: 9px; border: 1px solid rgba(255,255,255,.07); background: rgba(255,255,255,.03); color: #9A9AA6; font-weight: 600; font-size: 13px; transition: background-color .15s, color .15s, border-color .15s; }
+.drawer-filters button:hover { color: #E4E4EA; border-color: rgba(255,255,255,.14); }
+.drawer-filters button.on { background: rgba(255,255,255,.11); border-color: rgba(255,255,255,.16); color: #fff; }
 .drawer-filters button small { opacity: .65; margin-left: 4px; }
 .drawer-list { flex: 1; overflow-y: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 8px; }
 .drawer-list .label { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); padding: 6px 6px 2px; }
@@ -374,9 +383,7 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 /* Text boxes, list pills, AniList status */
 .field { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: #101014; color: var(--text); font: inherit; font-size: 14px; min-width: 160px; }
 .field:focus { outline: 2px solid var(--purple-text); outline-offset: 1px; }
-.seasons .pill { min-height: 40px; padding: 0 18px; border-radius: 999px; background: #18181E; color: #C9C9D1; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; gap: 6px; }
-.seasons .pill small { opacity: .6; }
-.seasons .pill.on { background: var(--text); color: var(--bg); }
+
 .list-status { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px 0 14px; border-radius: 10px; background: #24242A; font-weight: 600; font-size: 14px; }
 .list-status select { min-height: 34px; border: 0; border-radius: 8px; background: #33333B; color: var(--text); font: inherit; padding: 0 10px; }
 .episode .shot .watched.saved { background: rgba(91,75,219,.92); }
@@ -933,8 +940,8 @@ html.phone .setting .label span { word-break: normal; overflow-wrap: anywhere; }
 .section-head .see-all:hover { color: #fff; }
 .section-head h2 .because-name { color: var(--purple-bright); }
 .genre-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.genre-chips .pill { min-height: 40px; padding: 0 18px; border-radius: 999px; background: #18181E; color: #C9C9D1; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; text-decoration: none; }
-.genre-chips .pill:hover { background: #24242C; color: #fff; }
+.genre-chips .pill { min-height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,.09); background: rgba(255,255,255,.02); color: #B4B4BE; font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; text-decoration: none; transition: background-color .15s, color .15s, border-color .15s; }
+.genre-chips .pill:hover { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.18); color: #fff; }
 
 /* ===== Motion pass (approved 2026-11-27): instant press feedback, springy entrances, reduce-motion ===== */
 :root {
@@ -1115,3 +1122,42 @@ html.phone .history-open .words span { font-size: 12px; }
 html.phone .history-open .when { font-size: 11.5px; }
 html.phone .history-x { opacity: 1; right: 0; width: 28px; height: 28px; }
 @media (prefers-reduced-motion: reduce) { .history-open, .history-x, .history-open .thumb .go { transition: none; } }
+
+/* ----- Finish (the premium pass): one typeface, quieter accents, hairline edges, soft depth ----- */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-feature-settings: "cv11", "calt"; }
+/* Headings: tighter, a touch lighter; the section mark is a slim line, no glow. */
+.page-title { font-size: 32px; letter-spacing: -0.025em; }
+.section-head h2 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; gap: 10px; }
+.section-head h2::before { width: 3px; height: 18px; border-radius: 2px; background: var(--purple-bright); box-shadow: none; }
+.section-head .count { font-size: 14px; font-weight: 500; letter-spacing: 0; }
+.hero-text h1 { letter-spacing: -0.025em; }
+.hero-text .over { font-size: 13px; font-weight: 650; letter-spacing: .14em; text-transform: uppercase; color: var(--purple-text); margin-bottom: 4px; }
+.description { line-height: 1.65; color: #C8C8D0; }
+/* Posters: rounder, a hairline edge for definition; hover lifts softly with a light rim instead of a purple glow. */
+.poster .art { border-radius: 10px; box-shadow: 0 4px 14px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.06); }
+.poster:hover .art { transform: translateY(-4px) scale(1.02); box-shadow: 0 18px 40px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.2); filter: brightness(1.06); }
+.poster .title { font-size: 14.5px; letter-spacing: -0.005em; transition: color .15s; }
+.poster:hover .title { color: #fff; }
+.poster .sub { font-size: 12.5px; color: var(--dim); }
+.poster .art .score { background: rgba(12,12,14,.55); backdrop-filter: blur(10px) saturate(1.4); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); font-weight: 650; }
+/* Buttons: glassy with a hairline; the main one a soft purple gradient with a lit top edge. */
+.btn { border-radius: 11px; background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); letter-spacing: -0.005em; }
+.btn:hover { background: rgba(255,255,255,.11); }
+.btn.primary { background: linear-gradient(180deg, #7566EE, #5B4BDB); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 6px 18px rgba(91,75,219,.32); }
+.btn.primary:hover { background: linear-gradient(180deg, #8072F2, #6556E4); box-shadow: inset 0 1px 0 rgba(255,255,255,.24), 0 8px 24px rgba(91,75,219,.42); }
+/* Chips (year, genre, ratings): small rounded tags with a hairline. */
+.chip { border-radius: 8px; font-size: 12.5px; background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+/* Panels (settings, episodes): a faint top-lit surface with a hairline edge. */
+.setting { border-radius: 14px; background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.018)); border: 1px solid rgba(255,255,255,.06); }
+.episode { border-radius: 14px; }
+/* Side bar: the picked tab a soft raised tile. */
+.rail a.active { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.rail a.active::before { box-shadow: none; }
+.rail .logo { background: linear-gradient(160deg, #7C6CF2, #4F3FD0); box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 18px rgba(91,75,219,.35); }
+/* Room to breathe between sections. */
+.content { gap: 40px; }
+.section { gap: 16px; }
