@@ -462,12 +462,21 @@ function filterBar(tab, params) {
   const novels = webNovelsPicked(tab, params)
   const list = filtersFor(tab).filter((f) => !f.hidden && Boolean(f.webnovel) === novels)
   if (!list.length) return ''
-  return `<div class="filter-bar" data-tab="${tab}">${list.map((f) => {
+  // One Filters button by the search box (with how many are on); its panel has a picker per filter, each named. It
+  // stays open while you pick (each pick redraws the page) until you click elsewhere or press Esc.
+  const on = list.filter((f) => params.get(f.key)).length
+  return `<details class="filter-bar" data-tab="${tab}" ${filtersOpen ? 'open' : ''}><summary class="filter-toggle ${on ? 'on' : ''}">${icons.filter || ''}<span>Filters</span>${on ? `<b>${on}</b>` : ''}</summary>
+    <div class="filter-panel">${list.map((f) => {
     const value = params.get(f.key) || ''
-    return `<label class="filter ${value ? 'on' : ''}"><span class="sr">${esc(f.label)}</span><select id="filter-${tab}-${f.key}" data-filter="${f.key}">
-      <option value="">${esc(f.label)}</option>${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
-  }).join('')}${list.some((f) => params.get(f.key)) ? '<button class="filter-clear" data-action="filters-clear">Clear filters</button>' : ''}</div>`
+    return `<label class="filter ${value ? 'on' : ''}"><span class="filter-name">${esc(f.label)}</span><select id="filter-${tab}-${f.key}" data-filter="${f.key}">
+      <option value="">Any</option>${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
+  }).join('')}${on ? '<button class="filter-clear" data-action="filters-clear">Clear filters</button>' : ''}</div></details>`
 }
+let filtersOpen = false
+document.addEventListener('toggle', (event) => { if (event.target.matches?.('.filter-bar')) filtersOpen = event.target.open }, true)
+const closeFilters = () => { filtersOpen = false; for (const d of document.querySelectorAll('.filter-bar[open]')) d.open = false }
+document.addEventListener('pointerdown', (event) => { if (filtersOpen && !event.target.closest('.filter-bar')) closeFilters() })
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && filtersOpen) closeFilters() })
 // The address for a tab with words and filters (only the ones picked).
 function searchHash(tab, q, values) {
   const p = new URLSearchParams()

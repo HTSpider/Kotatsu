@@ -736,20 +736,29 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .rail .rail-name { font-size: 10.5px; font-weight: 600; letter-spacing: .1px; line-height: 1.1; text-align: center; }
 .rail a.active::before { left: -6px; top: 14px; bottom: 14px; }
 /* Filters under the search box (every tab): small dropdown pills on one line that wraps */
-.filter-bar { position: absolute; top: 44px; left: calc(24px + min(420px, 100% - 48px) + 10px); right: 24px; z-index: 4; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; align-items: center; gap: 8px; -webkit-app-region: no-drag;
-  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding-right: 28px; }
-.filter-bar > * { flex: none; }
-.filter { position: relative; display: inline-flex; }
-.filter .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.filter select { appearance: none; -webkit-appearance: none; height: 42px; padding: 0 34px 0 16px; border-radius: 21px; border: 1px solid rgba(255,255,255,.09);
-  box-shadow: 0 6px 24px rgba(0,0,0,.25); transition: border-color .15s, background-color .15s, color .15s;
-  background: rgba(14,14,18,.62) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23B4B4BC' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 13px center / 12px;
-  color: #C9C9D1; font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; backdrop-filter: blur(18px) saturate(1.3); field-sizing: content; }
+/* Filters: one button by the search box; its panel drops down under it with a named picker per filter. */
+.filter-bar { position: absolute; top: 44px; left: calc(24px + min(420px, 100% - 48px) + 10px); z-index: 6; -webkit-app-region: no-drag; }
+.filter-toggle { list-style: none; display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px 0 14px; border-radius: 21px; cursor: pointer; user-select: none;
+  border: 1px solid rgba(255,255,255,.09); background: rgba(14,14,18,.62); backdrop-filter: blur(18px) saturate(1.3); color: #C9C9D1; font-size: 13.5px; font-weight: 600;
+  box-shadow: 0 6px 24px rgba(0,0,0,.25); transition: border-color .15s, background-color .15s, color .15s; }
+.filter-toggle::-webkit-details-marker { display: none; }
+.filter-toggle svg { width: 16px; height: 16px; }
+.filter-toggle:hover, .filter-bar[open] .filter-toggle { border-color: rgba(255,255,255,.18); color: var(--text); }
+.filter-toggle.on { border-color: rgba(140,123,255,.6); color: #fff; }
+.filter-toggle b { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--purple-bright, #8C7BFF); color: #fff; font-size: 11.5px; display: grid; place-items: center; }
+.filter-panel { position: absolute; top: calc(100% + 8px); left: 0; width: 460px; max-width: calc(100vw - 120px); display: grid; grid-template-columns: 1fr 1fr; gap: 12px 12px; padding: 16px;
+  border-radius: 16px; border: 1px solid rgba(255,255,255,.1); background: rgba(20,20,26,.96); backdrop-filter: blur(24px); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+.filter { position: relative; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.filter-name { font-size: 11.5px; font-weight: 600; color: #8E8E98; letter-spacing: .02em; padding-left: 4px; }
+.filter select { appearance: none; -webkit-appearance: none; width: 100%; height: 38px; padding: 0 34px 0 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.09);
+  transition: border-color .15s, background-color .15s, color .15s;
+  background: rgba(255,255,255,.04) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23B4B4BC' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 13px center / 12px;
+  color: #C9C9D1; font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; }
 .filter select:hover { border-color: rgba(255,255,255,.18); background-color: rgba(30,30,38,.75); color: var(--text); }
 .filter select:focus-visible { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
 .filter.on select { background-color: rgba(110,92,240,.32); border-color: rgba(140,123,255,.6); color: #fff; font-weight: 600; }
 .filter select option { background: #18181D; color: var(--text); }
-.filter-clear { height: 42px; padding: 0 14px; border-radius: 21px; border: 0; background: transparent; color: #A1A1AA; font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.filter-clear { grid-column: 1 / -1; justify-self: end; height: 32px; padding: 0 14px; border-radius: 16px; border: 0; background: transparent; color: #A1A1AA; font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; }
 .filter-clear:hover { color: #fff; background: rgba(255,255,255,.07); }
 /* "This source keeps stopping to load" — bottom left, above the controls */
 .player .stall-note { position: absolute; left: 24px; bottom: 110px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px;
@@ -848,8 +857,8 @@ html.phone .reader-bottom .page-slider { display: none; }
 .cast-buttons .pbtn.big { min-width: 120px; background: var(--purple); }
 html.phone .top-search { top: 12px; left: 14px; width: calc(100% - 28px); }
 html.phone .top-search.typed { width: calc(100% - 28px); padding-left: 5px; }
-html.phone .filter-bar { top: 68px; left: 14px; right: 0; padding-right: 14px; flex-wrap: nowrap; overflow-x: auto; }
-html.phone .filter-bar > * { flex: none; }
+html.phone .filter-bar { top: 68px; left: 14px; }
+html.phone .filter-panel { width: calc(100vw - 28px); max-width: none; }
 html.phone .search-results { padding-top: 124px; }
 html.phone .top-search ~ .content:not(.hero ~ .content) { padding-top: 124px; }
 html.phone .top-search ~ .hero:not(.short) { height: 400px; }
@@ -978,7 +987,7 @@ html.phone .setting .label span { word-break: normal; overflow-wrap: anywhere; }
 .player .dl-pop b { color: #F4F4F5; font-size: 13.5px; font-weight: 600; }
 .player .dl-progress:hover .dl-pop, .player .dl-progress:focus-visible .dl-pop { display: flex; }
 html.phone .player .dl-progress { display: none; }
-html.phone .filter select, html.phone .filter-clear { height: 36px; border-radius: 18px; }
+html.phone .filter-toggle { height: 36px; border-radius: 18px; }
 html.phone .top-search { height: 44px; border-radius: 22px; }
 
 /* Sliding rows: dragged with the mouse (app.js) */

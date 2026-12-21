@@ -2,6 +2,7 @@
 const svg = (body, extra = '') => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${body}</svg>`
 
 export const icons = {
+  filter: svg('<path d="M4 6h16M7 12h10M10 18h4"/>'),
   home: svg('<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>'),
   // A clapperboard, a face with big anime eyes, an open book: easy to tell apart.
   movies: svg('<path d="M3 10.5h18v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="M2.6 6.6l16.3-3.9.9 3.7-16.3 3.9z"/><path d="M7.2 5.5l2.3 3M11.6 4.4l2.3 3M16 3.4l2.3 3"/><path d="M3 10.5l1.6-.4"/>'),
