@@ -3,6 +3,7 @@
 // for 144Hz and juddered (measured: 144 ticks/s on the TV; with the TV as main, 60/s and no dropped frames).
 // No Chromium switch changes that, so while the full-screen player is on another screen with a different refresh
 // rate, that screen becomes the main display, and the old main display is put back afterwards.
+// Games in full screen follow the main display, so Settings › Watching on a second screen can turn this off.
 import { screen } from 'electron'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
@@ -11,6 +12,7 @@ import fs from 'node:fs'
 let win = null
 let helper = ''
 let saved = ''          // user-data/main-display.json: the screen to put back (survives a crash)
+let allowed = () => true // the setting (Settings › Watching on a second screen)
 let watching = false    // the full-screen player is open (not the mini player)
 let original = null     // Windows name of the screen that was main before Kotatsu switched, e.g. \\.\DISPLAY1
 let busy = Promise.resolve()
@@ -38,7 +40,7 @@ async function nameOf(display) {
 async function check() {
   // The window may already be gone (Kotatsu quitting): then the old main display still has to go back.
   const open = win && !win.isDestroyed()
-  if (open && watching && win.isVisible() && !win.isMinimized()) {
+  if (open && allowed() && watching && win.isVisible() && !win.isMinimized()) {
     const here = screen.getDisplayMatching(win.getBounds())
     const main = screen.getPrimaryDisplay()
     if (here.id === main.id) return
@@ -58,13 +60,14 @@ async function check() {
 }
 
 // Changes one at a time, settling on whatever is true by the end.
-function update() {
+export function update() {
   busy = busy.then(check).catch((error) => console.error('main display:', error.message))
   return busy
 }
 
-export function setUp(window, { here, userData }) {
+export function setUp(window, { here, userData, isAllowed }) {
   win = window
+  if (isAllowed) allowed = isAllowed
   helper = path.join(here, 'tools', 'primary-display.ps1')
   saved = path.join(userData, 'main-display.json')
   // Kotatsu closed (or crashed) while the TV was main last time: put the old main display back.

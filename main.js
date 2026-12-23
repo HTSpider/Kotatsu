@@ -175,7 +175,10 @@ async function start() {
   win.on('unresponsive', () => log('The window stopped responding'))
   win.webContents.once('did-finish-load', () => log('Window ready'))
   // Video on a TV with a different refresh rate: that screen is made main while the player is open there.
-  if (!testing) mainDisplay.setUp(win, { here, userData })
+  if (!testing) {
+    mainDisplay.setUp(win, { here, userData, isAllowed: () => settings.switchMainScreen !== false })
+    watchSettings(() => mainDisplay.update()) // switched off while watching: the old main display comes back at once
+  }
   // Kept running: closing the window only hides it. What's playing or open stops first, so nothing carries on unseen.
   win.on('close', (event) => {
     if (quitting || !settings.background || testing) return

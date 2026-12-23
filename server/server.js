@@ -1922,7 +1922,7 @@ if (settings.omdbKey && omdbKeyOf(settings.omdbKey) !== settings.omdbKey) {
 const settingsWatchers = []
 export const watchSettings = (fn) => settingsWatchers.push(fn)
 
-const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), subdlKey: Boolean(settings.subdlKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
+const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), switchMainScreen: settings.switchMainScreen !== false, folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), subdlKey: Boolean(settings.subdlKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
   discord: { on: Boolean(settings.discord?.on), appId: settings.discord?.appId || '' } })
 route('GET', '/api/settings', async (req, res) => send(res, 200, safeSettings()))
 // Updates (installed copies): where it stands; look now, get the one that's out, put it in now, or automatic on/off.
@@ -2018,6 +2018,7 @@ route('POST', '/api/pc/sync', async (req, res) => { const [, lan] = await Promis
 route('POST', '/api/pc/sync-soon', async (req, res) => { pcsync.syncSoon(); cloud.syncSoon(); send(res, 200, { ok: true }) })
 // The cloud mailbox (Settings): how it's going, and setting it up by hand when Kaizen's Supabase isn't next to Kotatsu.
 route('GET', '/api/cloud', async (req, res) => send(res, 200, cloud.status()))
+  if (!req.fromPhone && typeof b.switchMainScreen === 'boolean') settings.switchMainScreen = b.switchMainScreen
 route('POST', '/api/cloud', async (req, res) => { if (req.fromPhone) return send(res, 403, { error: 'Set this up on the PC.' }); send(res, 200, await cloud.setUp(await readBody(req))) })
 
 // The phone's player couldn't play a video: what really went wrong goes in the log here and on the PC.

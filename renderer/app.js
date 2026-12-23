@@ -1310,6 +1310,7 @@ const pages = {
       ${app ? '' : `<section class="section"><div class="section-head"><h2>Anki Card Miner</h2></div>
         <div class="setting"><div class="label"><b><span class="dot ${miner.connected ? 'on' : ''}"></span>${miner.connected ? 'Connected' : 'Not open'}</b></div></div></section>`}
       ${isPhone ? '' : `<section class="section" id="running-section">${runningSection(s)}</section>`}
+      ${isPhone ? '' : `<section class="section" id="screen-section">${screenSection(s)}</section>`}
       ${phone && !isPhone ? `<section class="section" id="phone-section">${phoneSection(phone)}</section>` : ''}
       ${app ? '' : `<section class="section" id="cloud-section">${cloudSection(s.cloud)}</section>`}
     </div>`
@@ -1352,6 +1353,14 @@ function runningSection(s) {
       <button class="switch" role="switch" aria-label="Keep running in the tray" aria-checked="${s.background}" data-action="running" data-key="background"></button></div>
     <div class="setting"><div class="label"><b>Start with Windows</b></div>
       <button class="switch" role="switch" aria-label="Start with Windows" aria-checked="${s.startWithWindows}" data-action="running" data-key="startWithWindows"></button></div>`
+}
+
+// Settings › Watching on a second screen (main-display.js).
+function screenSection(s) {
+  return `<div class="section-head"><h2>Watching on a second screen</h2></div>
+    <div class="setting"><div class="label"><b>Make it the main screen while watching</b>
+      <span>Keeps video smooth on a TV or monitor with a different refresh rate. Turn it off if you play games on your other screen, as full-screen games follow the main screen.</span></div>
+      <button class="switch" role="switch" aria-label="Make it the main screen while watching" aria-checked="${s.switchMainScreen}" data-action="main-screen"></button></div>`
 }
 
 // Settings › Phone: the switch, and (when it's on) the code a phone scans to link itself.
@@ -2203,6 +2212,9 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'running') {
       const s = await api('/api/settings', { [a.key]: el.getAttribute('aria-checked') !== 'true' })
       document.getElementById('running-section').innerHTML = runningSection(s)
+    } else if (a.action === 'main-screen') {
+      const s = await api('/api/settings', { switchMainScreen: el.getAttribute('aria-checked') !== 'true' })
+      document.getElementById('screen-section').innerHTML = screenSection(s)
     } else if (a.action === 'phone-on' || a.action === 'phone-unlink') {
       const p = await api('/api/phone', a.action === 'phone-unlink' ? { unlink: true } : { on: el.getAttribute('aria-checked') !== 'true' })
       document.getElementById('phone-section').innerHTML = phoneSection(p)
