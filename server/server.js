@@ -253,6 +253,8 @@ route('GET', '/api/catalog', async (req, res, q) => {
   }
   let list = (plain && await recs.popularThisWeek(q.get('type')).catch(() => null)) ||
     await media.catalog(q.get('type'), { search: q.get('search'), genre: q.get('genre'), year: q.get('year'), sort: q.get('sort'), page })
+  // Anime has its own tab: only a search by words still finds it here.
+  if (!q.get('search')) list = await animeids.withoutAnime(list, media.meta)
   // At least this IMDb rating (searches come without ratings, so theirs are looked up first).
   if (minRating) list = (q.get('search') ? await media.withRatings(list) : list).filter((m) => Number(m.rating) >= minRating)
   // Searches carry no ratings, so "Top rated" fills them in and orders by them.
@@ -1997,6 +1999,7 @@ route('POST', '/api/settings', async (req, res) => {
     settings.background = b.background
     if (!b.background) settings.startWithWindows = false // starting hidden needs the tray to open it from
   }
+  if (!req.fromPhone && typeof b.switchMainScreen === 'boolean') settings.switchMainScreen = b.switchMainScreen
   if (!req.fromPhone && typeof b.startWithWindows === 'boolean') {
     settings.startWithWindows = b.startWithWindows
     if (b.startWithWindows) settings.background = true
@@ -2018,7 +2021,6 @@ route('POST', '/api/pc/sync', async (req, res) => { const [, lan] = await Promis
 route('POST', '/api/pc/sync-soon', async (req, res) => { pcsync.syncSoon(); cloud.syncSoon(); send(res, 200, { ok: true }) })
 // The cloud mailbox (Settings): how it's going, and setting it up by hand when Kaizen's Supabase isn't next to Kotatsu.
 route('GET', '/api/cloud', async (req, res) => send(res, 200, cloud.status()))
-  if (!req.fromPhone && typeof b.switchMainScreen === 'boolean') settings.switchMainScreen = b.switchMainScreen
 route('POST', '/api/cloud', async (req, res) => { if (req.fromPhone) return send(res, 403, { error: 'Set this up on the PC.' }); send(res, 200, await cloud.setUp(await readBody(req))) })
 
 // The phone's player couldn't play a video: what really went wrong goes in the log here and on the PC.

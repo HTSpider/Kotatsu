@@ -1515,7 +1515,8 @@ export const current = { meta: null, progress: null, season: null, ticket: 0, la
 // Coming back to a search (Back, or its tab in the side bar) shows the same results at the same spot, at once.
 // Kept while Kotatsu is open.
 const visits = new Map() // page address -> where it was scrolled to when you left
-const lastSearch = {} // tab -> its last search address
+const lastSearch = {} // tab -> its last search address, or the kind picked there (Shows, TV series...)
+let homePick = null // the kind's page you went to with Home's type picker: Home brings you back to it after a title
 const searchCache = new Map() // search address -> { html, at }
 // Back (or Forward) to any page shows it where you left it, rows scrolled sideways too (user asked, 2026-11-29). Each
 // step in the history gets its own mark, so clicking through to a page anew still starts at the top.
@@ -1588,8 +1589,9 @@ async function show() {
   const searchable = searchText(name) && !rest[0] ? name : null
   const kindPage = searchable && !q && onlyKind(name, params)
   const searching = searchable && !kindPage && (q || filtersOn(name, params))
-  if (searching) lastSearch[name] = hash
+  if (searching || kindPage) lastSearch[name] = hash
   else if (searchable) delete lastSearch[name]
+  if (homePick && !rest[0]) homePick = kindPage ? hash : null // another tab, or everything: Home is Home again
   current.snapshot = !searching && !rest[0] && SNAPSHOT_TABS.has(name) ? (kindPage ? `${name}?${query}` : name) : null // a kind's page is kept on its own
   const redraw = returning && !leaving // the same page drawn again: never from a kept copy
   const snap = current.snapshot && !redraw && (returning ? snapshots.get(step) : !BACK_ONLY.has(name) && tabSnapshots.get(current.snapshot))
@@ -2416,7 +2418,9 @@ document.addEventListener('touchstart', (event) => { const a = event.target.clos
 document.addEventListener('change', (event) => {
   const pick = event.target.closest('[data-type-pick]')
   if (pick) {
-    const words = typedWords(pick.closest('form').dataset.tab)
+    const from = pick.closest('form').dataset.tab
+    const words = typedWords(from)
+    if (from === 'home') homePick = words ? null : pick.value
     location.hash = words ? `${pick.value}${pick.value.includes('?') ? '&' : '?'}q=${encodeURIComponent(words)}` : pick.value
     return
   }
@@ -2497,10 +2501,11 @@ document.addEventListener('mouseup', (event) => {
   }
 })
 window.addEventListener('hashchange', closeSources)
-// A tab in the side bar goes back to that tab's search if you left one open; clicking it again clears the search.
+// A tab in the side bar goes back to that tab's search or picked kind if you left one open; clicking it again clears it.
 document.querySelector('.rail').addEventListener('click', (event) => {
-  const link = event.target.closest('a[data-tab]')
-  const saved = link && lastSearch[link.dataset.tab]
+  const link = event.target.closest('a[data-tab], a.logo')
+  const tab = link?.dataset.tab || 'home'
+  const saved = link && ((tab === 'home' && homePick) || lastSearch[tab])
   if (saved && location.hash !== saved) {
     event.preventDefault()
     location.hash = saved

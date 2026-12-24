@@ -325,6 +325,7 @@ async function tmdbCards(type, route, params, pageList = [1, 2, 3, 4, 5]) {
   if (hit && Date.now() - hit.at < 6 * 3600 * 1000) return hit.list
   const pages = await Promise.all(pageList.map((page) => tmdb(route, { ...params, page }).catch(() => null)))
   const found = pages.flatMap((p) => p?.results || []).filter((r) => !(r.genre_ids || []).some((g) => SKIP_TV.has(g)))
+    .filter((r) => !(r.original_language === 'ja' && (r.genre_ids || []).includes(16))) // anime is on the Anime tab
   if (!found.length) return hit?.list || null
   saved.imdbOf ||= {}
   const out = new Array(found.length).fill(null)
