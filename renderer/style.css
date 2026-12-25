@@ -34,7 +34,7 @@ h1, h2, h3 { margin: 0; }
 /* A soft shade behind the window buttons, so they read on bright banners without a hard box cutting into the page. */
 body::after { content: ''; position: fixed; top: 0; right: 0; width: 240px; height: 64px; pointer-events: none; z-index: 2147483000;
   background: radial-gradient(ellipse 100% 100% at 100% 0, rgba(12,12,14,.72), rgba(12,12,14,.4) 45%, transparent 80%); }
-html.phone body::after { display: none; }
+html.phone body::after, body:has(.player:not(.mini))::after { display: none; } /* never over a video */
 
 /* ----- Side bar ----- */
 .rail { flex: 0 0 76px; height: 100%; padding: 22px 0; display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--bg); z-index: 6; }
@@ -303,10 +303,6 @@ html.phone body::after { display: none; }
 .toast.good::before { content: "✓  "; color: #6EE7A0; font-weight: 700; }
 
 /* ===== More character ===== */
-
-/* Film grain over everything, very faint */
-body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 200; opacity: .045;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
 
 /* The art's colours glow softly behind the whole page */
 #page { position: relative; }
