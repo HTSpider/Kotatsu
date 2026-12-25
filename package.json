@@ -10,7 +10,8 @@
     "make-app": "electron tools/make-app.cjs",
     "postinstall": "node tools/patch-webtorrent.cjs && node tools/vendor-jassub.cjs",
     "test": "node --test --experimental-test-module-mocks tests/*.test.js",
-    "installer": "electron-builder --win nsis"
+    "check-opens": "node tools/check-opens.cjs",
+    "installer": "node tools/check-opens.cjs && electron-builder --win nsis && node tools/check-opens.cjs dist/win-unpacked/Kotatsu.exe"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

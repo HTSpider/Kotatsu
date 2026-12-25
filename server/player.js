@@ -182,9 +182,26 @@ export function stop(key, forget = false) {
   if (entry.child && entry.child.exitCode === null) entry.child.kill('SIGKILL')
   entry.child = null
   if (forget) {
-    for (const { file } of entry.files) fs.rmSync(file, { force: true })
     running.delete(key)
     complete.delete(key)
+    removeWhenFree(entry.files.map((f) => f.file))
+  }
+}
+
+// Windows keeps a stopped ffmpeg's files locked for a moment. Deleting them at once failed, and that error stopped the
+// rest of closing a video: its torrent carried on downloading and its cache stayed (33 times, 2026-12-08 to 25). So
+// they're tried again for up to 10 s, and never get in the way. Any still left go when Kotatsu next starts.
+async function removeWhenFree(files) {
+  for (let tries = 0; files.length && tries < 100; tries++) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, 100))
+    files = files.filter((file) => {
+      try {
+        fs.rmSync(file, { force: true })
+        return false
+      } catch {
+        return true
+      }
+    })
   }
 }
 

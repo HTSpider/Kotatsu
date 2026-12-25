@@ -236,6 +236,8 @@ async function takeShots(spec) {
       await win.webContents.executeJavaScript(process.env.KOTATSU_AFTER)
       await wait(1500)
     }
+    // What the page shows, for tools/check-opens.cjs.
+    console.log(`KOTATSU_PAGE=${JSON.stringify([route, await win.webContents.executeJavaScript("document.getElementById('page').innerText.trim().slice(0, 300)")])}`)
     const image = await win.webContents.capturePage()
     fs.writeFileSync(path.join(folder, `shot${n}.png`), image.toPNG())
   }
@@ -313,6 +315,7 @@ app.whenReady().then(() => {
 }).catch((error) => {
   // Never left running without a window: say what went wrong (and where the details are), then close.
   log('Kotatsu could not start:', error)
+  if (testing) { console.error('KOTATSU_FAILED', error?.stack || error); return app.exit(1) } // test runs show nothing
   dialog.showErrorBox('Kotatsu could not start', `${error?.message || error}
 
 The details are in:
