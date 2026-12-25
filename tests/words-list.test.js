@@ -52,6 +52,22 @@ test('the last count shows while the new one is still being made', async () => {
   assert.match(box.innerHTML, /You know 98 of 100 words/)
 })
 
+test('a new count never moves the rows on screen, whatever its order', async () => {
+  let finish
+  const { box } = await open(reply(8), new Promise((resolve) => { finish = resolve }))
+  const order = () => [...box.innerHTML.matchAll(/<b>(語\d+)<\/b>/g)].map((m) => m[1])
+  answers['/api/words/known'] = async () => ({ known: true, changed: true, count: { total: 100, known: 93 } })
+  press(box, 'known', '語3')
+  await settle()
+  assert.deepEqual(order(), ['語1', '語2', '語3', '語4', '語5', '語6'])
+  // The new count: another order, 語2 known meanwhile, and a word that wasn't there.
+  finish(reply(0, { count: { total: 101, known: 95, words: ['語9', '語8', '語7', '語6', '語5', '語4', '語1'].map((word) => ({ word, reading: word, meaning: '' })) } }))
+  await settle()
+  assert.deepEqual(order(), ['語1', '語2', '語3', '語4', '語5', '語6', '語9'])
+  assert.doesNotMatch(box.innerHTML, /data-word="語2"/) // known by now: nothing to press
+  assert.match(box.innerHTML, /data-w="undo" data-word="語3"/)
+})
+
 test('nothing shows with no subtitles, or an older Anki Card Miner', async () => {
   const none = await open(NOTHING, NOTHING)
   assert.equal(none.box.hidden, true)

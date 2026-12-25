@@ -275,9 +275,10 @@ async function markJapanese(m) {
 // How many words you know of the episode Play starts, and its new ones (renderer/words.js). Only with Japanese audio, like
 // the chip above, and not in the phone app: Anki Card Miner is on the PC.
 let pageWords = null
+const leaveWords = () => { pageWords?.stop(); pageWords = null }
+window.addEventListener('hashchange', leaveWords)
 export function showWords() {
-  pageWords?.stop()
-  pageWords = null
+  leaveWords()
   const m = current.anime
   const box = document.getElementById('episode-words')
   if (!box || standalone || !m?.episodeList.length || current.animeNext?.id !== m.id) return

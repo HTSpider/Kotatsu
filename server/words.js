@@ -69,27 +69,51 @@ const changes = []
 
 // A new count: { count, add, mark }. `add` and `mark` say whether + and the tick can work right now.
 // linesFor() gives the episode's Japanese lines; laterTexts() the Japanese of later episodes that's on this PC.
-export function fresh(id, episode, { linesFor, laterTexts = async () => [] }) {
+// signal: aborted once whoever asked has left the page. A count nobody waits for any more is never asked for.
+export async function fresh(id, episode, { linesFor, laterTexts = async () => [], signal = null }) {
   const key = keyOf(id, episode)
-  if (!counting.has(key)) {
-    counting.set(key, countNow(id, episode, linesFor, laterTexts).finally(() => {
-      counting.delete(key)
-      if (!counting.size) changes.length = 0
-    }))
+  for (;;) {
+    if (!counting.has(key)) {
+      const askers = new Set()
+      const wanted = () => [...askers].some((s) => !s?.aborted)
+      const reply = countNow(id, episode, linesFor, laterTexts, wanted).finally(() => {
+        counting.delete(key)
+        if (!counting.size) changes.length = 0
+      })
+      counting.set(key, { askers, reply })
+    }
+    const { askers, reply } = counting.get(key)
+    askers.add(signal)
+    const answer = await reply
+    if (answer || signal?.aborted) return answer // none: it was dropped just before this page came back to it
   }
-  return counting.get(key)
 }
 
-async function countNow(id, episode, linesFor, laterTexts) {
+// Anki Card Miner counts one episode at a time and finishes one it has started, whoever has left. So it's asked for one
+// at a time, and the ones waiting can still be dropped.
+let turn = Promise.resolve()
+function inTurn(job) {
+  const mine = turn.then(job)
+  turn = mine.catch(() => {})
+  return mine
+}
+
+async function countNow(id, episode, linesFor, laterTexts, wanted) {
   const key = keyOf(id, episode)
   const lines = await linesFor()
   if (!lines.length) {
     const open = Boolean(read(key)) && await miner.isOpen()
     return { count: read(key), add: open, mark: open }
   }
-  const from = changes.length
-  const began = Date.now()
-  const reply = await miner.words('/words', { lines }, 60000)
+  let from = 0
+  let began = 0
+  const reply = await inTurn(() => {
+    if (!wanted()) return null
+    from = changes.length
+    began = Date.now()
+    return miner.words('/words', { lines }, 60000)
+  })
+  if (!reply) return null
   if (reply.old) return { count: null, add: false, mark: false }
   // Closed: the last count without + or the tick. Open but not able to count (Anki isn't ready, say): no +.
   if (reply.error || !Array.isArray(reply.words)) return { count: read(key), add: false, mark: !reply.closed }

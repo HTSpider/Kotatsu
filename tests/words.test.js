@@ -105,6 +105,25 @@ test('a slow reply: the last count is there meanwhile, asking twice counts once,
   assert.equal(a.count.known, 11)
 })
 
+test('looking through many pages: the miner counts one at a time, and pages already left are never asked about', async () => {
+  let active = 0
+  let most = 0
+  answers['/words'] = async () => { most = Math.max(most, ++active); await later(150); active--; return counted('約束') }
+  const pages = Array.from({ length: 10 }, (_, i) => {
+    const left = new AbortController()
+    return { left, reply: words.fresh(100 + i, 1, { linesFor, signal: left.signal }) }
+  })
+  await later(50)
+  for (const p of pages.slice(0, 9)) p.left.abort()
+  const back = words.fresh(105, 1, { linesFor }) // and back to one of them
+  const replies = await Promise.all(pages.map((p) => p.reply))
+  assert.equal(replies[9].count.total, 11)
+  assert.equal((await back).count.total, 11)
+  assert.equal(most, 1)
+  assert.equal(asked.length, 3) // the one it had started, the one gone back to, and the one on screen
+  assert.equal(words.last(100, 1).total, 11) // the one it had started is kept
+})
+
 test('words said again in later episodes go first, from counts and subtitles already here', async () => {
   answers['/words'] = () => counted('賭け', '約束')
   await words.fresh(7, 3, { linesFor })

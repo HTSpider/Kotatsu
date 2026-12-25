@@ -1025,7 +1025,10 @@ route('GET', /^\/api\/words\/(\d+)\/(\d+)\/fresh$/, async (req, res, q, [id, epi
     const beside = sidecarSubs({ done: true, filePath }).find((s) => s.language === 'jpn')
     return beside ? (await player.readSubtitleFile(beside.file)).map((c) => c.text).join('\n') : ''
   }))
-  send(res, 200, await words.fresh(id, episode, { linesFor, laterTexts }))
+  const left = new AbortController()
+  res.on('close', () => left.abort())
+  const reply = await words.fresh(id, episode, { linesFor, laterTexts, signal: left.signal })
+  if (!left.signal.aborted) send(res, 200, reply)
 })
 route('POST', '/api/words/known', async (req, res) => {
   const b = await readBody(req)

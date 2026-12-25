@@ -13,6 +13,8 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
   let shown = STEP
+  let drawn = 0 // rows on screen
+  const left = new AbortController() // stops waiting for a count: each one waiting holds one of the page's six connections
   let stopped = false
   const key = `${id}:${episode}`
   const done = new Map() // word -> { what: 'Added' | 'Known', undo }
@@ -39,6 +41,7 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
       if (!done.has(w.word) && left-- <= 0) break
       rows.push(row(w))
     }
+    drawn = rows.length
     box.innerHTML = `<div class="words-head"><b>You know ${count.known} of ${count.total} words</b>${label ? `<span>${esc(label)}</span>` : ''}</div>
       <div class="words-bar"><i style="width:${(count.known / count.total) * 100}%"></i></div>
       ${rows.length ? `<div class="words-list">${rows.join('')}</div>` : ''}
@@ -50,8 +53,26 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     count = reply.count && { total: reply.count.total, known: reply.count.known }
     can = { add: reply.add, mark: reply.mark }
     const words = reply.count?.words || []
-    list = [...list.filter((w) => done.has(w.word)), ...words.filter((w) => !done.has(w.word))]
-    draw()
+    // The rows on screen stay exactly where they are: + can't be undone, so a new count must never put another word under
+    // the pointer. One the new count doesn't have is known by now (its card was made elsewhere, say). The rest follow,
+    // in the new order.
+    const onScreen = list.slice(0, drawn)
+    const known = new Set(words.map((w) => w.word))
+    if (count) for (const w of onScreen) if (!known.has(w.word) && !done.has(w.word) && !busy.has(w.word)) done.set(w.word, { what: 'Known', undo: false })
+    const kept = new Set(onScreen.map((w) => w.word))
+    list = [...onScreen, ...words.filter((w) => !kept.has(w.word))]
+    keepStill(draw)
+  }
+
+  // The box turning up a few seconds after the page pushes everything under it down. If that's where the pointer is, the
+  // page scrolls by as much, so what's under the pointer stays there.
+  function keepStill(change) {
+    const page = box.closest?.('#page')
+    const under = page && [...page.querySelectorAll(':hover')].at(-1)
+    if (!under || box.contains(under)) return change()
+    const top = under.getBoundingClientRect().top
+    change()
+    page.scrollTop += under.getBoundingClientRect().top - top
   }
 
   async function act(what, word) {
@@ -83,9 +104,9 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
   }
 
   const from = `/api/words/${id}/${episode}`
-  const refresh = () => api(`${from}/fresh`, undefined, { wait: 120000 }).then(use).catch(() => {})
+  const refresh = () => api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => {})
   api(from).then((reply) => { if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
   const mine = { key, settled }
   lists.add(mine)
-  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; lists.delete(mine) } }
+  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; left.abort(); lists.delete(mine) } }
 }

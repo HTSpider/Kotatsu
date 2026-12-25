@@ -358,9 +358,21 @@ export async function openPlayer(args) {
   const timers = []
   // The episode's words (renderer/words.js), beside the picture: it gets smaller, and carries on playing. Counted once the
   // video is going, so it never holds up the start. The buttons for it only show when there's a count.
+  // Only with Japanese audio, as on the anime's page: called again when the audio track changes.
   let words = null
   function startWords() {
-    if (words || isPhone || info.type !== 'anime' || !info.anilistId || !info.episode || info.dub || info.private) return
+    if (isPhone || info.type !== 'anime' || !info.anilistId || !info.episode || info.private) return
+    const { audio } = state.probe
+    const track = audio[state.audio]
+    const labelled = track?.language && track.language !== 'und'
+    if (info.dub && audio.length === 1 ? true : labelled ? !isJapanese(track) : info.dub) {
+      words?.stop()
+      words = null
+      $('.words-panel .words-box').hidden = true
+      el.querySelectorAll('[data-p="words"]').forEach((b) => { b.hidden = true })
+      return openWords(false)
+    }
+    if (words) return
     words = episodeWords($('.words-panel .words-box'), {
       id: info.anilistId, episode: info.episode, title: info.name,
       onChange: (there) => {
@@ -1102,6 +1114,7 @@ export async function openPlayer(args) {
     if (!b) return
     if (b.dataset.audio !== undefined) {
       state.audio = Number(b.dataset.audio)
+      if (state.firstFrame) startWords()
       load(position())
     }
     if (b.dataset.mode) setSubMode(b.dataset.mode)

@@ -38,14 +38,15 @@ export function warmUp(path) {
   promise.catch(() => warm.delete(path))
   warm.set(path, { promise, at: now })
 }
-export async function api(path, body, { wait } = {}) {
+export async function api(path, body, { wait, until } = {}) { // until: a signal that gives up on it sooner
   if (body === undefined && warm.has(path)) {
     const w = warm.get(path)
     warm.delete(path)
     if (Date.now() - w.at < 20000) return w.promise
   }
   // Never wait forever: a page that hears nothing for a while shows Try again instead of loading for ever.
-  const signal = AbortSignal.timeout(wait || (body === undefined ? 30000 : 90000))
+  const limit = AbortSignal.timeout(wait || (body === undefined ? 30000 : 90000))
+  const signal = until ? AbortSignal.any([limit, until]) : limit
   let response
   try {
     response = await fetch(path, body === undefined ? { signal } : {
