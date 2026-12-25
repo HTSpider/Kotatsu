@@ -11,6 +11,7 @@ import * as media from './media.js'
 import * as torrents from './torrents.js'
 import * as player from './player.js'
 import * as miner from './miner.js'
+import * as words from './words.js'
 import * as anilist from './anilist.js'
 import * as anime from './anime.js'
 import * as manga from './manga.js'
@@ -807,7 +808,13 @@ route('POST', /^\/api\/jobs\/([\w-]+)\/(pause|resume|remove|close)$/, async (req
     probes.delete(key)
     if (action === 'remove') await torrents.remove(key, Boolean(body.deleteFile))
     else if (torrents.get(key)?.phone) closeWhenPhoneDone(key)
-    else await torrents.close(key)
+    else {
+      // A word's picture and sound still being cut from it (10 s at most): the stream goes once they're done, behind this
+      // answer, so Back doesn't wait. Opened again by then (its details asked for anew), it stays.
+      const cutting = words.cutting(key)
+      if (cutting) cutting.then(() => (probes.has(key) ? null : torrents.close(key))).catch(() => {})
+      else await torrents.close(key)
+    }
   }
   send(res, 200, { ok: true, recycled })
 })
@@ -988,8 +995,49 @@ route('POST', /^\/api\/player-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)
   const b = await readBody(req)
   const clean = (list) => (Array.isArray(list) ? list : []).filter((c) => c && typeof c.text === 'string').map((c) => ({ start: Number(c.start), end: Number(c.end), text: c.text }))
-  found.cues = { ja: clean(b.ja), en: clean(b.en) }
+  found.cues = { ja: clean(b.ja), en: clean(b.en), whole: Boolean(b.whole) } // whole: every Japanese line, not only as far as the stream has got
   send(res, 200, { ok: true })
+})
+
+// The words of an anime episode: how many you know and the new ones (words.js). The last count comes first, at once;
+// /fresh counts again behind it. The phone app has no Anki Card Miner, so it's told there's nothing.
+const NO_WORDS = { count: null, add: false, mark: false }
+// The episode if it's open in the player now.
+function playingEpisode(id, episode) {
+  const open = torrents.list().find((j) => probes.has(j.key) && !j.meta?.private && Number(j.meta?.anilistId) === id && Number(j.meta?.episode) === episode)
+  return open ? torrents.get(open.key) : null
+}
+route('GET', /^\/api\/words\/(\d+)\/(\d+)$/, async (req, res, q, [id, episode]) => {
+  const count = pcsync.enabled ? null : words.last(id, episode)
+  if (!count) return send(res, 200, NO_WORDS)
+  const open = await miner.isOpen()
+  send(res, 200, { count, add: open, mark: open })
+})
+route('GET', /^\/api\/words\/(\d+)\/(\d+)\/fresh$/, async (req, res, q, [id, episode]) => {
+  if (pcsync.enabled) return send(res, 200, NO_WORDS)
+  const linesFor = async () => {
+    const cues = await jimaku.cuesFor(Number(id), Number(episode))
+    if (cues.length) return cues
+    const playing = playingEpisode(Number(id), Number(episode))
+    return playing?.cues?.whole ? playing.cues.ja : [] // Japanese only inside the video itself
+  }
+  const laterTexts = async () => Promise.all(Object.entries(anime.onDisk()[id] || {}).filter(([n]) => Number(n) > Number(episode)).map(async ([, filePath]) => {
+    const beside = sidecarSubs({ done: true, filePath }).find((s) => s.language === 'jpn')
+    return beside ? (await player.readSubtitleFile(beside.file)).map((c) => c.text).join('\n') : ''
+  }))
+  send(res, 200, await words.fresh(id, episode, { linesFor, laterTexts }))
+})
+route('POST', '/api/words/known', async (req, res) => {
+  const b = await readBody(req)
+  if (pcsync.enabled || !b.word) return send(res, 400, { error: 'No word came through.' })
+  send(res, 200, await words.mark(b.id, b.episode, String(b.word), b.known === true))
+})
+route('POST', '/api/words/add', async (req, res) => {
+  const b = await readBody(req)
+  if (pcsync.enabled || !b.word) return send(res, 400, { error: 'No word came through.' })
+  const found = playingEpisode(Number(b.id), Number(b.episode))
+  const video = found && { key: found.key, input: inputFor(found), info: probeFor(found), cues: found.cues, have: (parts) => torrents.have(found.key, parts) }
+  send(res, 200, await words.add(b.id, b.episode, String(b.word), String(b.title || ''), video))
 })
 route('GET', /^\/api\/miner-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)

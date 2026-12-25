@@ -1,6 +1,7 @@
 // Talks to Anki Card Miner the same way its Seanime plugin does: the same port and the same messages.
 // /status every second while something plays, /save when Save line is pressed, /japanese for Japanese subtitles.
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { app } from 'electron'
 import * as player from './player.js'
@@ -22,6 +23,36 @@ async function post(route, body, timeout = 5000) {
     signal: AbortSignal.timeout(timeout),
   })
   return response.json()
+}
+
+// The requests about an episode's words (words.js). `closed`: Anki Card Miner isn't open. `old`: it's a version from
+// before it had them, which answers 404.
+export async function words(route, body, timeout) {
+  try {
+    const response = await fetch(MINER + route, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeout),
+    })
+    if (response.status === 404) return { error: "This Anki Card Miner can't do that yet.", old: true }
+    return await response.json()
+  } catch (error) {
+    if (error.name === 'TimeoutError') return { error: 'Anki Card Miner took too long to answer.' }
+    return { error: "Anki Card Miner isn't open.", closed: true }
+  }
+}
+
+// Whether something is listening on the miner's port, in a few ms when it is. Windows takes about 2 seconds to say
+// nobody is there, so no answer within 0.2 s counts as closed.
+export function isOpen() {
+  const { hostname, port: minerPort } = new URL(MINER)
+  return new Promise((resolve) => {
+    const socket = net.connect(Number(minerPort), hostname)
+    const timer = setTimeout(() => { socket.destroy(); resolve(false) }, 200)
+    socket.once('connect', () => { clearTimeout(timer); socket.end(); resolve(true) })
+    socket.on('error', () => { clearTimeout(timer); resolve(false) })
+  })
 }
 
 let port = 0
@@ -76,7 +107,7 @@ export function lineAt(cues, t, grace = 2.5) {
   const ended = cues.filter((c) => c.end < t && t <= c.end + grace)
   return ended.length ? ended.reduce((a, b) => (b.end > a.end ? b : a)) : null
 }
-function linesBetween(cues, start, end) {
+export function linesBetween(cues, start, end) {
   const texts = cues.filter((c) => c.start < end && c.end > start && Math.min(end, c.end) - Math.max(start, c.start) >= 0.2).map((c) => c.text.replace(/\n/g, ' '))
   return [...new Set(texts)].join(' ')
 }

@@ -1,0 +1,227 @@
+// The words of an anime episode: how many you know, and the new ones to add to Anki or mark as known.
+// Anki Card Miner does the counting (4 to 6 seconds an episode) and holds your deck; Kotatsu sends it the Japanese
+// lines and keeps the last count of each episode, so it shows at once and while Anki Card Miner is closed.
+import fs from 'node:fs'
+import path from 'node:path'
+import { app } from 'electron'
+import { loadFile, saveFile } from './store.js'
+import { note } from './log.js'
+import * as miner from './miner.js'
+import * as player from './player.js'
+
+// One small file per episode, kept for six months.
+const FOLDER = path.join(app.getPath('userData'), 'words')
+fs.mkdirSync(FOLDER, { recursive: true })
+try {
+  for (const name of fs.readdirSync(FOLDER)) {
+    const file = path.join(FOLDER, name)
+    if (Date.now() - fs.statSync(file).mtimeMs > 180 * 86400000) fs.rmSync(file, { force: true })
+  }
+} catch { /* next time */ }
+
+const keyOf = (id, episode) => `${Number(id)}-${Number(episode)}`
+const fileOf = (key) => path.join(FOLDER, `${key}.json`)
+function read(key) {
+  try {
+    const count = JSON.parse(fs.readFileSync(fileOf(key), 'utf8'))
+    return Array.isArray(count.words) ? count : null
+  } catch {
+    return null
+  }
+}
+function keep(key, count) {
+  try {
+    fs.writeFileSync(fileOf(key) + '.tmp', JSON.stringify(count))
+    fs.renameSync(fileOf(key) + '.tmp', fileOf(key))
+  } catch { /* counted again next time */ }
+}
+// The last count: { total, known, words } or null.
+export const last = (id, episode) => read(keyOf(id, episode))
+
+// How many words were added and marked from these lists, ever. Only the two numbers are kept.
+const made = loadFile('words-made.json', { added: 0, marked: 0 })
+function tally(what, by) {
+  made[what] = Math.max(0, made[what] + by)
+  try { saveFile('words-made.json', made) } catch { /* next time */ }
+  note(`words: ${made.added} added to Anki and ${made.marked} marked as known so far`)
+}
+
+// Takes a word out of a count, because you know it now, and gives back what putBack needs to undo that.
+function take(count, word) {
+  const at = count.words.findIndex((w) => w.word === word)
+  if (at < 0) return null
+  const [taken] = count.words.splice(at, 1)
+  count.known++
+  return { taken, at }
+}
+function putBack(count, { taken, at }) {
+  if (count.words.some((w) => w.word === taken.word)) return
+  count.words.splice(at, 0, taken)
+  count.known--
+}
+
+// ----- Counting -----
+
+const counting = new Map() // episode -> the count under way
+// Words added, marked or undone while a count is under way: Anki Card Miner may have looked at them before that, so
+// they're put right in what it answers.
+const changes = []
+
+// A new count: { count, add, mark }. `add` and `mark` say whether + and the tick can work right now.
+// linesFor() gives the episode's Japanese lines; laterTexts() the Japanese of later episodes that's on this PC.
+export function fresh(id, episode, { linesFor, laterTexts = async () => [] }) {
+  const key = keyOf(id, episode)
+  if (!counting.has(key)) {
+    counting.set(key, countNow(id, episode, linesFor, laterTexts).finally(() => {
+      counting.delete(key)
+      if (!counting.size) changes.length = 0
+    }))
+  }
+  return counting.get(key)
+}
+
+async function countNow(id, episode, linesFor, laterTexts) {
+  const key = keyOf(id, episode)
+  const lines = await linesFor()
+  if (!lines.length) {
+    const open = Boolean(read(key)) && await miner.isOpen()
+    return { count: read(key), add: open, mark: open }
+  }
+  const from = changes.length
+  const began = Date.now()
+  const reply = await miner.words('/words', { lines }, 60000)
+  if (reply.old) return { count: null, add: false, mark: false }
+  // Closed: the last count without + or the tick. Open but not able to count (Anki isn't ready, say): no +.
+  if (reply.error || !Array.isArray(reply.words)) return { count: read(key), add: false, mark: !reply.closed }
+  const again = comingBack(id, episode, await laterTexts().catch(() => []))
+  // Most used first, as Anki Card Miner sends them, with the ones that come back in later episodes in front.
+  const count = { total: reply.total, known: reply.known, words: [...reply.words.filter(again), ...reply.words.filter((w) => !again(w))] }
+  for (const change of changes.slice(from)) {
+    if (change.key !== key) continue
+    if (change.known) take(count, change.word)
+    else if (change.back) putBack(count, change.back)
+  }
+  keep(key, count)
+  note(`words: an episode's ${reply.total} counted in ${((Date.now() - began) / 1000).toFixed(1)}s`)
+  return { count, add: true, mark: true }
+}
+
+// Whether a word is said in a later episode too, going only by what's already here: later episodes counted before, and
+// Japanese subtitles beside later episodes on this PC. Nothing is downloaded for it.
+function comingBack(id, episode, texts) {
+  const later = new Set()
+  try {
+    for (const name of fs.readdirSync(FOLDER)) {
+      const [, show, n] = /^(\d+)-(\d+)\.json$/.exec(name) || []
+      if (Number(show) === Number(id) && Number(n) > Number(episode)) for (const w of read(`${show}-${n}`)?.words || []) later.add(w.word)
+    }
+  } catch { /* none */ }
+  const text = texts.join('\n')
+  return (w) => later.has(w.word) || (w.word.length > 1 && text.includes(w.word)) || (w.surface?.length > 1 && text.includes(w.surface))
+}
+
+// ----- The tick -----
+
+const numbers = (count) => (count ? { total: count.total, known: count.known } : null)
+const marked = new Map() // episode and word -> what putBack needs
+
+// Marks a word as known, or undoes that. `changed` false: it was that way already, so there's nothing to undo (undoing
+// would forget a word you knew before).
+export async function mark(id, episode, word, known) {
+  const key = keyOf(id, episode)
+  const reply = await miner.words('/word-known', { word, known }, 15000)
+  if (reply.error) return reply
+  const count = read(key)
+  const back = known ? null : marked.get(`${key} ${word}`)
+  if (known) {
+    const taken = count && take(count, word)
+    if (taken) marked.set(`${key} ${word}`, taken)
+  } else if (count && back) putBack(count, back)
+  if (count) keep(key, count)
+  changes.push({ key, word, known, back })
+  if (reply.changed) tally('marked', known ? 1 : -1)
+  return { known, changed: Boolean(reply.changed), count: numbers(count) }
+}
+
+// ----- + -----
+
+const adding = new Map() // episode and word -> the card under way, so pressing twice makes one
+export function add(id, episode, word, title, video) {
+  const key = `${keyOf(id, episode)} ${word}`
+  if (!adding.has(key)) adding.set(key, addNow(id, episode, word, title, video).finally(() => adding.delete(key)))
+  return adding.get(key)
+}
+
+// video: the episode while it's open in the player, { key, input, info, cues, have }, or null.
+async function addNow(id, episode, word, title, video) {
+  const key = keyOf(id, episode)
+  const found = read(key)?.words.find((w) => w.word === word)
+  if (!found) return { error: "That word isn't in the list any more." }
+  const clip = video ? await cut(video, found.text) : null
+  const reply = await miner.words('/word-card', {
+    word: found.word, reading: found.reading, surface: found.surface, text: found.text, title, mediaId: Number(id),
+    ...(clip?.english ? { english: clip.english } : {}),
+    ...(clip ? { picture: clip.picture } : {}),
+    ...(clip?.audio ? { audio: clip.audio } : {}),
+  }, 60000)
+  if (reply.error) return reply
+  const count = read(key)
+  if (count) { take(count, word); keep(key, count) }
+  changes.push({ key, word, known: true })
+  tally('added', 1)
+  return { ok: true, pictured: Boolean(clip), count: numbers(count) }
+}
+
+// Picture and sound being cut from an open video. Closing the video waits for these before its stream goes.
+const cuts = new Map() // video key -> Set of promises
+export const cutting = (videoKey) => (cuts.has(videoKey) ? Promise.all(cuts.get(videoKey)) : null)
+
+// Never fails and never takes more than 10 seconds: null means a card with the word and sentence only.
+function cut(video, text) {
+  let timer
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, 10000, null) })
+  const work = Promise.race([cutNow(video, text).catch(() => null), limit]).finally(() => clearTimeout(timer))
+  if (!cuts.has(video.key)) cuts.set(video.key, new Set())
+  const mine = cuts.get(video.key)
+  mine.add(work)
+  work.finally(() => {
+    mine.delete(work)
+    if (!mine.size) cuts.delete(video.key)
+  })
+  return work
+}
+
+async function cutNow(video, text) {
+  const cues = video.cues?.ja || []
+  const cue = lineOf(cues, text)
+  if (!cue) return null
+  const info = await video.info
+  const span = clipSpan(cues, cue)
+  // Only a part that has already downloaded: fetching one from further on would take speed from what you're watching.
+  const [here] = info.duration ? await video.have([[span.start / info.duration - 0.01, span.end / info.duration + 0.01]]) : [false]
+  if (!here) return null
+  const japanese = info.audio.find((a) => /^(jpn|ja|jp)$/.test(a.language))
+  const clip = await player.lineClip(video.input, { ...span, at: (cue.start + cue.end) / 2 }, (japanese || info.audio[0])?.n ?? null)
+  return clip && { ...clip, english: miner.linesBetween(video.cues.en || [], cue.start, cue.end) }
+}
+
+// The line a word was said in, among the player's lines. Its time is taken from there, not from the count: the player
+// moves lines from Jimaku to fit the video. Speaker names, readings and spaces don't matter.
+const bare = (text) => String(text).replace(/[（(][^（）()]*[)）]/g, '').replace(/\s/g, '')
+export function lineOf(cues, text) {
+  const wanted = bare(text)
+  if (!wanted) return null
+  return cues.find((c) => bare(c.text) === wanted) || (wanted.length >= 4 && cues.find((c) => bare(c.text).includes(wanted))) || null
+}
+
+// From a little before the line to a little after, without running into the lines either side (the same as Anki Card Miner).
+export function clipSpan(cues, cue) {
+  const at = cues.indexOf(cue)
+  const before = cues[at - 1]
+  const after = cues[at + 1]
+  let start = cue.start - 0.3
+  let end = cue.end + 0.5
+  if (before) start = Math.max(start, Math.min(before.end, cue.start))
+  if (after) end = Math.min(end, Math.max(after.start - 0.05, cue.end))
+  return { start: Math.max(start, 0), end }
+}

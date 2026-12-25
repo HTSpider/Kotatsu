@@ -176,6 +176,27 @@ export function cutClip(input, start, length, audioN, out) {
   })
 }
 
+// One line's picture (a still at `at`) and its sound, for a word's card: { picture, audio } in base64, or null.
+// The same size and sound as Anki Card Miner cuts itself. Given up on after 8 seconds.
+export async function lineClip(input, { start, end, at }, audioN) {
+  const folder = fs.mkdtempSync(path.join(SUB_FOLDER, 'line-'))
+  const picture = path.join(folder, 'line.jpg')
+  const sound = path.join(folder, 'line.mp3')
+  const args = ['-v', 'error', '-nostdin', '-y', '-ss', start.toFixed(3), ...inputArgs(input),
+    '-map', '0:v:0', '-ss', (at - start).toFixed(3), '-frames:v', '1', '-vf', "scale='min(960,iw)':-2", '-pix_fmt', 'yuvj420p', '-q:v', '3', picture]
+  if (audioN !== null) args.push('-map', `0:a:${audioN}`, '-t', (end - start).toFixed(3), '-vn', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '96k', sound)
+  try {
+    const cut = await new Promise((resolve) => execFile(FFMPEG, args, { timeout: 8000, windowsHide: true }, (error) => resolve(!error)))
+    if (!cut || !fs.existsSync(picture)) return null
+    return {
+      picture: fs.readFileSync(picture).toString('base64'),
+      audio: fs.existsSync(sound) ? fs.readFileSync(sound).toString('base64') : null,
+    }
+  } finally {
+    fs.rm(folder, { recursive: true, force: true, maxRetries: 10 }, () => {})
+  }
+}
+
 export function stop(key, forget = false) {
   const entry = running.get(key)
   if (!entry) return
