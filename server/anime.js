@@ -101,6 +101,9 @@ export function onDisk() {
   return out
 }
 
+// Every finished file of one anime (two copies of an episode are both in it).
+export const filesOf = (mediaId) => library.files.filter((f) => f.mediaId === Number(mediaId) && fs.existsSync(f.path) && !stillWriting(f.path)).map((f) => f.path)
+
 export const fileFor = (mediaId, episode) => onDisk()[mediaId]?.[episode] || null
 
 // ----- Bringing things over from Seanime -----

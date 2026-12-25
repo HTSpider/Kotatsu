@@ -1,5 +1,5 @@
 // The Anime tab and anime pages: your AniList lists, the episodes on your PC, and everything else to stream or download.
-import { api, esc, trailerFrame, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills, pageKind, goingOfKind, kindRows } from './app.js'
+import { api, esc, trailerFrame, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills, pageKind, goingOfKind, kindRows, deleteButton } from './app.js'
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
@@ -24,7 +24,7 @@ export function animeCard(m, { sub, pct, saved } = {}) {
 
 const grid = (title, items, opts = () => ({}), count = false) => (items.length
   ? `<section class="section"><div class="section-head"><h2>${title}${count ? ` <span class="count">${items.length}</span>` : ''}</h2></div>
-     <div class="posters">${items.map((m) => animeCard(m, opts(m))).join('')}</div></section>`
+     <div class="posters">${items.map((m) => (opts(m).bin ? `<div class="removable">${animeCard(m, opts(m))}${deleteButton('anime', m)}</div>` : animeCard(m, opts(m)))).join('')}</div></section>`
   : '')
 
 const progressText = (m) => `${m.list.progress}${m.episodes ? ` / ${m.episodes}` : ''} episode${(m.episodes || m.list.progress) === 1 ? '' : 's'}`
@@ -109,7 +109,7 @@ export async function animePage(params) {
       ${shown.length ? `<div class="posters">${shown.map((m) => animeCard(m, { sub: progressText(m), pct: m.episodes ? m.list.progress / m.episodes : 0, saved: Boolean(disk[m.id]) })).join('')}</div>` : '<p class="empty">Nothing here.</p>'}
     </section>`
   }
-  html += grid('On your PC', data.library.filter(fits), (m) => ({ sub: `${disk[m.id].length} episode${disk[m.id].length === 1 ? '' : 's'}`, saved: true }), true)
+  html += grid('On your PC', data.library.filter(fits), (m) => ({ sub: `${disk[m.id].length} episode${disk[m.id].length === 1 ? '' : 's'}`, saved: true, bin: true }), true)
   html += recommendedRow(`Recommended ${kind ? kind.noun : 'anime'}`, forYou.anime.filter(fits))
   html += discoverHtml('anime', discover, 'top')
   if (rows) return html + rows.top + rows.genres + '</div>'

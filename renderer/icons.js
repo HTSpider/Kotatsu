@@ -25,6 +25,7 @@ export const icons = {
   // A clock with its hands turning back: what you watched and read lately.
   history: svg('<path d="M3.6 12.5A8.5 8.5 0 1 0 6.2 5.8"/><path d="M3.5 4v4.2h4.2"/><path d="M12 7.6V12l3 1.9"/>', 'stroke-width="2"'),
   check: svg('<path d="M5 12.5l4.2 4.2L19 7"/>', 'stroke-width="2.4"'),
+  trash: svg('<path d="M4 7h16M9.5 7V4h5v3M6.5 7l.8 13h9.4l.8-13M10 11v5.5M14 11v5.5"/>', 'stroke-width="2"'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>', 'stroke-width="2.2"'),
   back: svg('<path d="M15 5l-7 7 7 7"/>', 'stroke-width="2.2"'),
   back10: svg('<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/><text x="12" y="15.5" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif" font-weight="700">10</text>'),

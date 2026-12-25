@@ -187,7 +187,7 @@ async function inTurns(items, size, fn) {
 
 // ----- Picking a source automatically -----
 // Torrentio's seeder counts can be out of date (a "796 seeders" pack once had 5 people online), so the top few
-// candidates are warmed up when a page opens, and Play takes the one with the most people actually connected.
+// candidates are warmed up when a page opens, and Play passes over one that turns out to have almost nobody (media.pickLive).
 // For playing one episode, a release of just that episode starts much sooner than a season pack (whose pieces are
 // spread over every episode, so fewer people have the ones needed). Packs only when there's no decent single.
 // A single only counts when it's nearly as good as the best source overall and isn't a bad one (media.badSource):
@@ -216,18 +216,7 @@ function pickBest(list, options = {}) {
   const top = media.rankStreams(forPlaying(list, options), options).slice(0, 5)
   const alive = top.filter((s) => !deadSource(s))
   const ranked = (alive.length ? alive : top).slice(0, 3)
-  let choice = ranked[0] || null
-  let most = 0
-  // More people connected right now wins, but only among sources about as good as the top one.
-  const floor = choice ? media.scoreStream(choice, options) - 150 : 0
-  for (const s of ranked) {
-    if (media.badSource(s) || media.scoreStream(s, options) < floor) continue
-    const now = torrents.live(s.infoHash)
-    if (now?.ready && now.peers > most) {
-      most = now.peers
-      choice = s
-    }
-  }
+  const choice = media.pickLive(ranked, torrents.live, options)
   // Which one Play took, and what the others had connected right then (for working out slow starts later).
   if (choice) note(`Play picked ${choice.infoHash.slice(0, 8)} from ${ranked.map((s) => `${s.infoHash.slice(0, 8)}=${torrents.live(s.infoHash)?.peers ?? '-'}`).join(' ')}`)
   return choice
@@ -1780,7 +1769,7 @@ setTimeout(() => { sweepFinished().catch(() => {}); setInterval(() => sweepFinis
 // Test copies (see main.js) only ever delete their own test files, outright, and never touch your Recycle Bin.
 const TESTING = Boolean(process.env.KOTATSU_SHOTS || process.env.KOTATSU_NO_WINDOW)
 const isTestFile = (file) => path.resolve(file).toLowerCase().startsWith(path.resolve(app.getPath('userData')).toLowerCase() + path.sep)
-async function recycle(file) {
+async function recycle(file, { binOnly = false } = {}) {
   if (!file || !fs.existsSync(file)) return
   if (TESTING) {
     if (!isTestFile(file)) return note(`test copy: would have moved ${file} to the Recycle Bin`)
@@ -1789,9 +1778,28 @@ async function recycle(file) {
   try {
     await shell.trashItem(file)
   } catch {
+    if (binOnly) return
     try { fs.rmSync(file, { recursive: true, force: true }) } catch { /* in use: leave it */ }
   }
 }
+
+// The bin on an "On your PC" poster: every finished file of that title goes to the Recycle Bin, whether Kotatsu
+// downloaded it or it was already in your folders. Downloads still going are left alone.
+route('POST', '/api/on-pc/delete', async (req, res) => {
+  const { type, id } = await readBody(req)
+  const isAnime = type === 'anime'
+  if (isAnime ? !/^\d+$/.test(id || '') : !/^tt\d+$/.test(id || '')) return send(res, 400, { error: 'Missing title' })
+  const copies = torrents.list().filter((j) => j.mode === 'download' && j.done && j.filePath
+    && (isAnime ? j.kind === 'anime' && String(j.meta?.anilistId) === id : (j.kind === 'movie' || j.kind === 'series') && j.meta?.id === id))
+  const files = new Set([...copies.map((j) => j.filePath), ...(isAnime ? anime.filesOf(id) : local.filesOf(id))])
+  if (torrents.list().some((j) => files.has(j.filePath) && torrents.get(j.key)?.readers > 0)) return send(res, 409, { error: "It's playing right now. Close it first, then delete it." })
+  for (const j of copies) await torrents.remove(j.key, false).catch(() => {}) // lets go of the file (it may still be sharing)
+  for (const f of files) await recycle(f, { binOnly: true })
+  const left = [...files].filter((f) => fs.existsSync(f)).length
+  note(`deleted from this PC: ${type} ${id}, ${files.size - left} of ${files.size} files`)
+  if (left) return send(res, 500, { error: `${left} of ${files.size} files couldn't be deleted. Something else may be using them.` })
+  send(res, 200, { deleted: files.size })
+})
 
 // A finished Japanese volume: off the shelf and into the Recycle Bin. When every volume from an all-in-one download
 // has gone, the download itself goes too.

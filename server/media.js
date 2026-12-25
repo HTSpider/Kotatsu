@@ -368,7 +368,30 @@ export function localFirst(s, country) {
 }
 
 export function rankStreams(list, options = {}) {
-  return [...list].sort((a, b) => scoreStream(b, options) - scoreStream(a, options))
+  // (Past 200 seeders the points stop growing, so level ones go by who has more.)
+  return [...list].sort((a, b) => scoreStream(b, options) - scoreStream(a, options) || b.seeders - a.seeders)
+}
+
+// Which of the top few sources Play takes: the best one on paper, unless it has been tried for 15 seconds and almost
+// nobody connected while another about as good has plenty. Before those 15 seconds the numbers only say who answered
+// first: The Woman King's 10-seeder copy (3 connected) beat the 68-seeder one (0 so far), 2026-12-25.
+// live(infoHash) -> { ready, peers, since } or null.
+export function pickLive(ranked, live, options = {}, at = Date.now()) {
+  const first = ranked[0] || null
+  const now = first && live(first.infoHash)
+  if (!now?.since || at - now.since < 15000 || now.peers > 2) return first
+  const floor = scoreStream(first, options) - 150
+  let choice = first
+  let most = Math.max(4, now.peers * 3)
+  for (const s of ranked.slice(1)) {
+    if (badSource(s) || scoreStream(s, options) < floor) continue
+    const other = live(s.infoHash)
+    if (other?.ready && other.peers > most) {
+      most = other.peers
+      choice = s
+    }
+  }
+  return choice
 }
 
 export function scoreStream(s, { english = false, country = '' } = {}) {

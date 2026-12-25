@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import './helpers.js'
-const { rankStreams, scoreStream } = await import('../server/media.js')
+const { rankStreams, scoreStream, pickLive } = await import('../server/media.js')
 const { settings } = await import('../server/store.js')
 
 const s = (quality, seeders, release = '', extra = {}) => ({ quality, seeders, release, filename: release, size: '2 GB', flags: '', ...extra })
@@ -45,4 +45,18 @@ test('a film made in English: a busier plain copy beats a dual-audio one made fo
   const yify = s('1080p', 120, 'Captain Phillips (2013) 1080p BrRip x264 - YIFY')
   const dual = s('1080p', 52, 'Capitão.Phillips.2013.WEB-DL.1080p.x264.DUAL.5.1', { flags: 'English · Portuguese' })
   assert.equal(best([dual, yify], { country: 'United States, United Kingdom' }), yify)
+})
+
+test('same quality: more seeders is the pick, however the first seconds of connecting went', () => {
+  delete settings.quality
+  const busy = s('1080p', 68, 'The Woman King 2022 1080p WEBRip', { infoHash: 'busy' })
+  const quiet = s('1080p', 10, 'Amazing Films 10 - Mp4 x264 AC3 1080p', { infoHash: 'quiet' })
+  const ranked = rankStreams([quiet, busy])
+  const pick = (busyPeers, quietPeers, seconds) => pickLive(ranked, (h) => ({ ready: true, since: 1000, peers: h === 'busy' ? busyPeers : quietPeers }), {}, seconds * 1000)
+  assert.equal(pickLive(ranked, () => null), busy)
+  assert.equal(pick(0, 3, 2), busy) // only just started connecting
+  assert.equal(pick(8, 12, 60), busy) // working fine, so it stays
+  assert.equal(pick(1, 12, 60), quiet) // had its chance and almost nobody is there
+  assert.equal(pickLive([], () => null), null)
+  assert.equal(rankStreams([s('1080p', 250, 'a'), s('1080p', 900, 'b')])[0].seeders, 900)
 })

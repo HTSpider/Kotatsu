@@ -123,6 +123,11 @@ export function videosOf(id) {
   return existing().filter(([, f]) => f.id === id).map(([, f]) => f.videoId)
 }
 
+// Every file of a title in your folder.
+export function filesOf(id) {
+  return existing().filter(([, f]) => f.id === id).map(([p]) => p)
+}
+
 // One entry per title: [{ id, type }]
 export function titles() {
   const seen = new Map()

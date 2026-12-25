@@ -100,6 +100,9 @@ const pageButton = (p) => `<a class="forget to-page" href="${pageOf(p)}" aria-la
 // The × that takes something out of Continue watching (shown on hover).
 const forgetButton = (p) => `<button class="forget" data-action="forget" data-id="${esc(p.id)}" data-name="${esc(p.name)}" aria-label="Remove ${esc(p.name)} from Continue watching" title="Remove from Continue watching">${icons.close}</button>`
 
+// The bin on "On your PC" posters: deletes that title's files.
+export const deleteButton = (type, m) => `<button class="forget" data-action="delete-files" data-type="${type}" data-id="${esc(m.id)}" data-name="${esc(m.name)}" aria-label="Delete ${esc(m.name)} from your PC" title="Delete from your PC">${icons.trash}</button>`
+
 // Movies you've seen (your Letterboxd, finished in Kotatsu, or marked here) carry the eye; it's also the button that
 // marks one seen or not seen (on hover; a long press on the phone).
 const seenLabel = (on) => (on ? 'Mark as not seen' : 'Mark as seen')
@@ -122,17 +125,17 @@ const planButton = (item) => (isScreen(item) && !item.seen ? `<button class="pla
 export const planBig = (m) => `<button class="btn plan-btn" data-action="plan" data-id="${esc(m.id)}" data-item="${planItem(m)}" aria-pressed="${planned.has(m.id)}" title="${planLabel(planned.has(m.id))}">${icons.plan}<span>${planned.has(m.id) ? 'In Planning' : 'Add to Planning'}</span></button>`
 
 // Any card with the eye around it (movies and shows everywhere; anime and manga in Recommended).
-const seenCard = (item, card) => `<div class="removable seenable${item.seen ? ' is-seen' : ''}${planned.has(item.id) ? ' is-planned' : ''}">${card}${seenButton(item)}${planButton(item)}</div>`
+const seenCard = (item, card, extra = '') => `<div class="removable seenable${item.seen ? ' is-seen' : ''}${planned.has(item.id) ? ' is-planned' : ''}">${card}${seenButton(item)}${planButton(item)}${extra}</div>`
 
 // The Planning row (Home has anime from your AniList Planning list in it too), newest first.
 const planningRow = (items) => (items.length ? `<section class="section planning"><div class="section-head"><h2>Planning <span class="count">${items.length}</span></h2></div>
   <div class="posters">${items.map((m) => (m.type === 'anime' ? anime.animeCard(m, { sub: m.year }) : posterCard(m, { sub: m.year }))).join('')}</div></section>` : '')
 
-function posterCard(item, { tag, sub, pct, removable, plain } = {}) {
+function posterCard(item, { tag, sub, pct, removable, plain, extra } = {}) {
   const href = item.type === 'anime' ? `#/anime/${item.anilistId || String(item.id).replace(/^al/, '')}`
     : item.type === 'manga' ? `#/manga/${item.anilistId || String(item.id).replace(/^mg/, '')}` : item.type === 'webnovel' ? `#/manga/${item.id}` : `#/title/${item.type}/${item.id}`
   if (removable) return `<div class="removable">${posterCard(item, { tag, sub, pct })}${forgetButton(item)}</div>`
-  if ((item.type === 'movie' || item.type === 'series') && !plain) return seenCard(item, posterCard(item, { tag, sub, pct, plain: true }))
+  if ((item.type === 'movie' || item.type === 'series') && !plain) return seenCard(item, posterCard(item, { tag, sub, pct, plain: true }), extra)
   return `<a class="poster" href="${href}">
     <div class="art" ${bg(item.poster)}>
       <div class="play"><span>${icons.play}</span></div>
@@ -1061,7 +1064,7 @@ const pages = {
     html += planningRow(plan.filter(isScreen).filter(fits))
     if (saved.size) {
       html += `<section class="section"><div class="section-head"><h2>On your PC <span class="count">${saved.size}</span></h2></div>
-        <div class="posters">${[...saved.values()].map((m) => posterCard(m, { tag: 'On your PC' })).join('')}</div></section>`
+        <div class="posters">${[...saved.values()].map((m) => posterCard(m, { tag: 'On your PC', extra: deleteButton(m.type, m) })).join('')}</div></section>`
     }
     if (!kind || kind.want.kind === 'movies') html += recommendedRow('Recommended movies', forYou.movies)
     if (!kind || kind.want.kind === 'shows') html += recommendedRow('Recommended shows', forYou.shows)
@@ -2327,6 +2330,19 @@ document.addEventListener('click', async (event) => {
         else if (section?.querySelector('.count')) section.querySelector('.count').textContent = String(left)
       }, 200)
       toast(a.kind === 'screen' ? `Removed ${a.name} from Planning` : `Removed ${a.name} from Planning and your AniList`, 'good')
+    } else if (a.action === 'delete-files') {
+      const phone = document.documentElement.classList.contains('phone')
+      if (!confirm(`Delete ${a.name}${phone ? '' : ' from your PC'}?${a.type === 'movie' ? '' : ' Every downloaded episode goes.'}${phone ? '' : ' You can get it back from the Recycle Bin.'}`)) return
+      el.disabled = true
+      try {
+        await api('/api/on-pc/delete', { type: a.type, id: a.id })
+        toast(`Deleted ${a.name}`, 'good')
+      } finally {
+        el.disabled = false
+        forgetSnapshots()
+        updateBadge()
+        show()
+      }
     } else if (a.action === 'forget') {
       await api('/api/progress/remove', { id: a.id })
       forgetSnapshots()
