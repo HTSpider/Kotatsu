@@ -1,0 +1,210 @@
+// The words of an episode (server/words.js), against a made-up Anki Card Miner: a normal reply, closed, too old, Anki
+// not ready, slow, and no subtitles. Never the real one.
+import { test, beforeEach, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import ffmpeg from 'ffmpeg-static'
+import { scratch } from './helpers.js'
+
+// ----- The made-up miner -----
+const asked = [] // [path, body]
+let answers = {}
+const server = http.createServer(async (req, res) => {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+  asked.push([req.url, body])
+  const answer = answers[req.url]
+  if (!answer) { res.writeHead(404, { 'Content-Type': 'text/html' }); return res.end('<html>404</html>') } // as an older one does
+  const reply = JSON.stringify(await answer(body))
+  res.writeHead(200, { 'Content-Type': 'application/json' })
+  res.end(reply)
+})
+const listen = (port) => new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+const shut = () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections() })
+await listen(0)
+const { port } = server.address()
+process.env.KOTATSU_MINER = `http://127.0.0.1:${port}`
+const words = await import('../server/words.js')
+const player = await import('../server/player.js')
+after(() => (server.listening ? shut() : null))
+
+const LINES = [{ text: '（夢子）\n約束を忘れないで', start: 1, end: 2.5 }]
+const word = (w, more = {}) => ({ word: w, reading: w, meaning: 'meaning', count: 1, surface: w, text: `${w}です`, start: 1, end: 2.5, ...more })
+const counted = (...list) => ({ total: list.length + 10, known: 10, words: list.map((w) => (typeof w === 'string' ? word(w) : w)) })
+const linesFor = async () => LINES
+const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const made = () => { try { return JSON.parse(fs.readFileSync(path.join(scratch, 'words-made.json'), 'utf8')) } catch { return { added: 0, marked: 0 } } }
+beforeEach(() => { asked.length = 0; answers = {} })
+
+// ----- Counting -----
+
+test('a normal reply: the count is given, kept, and the lines go as they are', async () => {
+  answers['/words'] = () => counted('約束', '忘れる')
+  assert.equal(words.last(1, 1), null)
+  const reply = await words.fresh(1, 1, { linesFor })
+  assert.deepEqual([reply.count.known, reply.count.total, reply.add, reply.mark], [10, 12, true, true])
+  assert.deepEqual(asked, [['/words', { lines: LINES }]])
+  assert.deepEqual(words.last(1, 1).words.map((w) => w.word), ['約束', '忘れる'])
+})
+
+test('closed: the last count, without + or the tick', async () => {
+  answers['/words'] = () => counted('約束')
+  await words.fresh(2, 1, { linesFor })
+  await shut()
+  const reply = await words.fresh(2, 1, { linesFor })
+  assert.deepEqual([reply.count.total, reply.add, reply.mark], [11, false, false])
+  assert.equal((await words.fresh(2, 9, { linesFor })).count, null) // never counted: nothing to show
+  const marked = await words.mark(2, 1, '約束', true)
+  assert.equal(marked.closed, true)
+  assert.equal(words.last(2, 1).words.length, 1) // the word is still new
+  await listen(port)
+})
+
+test('an older miner: nothing shows, even with a count from before', async () => {
+  answers['/words'] = () => counted('約束')
+  await words.fresh(3, 1, { linesFor })
+  answers = {}
+  assert.deepEqual(await words.fresh(3, 1, { linesFor }), { count: null, add: false, mark: false })
+})
+
+test('Anki not ready: the last count, with the tick but no +; nothing without one, and nothing saved over it', async () => {
+  answers['/words'] = () => counted('約束')
+  await words.fresh(4, 1, { linesFor })
+  answers['/words'] = () => ({ error: "Can't reach Anki. Please open it and try again." })
+  const reply = await words.fresh(4, 1, { linesFor })
+  assert.deepEqual([reply.count.total, reply.add, reply.mark], [11, false, true])
+  assert.equal((await words.fresh(4, 2, { linesFor })).count, null)
+  assert.equal(words.last(4, 1).total, 11)
+})
+
+test('no Japanese subtitles: nothing, and the miner is never asked', async () => {
+  const reply = await words.fresh(5, 1, { linesFor: async () => [] })
+  assert.deepEqual(reply, { count: null, add: false, mark: false })
+  assert.deepEqual(asked, [])
+})
+
+test('a slow reply: the last count is there meanwhile, asking twice counts once, and a tick made meanwhile holds', async () => {
+  answers['/words'] = () => counted('約束', '忘れる')
+  await words.fresh(6, 1, { linesFor })
+  asked.length = 0
+  answers['/words'] = async () => { await later(400); return counted('約束', '忘れる') }
+  answers['/word-known'] = (b) => ({ ...b, changed: true })
+  const first = words.fresh(6, 1, { linesFor })
+  const second = words.fresh(6, 1, { linesFor })
+  await later(100)
+  assert.equal(words.last(6, 1).total, 12)
+  await words.mark(6, 1, '約束', true)
+  const [a, b] = await Promise.all([first, second])
+  assert.equal(a, b)
+  assert.equal(asked.filter(([p]) => p === '/words').length, 1)
+  assert.deepEqual(a.count.words.map((w) => w.word), ['忘れる'])
+  assert.equal(a.count.known, 11)
+})
+
+test('words said again in later episodes go first, from counts and subtitles already here', async () => {
+  answers['/words'] = () => counted('賭け', '約束')
+  await words.fresh(7, 3, { linesFor })
+  answers['/words'] = () => counted('学校', '忘れる', '約束', '校長')
+  const reply = await words.fresh(7, 2, { linesFor, laterTexts: async () => ['校長が来た'] })
+  assert.deepEqual(reply.count.words.map((w) => w.word), ['約束', '校長', '学校', '忘れる'])
+  // An earlier episode, or another show, doesn't count.
+  answers['/words'] = () => counted('学校', '賭け')
+  assert.deepEqual((await words.fresh(7, 4, { linesFor })).count.words.map((w) => w.word), ['学校', '賭け'])
+  assert.deepEqual((await words.fresh(77, 1, { linesFor })).count.words.map((w) => w.word), ['学校', '賭け'])
+})
+
+// ----- The tick -----
+
+test('the tick takes the word out, and undo puts it back where it was', async () => {
+  answers['/words'] = () => counted('一つ', '二つ', '三つ')
+  answers['/word-known'] = (b) => ({ ...b, changed: true })
+  await words.fresh(8, 1, { linesFor })
+  const before = made().marked
+  assert.deepEqual(await words.mark(8, 1, '二つ', true), { known: true, changed: true, count: { total: 13, known: 11 } })
+  assert.deepEqual(words.last(8, 1).words.map((w) => w.word), ['一つ', '三つ'])
+  assert.equal(made().marked, before + 1)
+  assert.deepEqual(await words.mark(8, 1, '二つ', false), { known: false, changed: true, count: { total: 13, known: 10 } })
+  assert.deepEqual(words.last(8, 1).words.map((w) => w.word), ['一つ', '二つ', '三つ'])
+  assert.equal(made().marked, before)
+})
+
+test('a word known already: changed is passed on, and it is not counted as marked', async () => {
+  answers['/words'] = () => counted('一つ')
+  answers['/word-known'] = (b) => ({ ...b, changed: false })
+  await words.fresh(9, 1, { linesFor })
+  const before = made().marked
+  const reply = await words.mark(9, 1, '一つ', true)
+  assert.deepEqual([reply.changed, reply.count.known], [false, 11])
+  assert.equal(made().marked, before)
+})
+
+// ----- + -----
+
+test('+ with no video open sends the word and sentence only', async () => {
+  answers['/words'] = () => counted(word('忘れる', { reading: 'わすれる', surface: '忘れない', text: '約束を忘れないで' }))
+  answers['/word-card'] = (b) => ({ note: 1, word: b.word, deck: 'Made up' })
+  await words.fresh(10, 1, { linesFor })
+  const before = made().added
+  const reply = await words.add(10, 1, '忘れる', 'Kakegurui', null)
+  assert.deepEqual(reply, { ok: true, pictured: false, count: { total: 11, known: 11 } })
+  assert.deepEqual(asked.at(-1), ['/word-card', { word: '忘れる', reading: 'わすれる', surface: '忘れない', text: '約束を忘れないで', title: 'Kakegurui', mediaId: 10 }])
+  assert.equal(made().added, before + 1)
+})
+
+test('+ pressed twice makes one card; a refusal leaves the word in the list', async () => {
+  answers['/words'] = () => counted('約束', '忘れる')
+  answers['/word-card'] = async (b) => { await later(100); return b.word === '約束' ? { note: 1, word: b.word, deck: 'Made up' } : { error: '忘れる is already in Made up.' } }
+  await words.fresh(11, 1, { linesFor })
+  await Promise.all([words.add(11, 1, '約束', '', null), words.add(11, 1, '約束', '', null)])
+  assert.equal(asked.filter(([p]) => p === '/word-card').length, 1)
+  assert.match((await words.add(11, 1, '忘れる', '', null)).error, /already/)
+  assert.deepEqual(words.last(11, 1).words.map((w) => w.word), ['忘れる'])
+})
+
+const film = path.join(scratch, 'episode.mkv')
+execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24', '-f', 'lavfi', '-i', 'sine', '-t', '20', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', film], { windowsHide: true })
+const openVideo = (more = {}) => ({
+  key: 'job', input: film, info: player.probe(film), have: async (parts) => parts.map(() => true),
+  // The player moved the line to 8 s; the count still says 1 s.
+  cues: { ja: [{ start: 8, end: 9.5, text: '（夢子）約束を\n忘れないで' }], en: [{ start: 8, end: 9.4, text: "Don't forget\nthe promise." }] },
+  ...more,
+})
+
+test('+ with the video open sends the picture, sound and English of the line, and closing can wait for them', async () => {
+  answers['/words'] = () => counted(word('忘れる', { text: '約束を忘れないで' }))
+  answers['/word-card'] = (b) => ({ note: 1, word: b.word, deck: 'Made up' })
+  await words.fresh(12, 1, { linesFor })
+  assert.equal(words.cutting('job'), null)
+  const adding = words.add(12, 1, '忘れる', '', openVideo())
+  assert.ok(words.cutting('job')) // at once: closing the video straight after pressing + must see it
+  await words.cutting('job')
+  assert.equal((await adding).pictured, true)
+  assert.equal(words.cutting('job'), null)
+  const sent = asked.at(-1)[1]
+  assert.equal(Buffer.from(sent.picture, 'base64').subarray(0, 3).toString('hex'), 'ffd8ff') // a JPEG
+  assert.ok(Buffer.from(sent.audio, 'base64').length > 5000)
+  assert.equal(sent.english, "Don't forget the promise.")
+})
+
+test('+ falls back to word and sentence: not downloaded yet, no such line, or a video that fails', async () => {
+  answers['/words'] = () => counted(word('一つ', { text: '約束を忘れないで' }), word('二つ', { text: '約束を忘れないで' }), word('三つ', { text: '約束を忘れないで' }))
+  answers['/word-card'] = (b) => ({ note: 1, word: b.word, deck: 'Made up' })
+  await words.fresh(13, 1, { linesFor })
+  const pictured = async (w, video) => (await words.add(13, 1, w, '', video)).pictured
+  assert.equal(await pictured('一つ', openVideo({ have: async () => [false] })), false)
+  assert.equal(await pictured('二つ', openVideo({ cues: { ja: [{ start: 1, end: 2, text: '別の話' }], en: [] } })), false)
+  assert.equal(await pictured('三つ', openVideo({ info: Promise.reject(new Error('gone')) })), false)
+  assert.ok(asked.filter(([p]) => p === '/word-card').every(([, b]) => !('picture' in b) && !('audio' in b)))
+})
+
+test('a clip never runs into the lines either side', () => {
+  const cues = [{ start: 1, end: 4.9 }, { start: 5, end: 6 }, { start: 6.2, end: 8 }]
+  const span = words.clipSpan(cues, cues[1])
+  assert.equal(span.start, 4.9)
+  assert.ok(Math.abs(span.end - 6.15) < 0.001)
+  assert.equal(words.clipSpan([{ start: 0.1, end: 1 }], { start: 0.1, end: 1 }).start, 0)
+})

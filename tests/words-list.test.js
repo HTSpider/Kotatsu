@@ -1,0 +1,118 @@
+// The list itself (renderer/words.js), with a made-up server behind it and a plain object for the page's box.
+import { test, mock } from 'node:test'
+import assert from 'node:assert/strict'
+
+let answers = {}
+const asked = []
+const toasts = []
+mock.module(new URL('../renderer/app.js', import.meta.url).href, { namedExports: {
+  api: async (path, body) => { asked.push([path, body]); return answers[path](body) },
+  esc: (v) => String(v ?? ''),
+  toast: (text) => toasts.push(text),
+} })
+const { episodeWords } = await import('../renderer/words.js')
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+const words = (n) => Array.from({ length: n }, (_, i) => ({ word: `語${i + 1}`, reading: `ご${i + 1}`, meaning: 'word' }))
+const reply = (n, more = {}) => ({ count: { total: 100, known: 100 - n, words: words(n) }, add: true, mark: true, ...more })
+const NOTHING = { count: null, add: false, mark: false }
+const press = (box, w, word) => box.onclick({ target: { closest: () => ({ dataset: { w, word } }) } })
+const rows = (box) => (box.innerHTML.match(/word-row/g) || []).length
+async function open(first, fresh) {
+  answers = { '/api/words/1/1': async () => first, '/api/words/1/1/fresh': async () => fresh }
+  asked.length = 0
+  toasts.length = 0
+  const box = { hidden: true, innerHTML: '' }
+  const there = []
+  const list = episodeWords(box, { id: 1, episode: 1, title: 'Show', onChange: (yes) => there.push(yes) })
+  await settle()
+  return { box, there, list }
+}
+
+test('the count, five words, and five more', async () => {
+  const { box, there } = await open(NOTHING, reply(12))
+  assert.equal(box.hidden, false)
+  assert.deepEqual(there, [true])
+  assert.match(box.innerHTML, /You know 88 of 100 words/)
+  assert.doesNotMatch(box.innerHTML, /\d%<|\d% /) // no percentage in the words
+  assert.equal(rows(box), 5)
+  press(box, 'more')
+  assert.equal(rows(box), 10)
+  press(box, 'more')
+  assert.equal(rows(box), 12)
+  assert.doesNotMatch(box.innerHTML, /data-w="more"/)
+})
+
+test('the last count shows while the new one is still being made', async () => {
+  let finish
+  const { box } = await open(reply(3), new Promise((resolve) => { finish = resolve }))
+  assert.match(box.innerHTML, /You know 97 of 100 words/)
+  finish(reply(2))
+  await settle()
+  assert.match(box.innerHTML, /You know 98 of 100 words/)
+})
+
+test('nothing shows with no subtitles, or an older Anki Card Miner', async () => {
+  const none = await open(NOTHING, NOTHING)
+  assert.equal(none.box.hidden, true)
+  assert.deepEqual(none.there, [])
+  const old = await open(reply(3), NOTHING)
+  assert.equal(old.box.hidden, true)
+  assert.deepEqual(old.there, [true, false])
+})
+
+test('closed: the last count without + or the tick; Anki not ready: no +', async () => {
+  const closed = await open(reply(3, { add: false, mark: false }), reply(3, { add: false, mark: false }))
+  assert.match(closed.box.innerHTML, /You know 97/)
+  assert.doesNotMatch(closed.box.innerHTML, /data-w="(add|known)"/)
+  const notReady = await open(NOTHING, reply(3, { add: false }))
+  assert.doesNotMatch(notReady.box.innerHTML, /data-w="add"/)
+  assert.match(notReady.box.innerHTML, /data-w="known"/)
+})
+
+test('the tick, its Undo, and none when the word was known before', async () => {
+  const { box } = await open(NOTHING, reply(8))
+  answers['/api/words/known'] = async (b) => ({ known: b.known, changed: b.word !== '語2', count: { total: 100, known: b.known ? 93 : 92 } })
+  press(box, 'known', '語1')
+  await settle()
+  assert.match(box.innerHTML, /You know 93/)
+  assert.match(box.innerHTML, /data-w="undo" data-word="語1"/)
+  assert.equal(rows(box), 6) // the word keeps its place, with five still to do
+  press(box, 'undo', '語1')
+  await settle()
+  assert.deepEqual(asked.at(-1)[1], { id: 1, episode: 1, word: '語1', known: false })
+  assert.match(box.innerHTML, /data-w="known" data-word="語1"/)
+  press(box, 'known', '語2')
+  await settle()
+  assert.doesNotMatch(box.innerHTML, /data-w="undo"/)
+})
+
+test('+ says Added with no Undo, and pressing twice asks once', async () => {
+  const { box } = await open(NOTHING, reply(3))
+  answers['/api/words/add'] = async () => ({ ok: true, count: { total: 100, known: 98 } })
+  press(box, 'add', '語1')
+  press(box, 'add', '語1')
+  await settle()
+  assert.equal(asked.filter(([p]) => p === '/api/words/add').length, 1)
+  assert.match(box.innerHTML, /Added/)
+  assert.doesNotMatch(box.innerHTML, /data-w="undo"/)
+})
+
+test('a problem is said, and the word stays; closed since then takes the buttons away', async () => {
+  const { box } = await open(NOTHING, reply(3))
+  answers['/api/words/add'] = async () => ({ error: "Anki Card Miner isn't open.", closed: true })
+  press(box, 'add', '語1')
+  await settle()
+  assert.deepEqual(toasts, ["Anki Card Miner isn't open."])
+  assert.equal(rows(box), 3)
+  assert.doesNotMatch(box.innerHTML, /data-w="(add|known)"/)
+})
+
+test('after the page or video is closed nothing is drawn', async () => {
+  let finish
+  const { box, list } = await open(NOTHING, new Promise((resolve) => { finish = resolve }))
+  list.stop()
+  finish(reply(3))
+  await settle()
+  assert.equal(box.hidden, true)
+})
