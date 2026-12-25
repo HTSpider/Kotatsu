@@ -1982,6 +1982,7 @@ document.addEventListener('click', async (event) => {
       try { localStorage.setItem(`audio:${current.anime.id}`, a.audio) } catch { /* private window */ }
       el.parentElement.querySelectorAll('button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) })
       page.classList.toggle('english-audio', a.audio === 'en') // the Japanese subtitles chip only shows with Japanese audio
+      anime.showWords()
     }
     else if (a.action === 'anime-filler') {
       try { localStorage.setItem(`filler:${current.anime.id}`, a.filler) } catch { /* private window */ }

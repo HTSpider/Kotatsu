@@ -3,6 +3,8 @@ import { api, esc, trailerFrame, toast, clock, bg, hero, current, showSources, r
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
+import { standalone } from './phone.js'
+import { episodeWords } from './words.js'
 
 const LISTS = [['CURRENT', 'Watching'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rewatching']]
 const FORMATS = { TV: 'TV', TV_SHORT: 'TV Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }
@@ -168,11 +170,13 @@ export async function animeTitle(params, [id]) {
     ${m.loggedIn && m.list ? `<span class="list-count">${(LISTS.find(([s]) => s === m.list.status) || [, ''])[1]}${m.list.status ? ' · ' : ''}${watched}${m.episodes ? ` of ${m.episodes}` : ''} watched</span>` : ''}
   </div>`
   if (!m.kitsu && m.episodeList.length) html += '<p class="empty">No sources can be found for this one; only episodes on your PC will play.</p>'
+  html += '<section class="words-box" id="episode-words" hidden></section>'
   html += m.episodeList.length
     ? `<section class="section" id="episode-section">${episodeSection(m, watched)}</section>`
     : '<p class="empty">No episodes out yet.</p>'
   setTimeout(() => markJapanese(m), 0)
   setTimeout(() => markFiller(m), 0)
+  setTimeout(() => showWords(), 0)
   if (m.related.length) {
     html += `<section class="section"><div class="section-head"><h2>Related</h2></div><div class="posters">${m.related.map((r) => animeCard(r, { sub: r.relation.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) })).join('')}</div></section>`
   }
@@ -266,6 +270,21 @@ async function markJapanese(m) {
     chip.classList.toggle('on', n > 0)
   }
   chip.hidden = false
+}
+
+// How many words you know of the episode Play starts, and its new ones (renderer/words.js). Only with Japanese audio, like
+// the chip above, and not in the phone app: Anki Card Miner is on the PC.
+let pageWords = null
+export function showWords() {
+  pageWords?.stop()
+  pageWords = null
+  const m = current.anime
+  const box = document.getElementById('episode-words')
+  if (!box || standalone || !m?.episodeList.length || current.animeNext?.id !== m.id) return
+  box.hidden = true
+  if (wantsDub(m.id)) return
+  const { episode } = current.animeNext
+  pageWords = episodeWords(box, { id: m.id, episode, title: m.originalName || m.name, label: `Episode ${episode}` })
 }
 
 function animeEpisodeCard(m, e, watched) {

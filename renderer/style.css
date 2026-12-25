@@ -1157,3 +1157,34 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 /* Room to breathe between sections. */
 .content { gap: 40px; }
 .section { gap: 16px; }
+
+/* Words you know (renderer/words.js): on an anime's page, and beside the picture in the player. */
+.words-box { display: flex; flex-direction: column; gap: 14px; max-width: 760px; padding: 16px 18px; border-radius: 14px; background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.018)); border: 1px solid rgba(255,255,255,.06); }
+.words-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.words-head b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.words-head span { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.words-bar { flex: none; height: 4px; border-radius: 9px; background: rgba(255,255,255,.12); overflow: hidden; }
+.words-bar i { display: block; height: 100%; background: var(--purple-bright); }
+.words-list { display: flex; flex-direction: column; }
+.word-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.05); }
+.word-row:first-child { border-top: 0; }
+.word-what { flex: 1; min-width: 0; }
+.word-what b { margin-right: 8px; font-size: 18px; font-family: "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; }
+.word-what span { font-size: 13.5px; color: var(--muted); }
+.word-what small { display: block; font-size: 13.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.word-row.done .word-what { opacity: .5; }
+.word-row button:disabled { opacity: .4; cursor: default; }
+.word-done { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 14px; font-weight: 600; color: #7EE2A0; }
+.word-done svg { width: 16px; height: 16px; }
+.words-box .more-btn { margin-top: -4px; }
+/* In the player the picture makes room for them, so they're never over it. */
+.words-panel { display: none; position: absolute; top: 0; right: 0; bottom: 0; width: 360px; z-index: 3; padding: 52px 8px 16px; overflow-y: auto; background: var(--bg); border-left: 1px solid rgba(255,255,255,.07); }
+.words-panel .words-box { border: 0; background: none; padding: 0 14px; }
+.player.words-open:not(.mini) { padding-right: 360px; }
+.player.words-open:not(.mini) .words-panel { display: block; }
+.player.words-open:not(.mini) :is(.top, .bottom, .subs) { right: 360px; }
+.player.words-open:not(.mini) .hover-zone { right: calc(20% + 360px); }
+.player.words-open:not(.mini) :is(.skip-btn, .next-card) { right: 392px; }
+.player.words-open:not(.mini) .menu { right: 384px; }
+.player .controls [data-p="words"][aria-pressed="true"] { color: var(--purple-text); }
+.next-card .next-buttons { flex-wrap: wrap; }
