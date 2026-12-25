@@ -1187,4 +1187,7 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .player.words-open:not(.mini) :is(.skip-btn, .next-card) { right: 392px; }
 .player.words-open:not(.mini) .menu { right: 384px; }
 .player .controls [data-p="words"][aria-pressed="true"] { color: var(--purple-text); }
+/* On the Next episode card: room for it beside Play now and Cancel, and gone while the panel is open. */
+.next-card:has([data-p="words"]:not([hidden])) { width: 316px; }
 .next-card .next-buttons { flex-wrap: wrap; }
+.player.words-open .next-card [data-p="words"] { display: none; }

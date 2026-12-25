@@ -4,6 +4,7 @@ import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
 
 const STEP = 5 // new words shown at a time
+const lists = new Set() // the ones on screen: with the mini player, the page and the player can both show an episode's
 
 // Draws into `box`, which stays hidden until there's a count. onChange(there) is told when that changes.
 // Returns { refresh, has, stop }.
@@ -13,6 +14,7 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
   let can = { add: false, mark: false }
   let shown = STEP
   let stopped = false
+  const key = `${id}:${episode}`
   const done = new Map() // word -> { what: 'Added' | 'Known', undo }
   const busy = new Set()
 
@@ -62,14 +64,16 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     if (reply.error) {
       toast(reply.error, 'bad')
       if (reply.closed) can = { add: false, mark: false }
-    } else {
-      if (what === 'add') done.set(word, { what: 'Added', undo: false }) // Anki Card Miner can't take a card out again
-      // Known already before this (changed is false): no Undo, which would make Anki Card Miner forget it.
-      else if (what === 'known') done.set(word, { what: 'Known', undo: reply.changed })
-      else done.delete(word)
-      if (reply.count) count = reply.count
-    }
-    if (!stopped) draw()
+      if (!stopped) draw()
+    } else for (const each of lists) if (each.key === key) each.settled(what, word, reply)
+  }
+  function settled(what, word, reply) {
+    if (what === 'add') done.set(word, { what: 'Added', undo: false }) // Anki Card Miner can't take a card out again
+    // Known already before this (changed is false): no Undo, which would make Anki Card Miner forget it.
+    else if (what === 'known') done.set(word, { what: 'Known', undo: reply.changed })
+    else done.delete(word)
+    if (reply.count) count = reply.count
+    draw()
   }
 
   box.onclick = (e) => {
@@ -81,5 +85,7 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
   const from = `/api/words/${id}/${episode}`
   const refresh = () => api(`${from}/fresh`, undefined, { wait: 120000 }).then(use).catch(() => {})
   api(from).then((reply) => { if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
-  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true } }
+  const mine = { key, settled }
+  lists.add(mine)
+  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; lists.delete(mine) } }
 }

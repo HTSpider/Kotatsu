@@ -108,6 +108,22 @@ test('a problem is said, and the word stays; closed since then takes the buttons
   assert.doesNotMatch(box.innerHTML, /data-w="(add|known)"/)
 })
 
+test('the page and the player agree: a word dealt with in one is dealt with in the other', async () => {
+  const page = await open(NOTHING, reply(3))
+  const player = await open(NOTHING, reply(3))
+  answers['/api/words/known'] = async () => ({ known: true, changed: true, count: { total: 100, known: 98 } })
+  press(player.box, 'known', '語1')
+  await settle()
+  for (const { box } of [page, player]) {
+    assert.match(box.innerHTML, /You know 98/)
+    assert.match(box.innerHTML, /data-w="undo" data-word="語1"/)
+  }
+  page.list.stop()
+  press(player.box, 'undo', '語1')
+  await settle()
+  assert.match(page.box.innerHTML, /data-w="undo" data-word="語1"/) // closed: left as it was
+})
+
 test('after the page or video is closed nothing is drawn', async () => {
   let finish
   const { box, list } = await open(NOTHING, new Promise((resolve) => { finish = resolve }))
