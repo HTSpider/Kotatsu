@@ -557,10 +557,14 @@ export async function openPlayer(args) {
           } catch (error) {
             if (error.name !== 'QuotaExceededError' || mine !== feed) throw error
             const behindFrom = buffer.buffered.length ? buffer.buffered.start(0) : video.currentTime
-            const keep = tries === 0 ? 10 : 2
+            // Chromium clears on to the next keyframe, several seconds past what it's asked: closer than 10 s behind you,
+            // that took the part being watched too, and the video froze for good (Severance S2E6, 2026-12-25). Only when
+            // there's nearly nothing left to play is it cut closer; the check below moves you on if it took too much.
+            const left = buffer.buffered.length ? buffer.buffered.end(buffer.buffered.length - 1) - video.currentTime : 0
+            const keep = left < 3 ? 2 : 10
             if (video.currentTime - keep > behindFrom + 0.5) buffer.remove(0, Math.max(video.currentTime - keep, 0.1))
             else {
-              state.ahead = Math.max(20, (state.ahead || AHEAD) - 15)
+              if (tries === 0) state.ahead = Math.max(20, (state.ahead || AHEAD) - 15)
               await new Promise((resolve) => setTimeout(resolve, 1000))
               if (mine !== feed) return reader.cancel().catch(() => {})
             }
@@ -608,6 +612,20 @@ export async function openPlayer(args) {
     if (state.recovers.length > 3 || state.closed) return showStatus('This video stopped loading. Try another source.')
     setTimeout(() => { if (!state.closed) load(Math.max(0, at - 1)) }, 1000)
   }
+
+  // Never stuck in a hole: when the video stands still at a spot that isn't loaded, but later video is, go on from there.
+  let stoodAt = -1
+  timers.push(setInterval(() => {
+    const at = video.currentTime
+    const still = at === stoodAt
+    stoodAt = at
+    if (!still || video.paused || state.closed || typeof state.pending === 'number') return
+    for (let i = 0; i < video.buffered.length; i++) {
+      if (video.buffered.end(i) <= at) continue
+      if (video.buffered.start(i) > at) video.currentTime = video.buffered.start(i) + 0.05
+      return
+    }
+  }, 1000))
 
   video.addEventListener('playing', () => {
     if (!state.firstFrame) {
