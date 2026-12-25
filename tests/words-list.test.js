@@ -103,15 +103,58 @@ test('the tick, its Undo, and none when the word was known before', async () => 
   assert.doesNotMatch(box.innerHTML, /data-w="undo"/)
 })
 
-test('+ says Added with no Undo, and pressing twice asks once', async () => {
+test('+ says Added, pressing twice asks once, and Undo comes once the card is made', async () => {
   const { box } = await open(NOTHING, reply(3))
   answers['/api/words/add'] = async () => ({ ok: true, count: { total: 100, known: 98 } })
   press(box, 'add', '語1')
   press(box, 'add', '語1')
+  assert.doesNotMatch(box.innerHTML, /data-w="undo"/)
   await settle()
   assert.equal(asked.filter(([p]) => p === '/api/words/add').length, 1)
   assert.match(box.innerHTML, /Added/)
-  assert.doesNotMatch(box.innerHTML, /data-w="undo"/)
+  assert.match(box.innerHTML, /data-w="undo" data-word="語1"/)
+})
+
+test("+'s Undo puts the word back in its place, on the page and in the player, and no row moves or goes", async () => {
+  const page = await open(NOTHING, reply(8))
+  const player = await open(NOTHING, reply(8))
+  const order = (box) => [...box.innerHTML.matchAll(/<b>(語\d+)<\/b>/g)].map((m) => m[1])
+  answers['/api/words/add'] = async () => ({ ok: true, count: { total: 100, known: 93 } })
+  answers['/api/words/add-undo'] = async () => ({ ok: true, count: { total: 100, known: 92 } })
+  press(player.box, 'add', '語2')
+  await settle()
+  const before = order(player.box)
+  assert.equal(before.length, 6)
+  press(player.box, 'undo', '語2')
+  press(player.box, 'undo', '語2')
+  await settle()
+  assert.deepEqual(asked.filter(([p]) => p === '/api/words/add-undo'), [['/api/words/add-undo', { id: 1, episode: 1, word: '語2' }]])
+  for (const { box } of [page, player]) {
+    assert.match(box.innerHTML, /You know 92/)
+    assert.deepEqual(order(box), before)
+    assert.match(box.innerHTML, /data-w="add" data-word="語2"/)
+    assert.match(box.innerHTML, /data-w="known" data-word="語2"/)
+    assert.doesNotMatch(box.innerHTML, /Added/)
+  }
+})
+
+test("+'s Undo refused: the problem is said and the row stays Added; closed takes the buttons away", async () => {
+  const { box } = await open(NOTHING, reply(3))
+  answers['/api/words/add'] = async () => ({ ok: true, count: { total: 100, known: 98 } })
+  press(box, 'add', '語1')
+  await settle()
+  answers['/api/words/add-undo'] = async () => ({ error: "This Anki Card Miner can't do that yet.", old: true })
+  press(box, 'undo', '語1')
+  await settle()
+  assert.deepEqual(toasts, ["This Anki Card Miner can't do that yet."])
+  assert.match(box.innerHTML, /Added/)
+  assert.match(box.innerHTML, /You know 98/)
+  answers['/api/words/add-undo'] = async () => ({ error: "Anki Card Miner isn't open.", closed: true })
+  press(box, 'undo', '語1')
+  await settle()
+  assert.equal(toasts.length, 2)
+  assert.match(box.innerHTML, /Added/)
+  assert.doesNotMatch(box.innerHTML, /data-w="(undo|add|known)"/)
 })
 
 test('a problem is said, and the word stays; closed since then takes the buttons away', async () => {

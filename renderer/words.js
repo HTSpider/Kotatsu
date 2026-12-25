@@ -53,7 +53,7 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     count = reply.count && { total: reply.count.total, known: reply.count.known }
     can = { add: reply.add, mark: reply.mark }
     const words = reply.count?.words || []
-    // The rows on screen stay exactly where they are: + can't be undone, so a new count must never put another word under
+    // The rows on screen stay exactly where they are: + makes a card, so a new count must never put another word under
     // the pointer. One the new count doesn't have is known by now (its card was made elsewhere, say). The rest follow,
     // in the new order.
     const onScreen = list.slice(0, drawn)
@@ -79,7 +79,9 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     if (busy.has(word)) return
     busy.add(word)
     draw()
-    const reply = await (what === 'add' ? api('/api/words/add', { id, episode, word, title }) : api('/api/words/known', { id, episode, word, known: what === 'known' }))
+    const reply = await (what === 'add' ? api('/api/words/add', { id, episode, word, title })
+      : what === 'undo' && done.get(word)?.what === 'Added' ? api('/api/words/add-undo', { id, episode, word })
+      : api('/api/words/known', { id, episode, word, known: what === 'known' }))
       .catch((error) => ({ error: error.message }))
     busy.delete(word)
     if (reply.error) {
@@ -89,10 +91,11 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     } else for (const each of lists) if (each.key === key) each.settled(what, word, reply)
   }
   function settled(what, word, reply) {
-    if (what === 'add') done.set(word, { what: 'Added', undo: false }) // Anki Card Miner can't take a card out again
+    if (what === 'add') done.set(word, { what: 'Added', undo: true })
     // Known already before this (changed is false): no Undo, which would make Anki Card Miner forget it.
     else if (what === 'known') done.set(word, { what: 'Known', undo: reply.changed })
-    else done.delete(word)
+    // One more to do: the last row stays, or a list scrolled to its end would slide down under the pointer.
+    else if (done.delete(word)) shown++
     if (reply.count) count = reply.count
     draw()
   }

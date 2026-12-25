@@ -170,6 +170,7 @@ export async function mark(id, episode, word, known) {
 // ----- + -----
 
 const adding = new Map() // episode and word -> the card under way, so pressing twice makes one
+const cards = new Map() // episode and word -> { note, back }: the card made, and what putBack needs
 export function add(id, episode, word, title, video) {
   const key = `${keyOf(id, episode)} ${word}`
   if (!adding.has(key)) adding.set(key, addNow(id, episode, word, title, video).finally(() => adding.delete(key)))
@@ -190,10 +191,36 @@ async function addNow(id, episode, word, title, video) {
   }, 60000)
   if (reply.error) return reply
   const count = read(key)
-  if (count) { take(count, word); keep(key, count) }
+  const taken = count && take(count, word)
+  if (count) keep(key, count)
+  // Not taken: a new count came in meanwhile and already has it as known.
+  cards.set(`${key} ${word}`, { note: reply.note, back: taken || { taken: found, at: 0 } })
   changes.push({ key, word, known: true })
   tally('added', 1)
   return { ok: true, pictured: Boolean(clip), count: numbers(count) }
+}
+
+// Takes the card + made out of Anki again. Pressed on the page and in the player at once, it's asked for once.
+const undoing = new Map()
+export function undoAdd(id, episode, word) {
+  const key = `${keyOf(id, episode)} ${word}`
+  if (!undoing.has(key)) undoing.set(key, undoAddNow(id, episode, word).finally(() => undoing.delete(key)))
+  return undoing.get(key)
+}
+
+async function undoAddNow(id, episode, word) {
+  const key = keyOf(id, episode)
+  await adding.get(`${key} ${word}`) // never while the card is still being made
+  const card = cards.get(`${key} ${word}`)
+  if (!card) return { error: "That card wasn't just added from an episode." }
+  const reply = await miner.words('/word-card-undo', { note: card.note }, 60000)
+  if (reply.error) return reply
+  cards.delete(`${key} ${word}`)
+  const count = read(key)
+  if (count) { putBack(count, card.back); keep(key, count) }
+  changes.push({ key, word, known: false, back: card.back })
+  tally('added', -1)
+  return { ok: true, count: numbers(count) }
 }
 
 // Picture and sound being cut from an open video. Closing the video waits for these before its stream goes.

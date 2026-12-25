@@ -1042,6 +1042,11 @@ route('POST', '/api/words/add', async (req, res) => {
   const video = found && { key: found.key, input: inputFor(found), info: probeFor(found), cues: found.cues, have: (parts) => torrents.have(found.key, parts) }
   send(res, 200, await words.add(b.id, b.episode, String(b.word), String(b.title || ''), video))
 })
+route('POST', '/api/words/add-undo', async (req, res) => {
+  const b = await readBody(req)
+  if (pcsync.enabled || !b.word) return send(res, 400, { error: 'No word came through.' })
+  send(res, 200, await words.undoAdd(b.id, b.episode, String(b.word)))
+})
 route('GET', /^\/api\/miner-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)
   send(res, 200, { japanese: found.cues?.ja || [], english: found.cues?.en || [] })

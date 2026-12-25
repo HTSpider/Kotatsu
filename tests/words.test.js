@@ -184,6 +184,83 @@ test('+ pressed twice makes one card; a refusal leaves the word in the list', as
   assert.deepEqual(words.last(11, 1).words.map((w) => w.word), ['忘れる'])
 })
 
+test("+'s Undo takes that card out, puts the word back where it was, and takes one off the number added", async () => {
+  answers['/words'] = () => counted('一つ', '二つ', '三つ')
+  answers['/word-card'] = (b) => ({ note: 1766700000000, word: b.word, deck: 'Made up' })
+  answers['/word-card-undo'] = (b) => ({ note: b.note, removed: true })
+  await words.fresh(14, 1, { linesFor })
+  const before = made().added
+  await words.add(14, 1, '二つ', '', null)
+  assert.equal(made().added, before + 1)
+  asked.length = 0
+  // Pressed on the page and in the player at once: asked for once.
+  const replies = await Promise.all([words.undoAdd(14, 1, '二つ'), words.undoAdd(14, 1, '二つ')])
+  for (const reply of replies) assert.deepEqual(reply, { ok: true, count: { total: 13, known: 10 } })
+  assert.deepEqual(asked, [['/word-card-undo', { note: 1766700000000 }]])
+  assert.deepEqual(words.last(14, 1).words.map((w) => w.word), ['一つ', '二つ', '三つ'])
+  assert.equal(words.last(14, 1).known, 10)
+  assert.equal(made().added, before)
+  assert.match((await words.undoAdd(14, 1, '二つ')).error, /wasn't just added/) // nothing left to undo
+  assert.equal(asked.length, 1)
+  assert.equal((await words.add(14, 1, '二つ', '', null)).ok, true) // and it can be added again
+})
+
+test("+'s Undo waits for the card to be made", async () => {
+  let finished = false
+  let when = null
+  answers['/words'] = () => counted('約束')
+  answers['/word-card'] = async (b) => { await later(150); finished = true; return { note: 5, word: b.word, deck: 'Made up' } }
+  answers['/word-card-undo'] = (b) => { when = finished; return { note: b.note, removed: true } }
+  await words.fresh(15, 1, { linesFor })
+  const [added, undone] = await Promise.all([words.add(15, 1, '約束', '', null), words.undoAdd(15, 1, '約束')])
+  assert.deepEqual([added.ok, undone.ok, when], [true, true, true])
+  assert.deepEqual(words.last(15, 1).words.map((w) => w.word), ['約束'])
+})
+
+test("+'s Undo too old, refused or closed: the word stays added, and Undo works afterwards", async () => {
+  answers['/words'] = () => counted('約束', '忘れる')
+  answers['/word-card'] = (b) => ({ note: 6, word: b.word, deck: 'Made up' })
+  await words.fresh(16, 1, { linesFor })
+  await words.add(16, 1, '約束', '', null)
+  const before = made().added
+  const stays = () => {
+    assert.deepEqual(words.last(16, 1).words.map((w) => w.word), ['忘れる'])
+    assert.deepEqual([words.last(16, 1).known, made().added], [11, before])
+  }
+  assert.equal((await words.undoAdd(16, 1, '約束')).old, true)
+  stays()
+  answers['/word-card-undo'] = () => ({ error: "Can't reach Anki. Please open it and try again." })
+  assert.match((await words.undoAdd(16, 1, '約束')).error, /Can't reach Anki/)
+  stays()
+  await shut()
+  assert.equal((await words.undoAdd(16, 1, '約束')).closed, true)
+  stays()
+  await listen(port)
+  answers['/word-card-undo'] = (b) => ({ note: b.note, removed: true })
+  assert.equal((await words.undoAdd(16, 1, '約束')).ok, true)
+  assert.deepEqual(words.last(16, 1).words.map((w) => w.word), ['約束', '忘れる'])
+  assert.equal(made().added, before - 1)
+})
+
+test("+'s Undo holds when a count is under way, or came in since", async () => {
+  answers['/words'] = () => counted('約束', '忘れる')
+  answers['/word-card'] = (b) => ({ note: 7, word: b.word, deck: 'Made up' })
+  answers['/word-card-undo'] = (b) => ({ note: b.note, removed: true })
+  await words.fresh(17, 1, { linesFor })
+  await words.add(17, 1, '約束', '', null)
+  // Counted while the card was in Anki.
+  answers['/words'] = async () => { await later(200); return { total: 12, known: 11, words: [word('忘れる')] } }
+  const counting = words.fresh(17, 1, { linesFor })
+  await later(50)
+  await words.undoAdd(17, 1, '約束')
+  const { count } = await counting
+  assert.deepEqual([count.known, count.words.map((w) => w.word)], [10, ['約束', '忘れる']])
+  await words.add(17, 1, '約束', '', null)
+  await words.fresh(17, 1, { linesFor })
+  assert.deepEqual((await words.undoAdd(17, 1, '約束')).count, { total: 12, known: 10 })
+  assert.deepEqual(words.last(17, 1).words.map((w) => w.word), ['約束', '忘れる'])
+})
+
 const film = path.join(scratch, 'episode.mkv')
 execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24', '-f', 'lavfi', '-i', 'sine', '-t', '20', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', film], { windowsHide: true })
 const openVideo = (more = {}) => ({
