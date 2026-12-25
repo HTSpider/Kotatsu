@@ -691,6 +691,10 @@ route('POST', '/api/local/open', async (req, res) => {
     // Still downloading (kept ready ahead, say): it plays from that download.
     const loading = downloadingNow(videoId)
     if (loading) { readyAhead({ meta: b.meta || {}, infoHash: loading.infoHash, playing: loading.key }); return send(res, 200, { key: loading.key }) }
+    // Continue on this phone while this PC streams it: the phone reads this PC's stream (it already has the part
+    // you're at) instead of starting its own torrent from nothing, which sat loading (Clayface, 2026-12-17).
+    const streaming = b.forPhone ? streamingNow(videoId) : null
+    if (streaming) { streaming.phone = true; return send(res, 200, { key: streaming.key }) }
     const pc = await pcCopy('/api/local/open', { videoId, meta: b.meta || {} })
     if (pc) return send(res, 200, pc)
     return send(res, 404, { error: "That file isn't on your PC any more." })
@@ -700,6 +704,22 @@ route('POST', '/api/local/open', async (req, res) => {
   send(res, 200, { key: opened.key })
 })
 const downloadingNow = (videoId) => videoId && torrents.list().find((j) => j.mode === 'download' && !j.done && !j.paused && !j.error && j.meta?.videoId === videoId)
+const streamingNow = (videoId) => {
+  const found = videoId && torrents.list().find((j) => j.mode === 'stream' && !j.error && j.meta?.videoId === videoId)
+  return found ? torrents.get(found.key) : null
+}
+// A stream the phone carried on with stays open after this PC's player closes, until the phone has stopped reading it
+// for 10 minutes (closing it deletes its cache, which would cut the phone off mid-film).
+function closeWhenPhoneDone(key) {
+  const found = torrents.get(key)
+  if (!found) return
+  clearTimeout(found.phoneTimer)
+  found.phoneTimer = setTimeout(() => {
+    const still = torrents.get(key)
+    if (still && still.readers <= 0) torrents.close(key).catch(() => {})
+    else if (still) closeWhenPhoneDone(key)
+  }, 600000)
+}
 // A file an unfinished download is still writing doesn't count as on your PC yet (playing half a file fails).
 anime.setStillWriting((filePath) => {
   const name = path.basename(filePath)
@@ -786,6 +806,7 @@ route('POST', /^\/api\/jobs\/([\w-]+)\/(pause|resume|remove|close)$/, async (req
     player.stop(key, true)
     probes.delete(key)
     if (action === 'remove') await torrents.remove(key, Boolean(body.deleteFile))
+    else if (torrents.get(key)?.phone) closeWhenPhoneDone(key)
     else await torrents.close(key)
   }
   send(res, 200, { ok: true, recycled })
