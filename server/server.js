@@ -221,7 +221,7 @@ function pickBest(list, options = {}) {
   if (choice) note(`Play picked ${choice.infoHash.slice(0, 8)} from ${ranked.map((s) => `${s.infoHash.slice(0, 8)}=${torrents.live(s.infoHash)?.peers ?? '-'}`).join(' ')}`)
   return choice
 }
-const warmTop = (list) => media.rankStreams(forPlaying(list)).slice(0, 5).forEach((s) => torrents.warm(s.infoHash, s.trackers))
+const warmTop = (list, options = {}) => media.rankStreams(forPlaying(list, options), options).slice(0, 5).forEach((s) => torrents.warm(s.infoHash, s.trackers))
 
 // ----- Movies and shows -----
 
@@ -439,7 +439,7 @@ route('POST', '/api/series/download-season', async (req, res) => {
   const lists = await inTurns(episodes, 4, (e) => streamsTried('series', e.id))
   const covers = new Map()
   for (const list of lists) for (const hash of new Set(list.map((s) => s.infoHash))) covers.set(hash, (covers.get(hash) || 0) + 1)
-  const options = { country: m.country || '' }
+  const options = { country: m.country || '', episode: true }
   const ranked = media.rankStreams(lists.flat().filter((s) => s.seeders >= 3), options)
   const pack = ranked.find((s) => covers.get(s.infoHash) >= Math.max(2, Math.ceil(episodes.length * 0.6)))?.infoHash || null
   let queued = 0
@@ -555,7 +555,7 @@ async function readyAhead({ meta = {}, infoHash = null, fileName = '', playing =
         }
         // The same torrent if it has this episode too; otherwise the source most people actually connect to right now
         // (Torrentio's counts go stale: Bloodhounds E4 listed 20, 1-2 ever connected, 0.17 MB/s).
-        stream = list.find((s) => s.infoHash === infoHash) || await bestLive(list.filter((s) => !media.badSource(s)), { english: isAnime && english, country: meta.country || '' })
+        stream = list.find((s) => s.infoHash === infoHash) || await bestLive(list.filter((s) => !media.badSource(s)), { english: isAnime && english, country: meta.country || '', episode: !isAnime })
       }
       if (!stream) continue
       const { position, duration, finished, stream: _s, updated, synced, started, next, ...base } = meta
@@ -620,7 +620,7 @@ async function moveStuckDownloads() {
     }
     const list = await streamsTried(j.kind === 'movie' ? 'movie' : 'series', id)
     const english = isAnime && media.DUBBED.test(j.fileName || '')
-    const better = await bestLive(list.filter((s) => !tried.has(s.infoHash) && !media.badSource(s) && s.seeders >= 5), { english, country: j.meta.country || '' })
+    const better = await bestLive(list.filter((s) => !tried.has(s.infoHash) && !media.badSource(s) && s.seeders >= 5), { english, country: j.meta.country || '', episode: j.kind === 'series' })
     if (!better) { note(`${j.title} ${j.meta.episode ?? ''}: download is stuck and there's no better source`); continue }
     torrents.open({ infoHash: better.infoHash, fileIdx: better.fileIdx, trackers: better.trackers || [], title: j.title, kind: j.kind, meta: { ...j.meta, tried: [...tried] }, mode: 'download' })
     await torrents.remove(j.key, false).catch(() => {})
@@ -713,7 +713,7 @@ route('GET', '/api/streams', async (req, res, q) => {
   heard(String(q.get('id') || ''), list.length)
   // The title's country, so a dub in another language isn't taken for the original (cached; never holds Play up long).
   const m = await Promise.race([media.meta(q.get('type'), String(q.get('id') || '').split(':')[0]).catch(() => null), new Promise((r) => setTimeout(r, 1500))])
-  const options = { country: m?.country || '' }
+  const options = { country: m?.country || '', episode: q.get('type') === 'series' }
   send(res, 200, { streams: media.rankStreams(list, options), best: pickBest(list, options) })
 })
 
@@ -979,6 +979,12 @@ route('GET', /^\/api\/miner-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
 route('GET', /^\/api\/logo\/(tt\d+)$/, async (req, res, q, [imdb]) => {
   const english = await Promise.race([recs.englishLogo(imdb, q.get('type')).catch(() => null), new Promise((r) => setTimeout(() => r(null), 4000))])
   res.writeHead(302, { Location: english || `https://images.metahub.space/logo/medium/${imdb}/img`, 'Cache-Control': 'max-age=86400' })
+  res.end()
+})
+
+// An episode's picture when the usual one isn't there (media.still).
+route('GET', /^\/api\/still\/(tt\d+)\/(\d+)\/(\d+)$/, async (req, res, q, [imdb, season, episode]) => {
+  res.writeHead(302, { Location: await media.still(imdb, Number(season), Number(episode)), 'Cache-Control': 'max-age=3600' })
   res.end()
 })
 
@@ -1610,7 +1616,9 @@ route('POST', '/api/warm', async (req, res) => {
       const zip = await anime.aniZip(Number(b.anilistId))
       if (zip.kitsu) list = await media.streams('series', `kitsu:${zip.kitsu}:${Number(b.episode)}`)
     } else if (b.type && b.id) list = await media.streams(b.type, b.id)
-    warmTop(list)
+    // Ranked the way Play ranks them, so what's warmed up is what Play takes.
+    const m = b.id && !b.anilistId ? await Promise.race([media.meta(b.type, String(b.id).split(':')[0]).catch(() => null), new Promise((r) => setTimeout(r, 1500))]) : null
+    warmTop(list, { country: m?.country || '', episode: !b.anilistId && b.type === 'series' })
   } catch { /* only a head start */ }
 })
 
