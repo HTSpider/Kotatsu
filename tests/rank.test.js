@@ -60,3 +60,19 @@ test('same quality: more seeders is the pick, however the first seconds of conne
   assert.equal(pickLive([], () => null), null)
   assert.equal(rankStreams([s('1080p', 250, 'a'), s('1080p', 900, 'b')])[0].seeders, 900)
 })
+
+test('an episode of a show: a much smaller copy at the same quality wins while plenty share it', () => {
+  delete settings.quality
+  const flags = 'English · Japanese · Russian'
+  const big = s('1080p', 637, 'Harry Potter S01E02 1080p WEB H264-CAKES', { size: '4.05 GB', flags })
+  const small = s('1080p', 184, 'Harry.Potter.S01E02.1080p.10bit.WEBRip.6CH.x265.HEVC-PSA', { size: '887.2 MB', flags })
+  const o = { country: 'United States, United Kingdom', episode: true }
+  assert.equal(best([big, small], o), small)
+  assert.equal(best([big, { ...small, seeders: 30 }], o).seeders, 637) // too few people for it
+  assert.equal(best([big, small], { country: o.country }), big) // films keep going by seeders
+  const smaller720 = s('720p', 637, 'Harry Potter S01E02 720p', { size: '700 MB', flags })
+  assert.equal(best([big, smaller720], o), big) // never a lower quality for the size
+  settings.deviceCodecs = { hevc: true, hevc10: false, av1: false, avc10: false }
+  assert.equal(best([big, small], o), big) // a phone that can't decode 10-bit HEVC
+  delete settings.deviceCodecs
+})

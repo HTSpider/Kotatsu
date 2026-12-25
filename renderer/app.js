@@ -1388,12 +1388,23 @@ function episodeTile(e, p) {
   return `<button class="ch-tile ${done ? 'seen' : ''} ${next ? 'next' : ''}" data-action="play" data-video="${esc(e.id)}" title="Episode ${e.episode}${e.name ? ` · ${esc(e.name)}` : ''}${done ? ' · Watched' : ''}"><b>${e.episode}</b>${local ? '<i class="on-pc" aria-hidden="true"></i>' : ''}</button>`
 }
 
+// Episodes whose picture isn't there (new shows, ones not out yet) get another one: /api/still.
+function fillStills(page) {
+  for (const el of page.querySelectorAll('.episode .shot[data-still]')) {
+    const other = () => { el.style.backgroundImage = `url('${el.dataset.still}')` }
+    if (!el.dataset.thumb) { other(); continue }
+    const probe = new Image()
+    probe.onerror = other
+    probe.src = el.dataset.thumb
+  }
+}
+
 function episodeCard(e, p) {
   const watching = p && p.season === e.season && p.episode === e.episode && !p.finished
   const done = p && (p.season > e.season || (p.season === e.season && (p.episode > e.episode || (p.episode === e.episode && p.finished))))
   const local = current.meta?.onPC?.includes(e.id)
   return `<div class="episode ${done ? 'seen' : ''}">
-    <button class="shot" ${bg(e.thumbnail)} data-action="sources" data-video="${esc(e.id)}" aria-label="Choose a source for episode ${e.episode}">
+    <button class="shot" ${bg(e.thumbnail)} data-thumb="${esc(e.thumbnail || '')}" data-still="/api/still/${esc(current.meta?.id || '')}/${e.season}/${e.episode}" data-action="sources" data-video="${esc(e.id)}" aria-label="Choose a source for episode ${e.episode}">
       <span class="num-badge">${e.episode}</span>
       ${done ? '<span class="watched">Watched</span>' : local ? '<span class="watched saved">On your PC</span>' : ''}
       ${watching ? `<div class="bar"><i style="width:${Math.round((p.position / (p.duration || 1)) * 100)}%"></i></div>` : ''}
@@ -1634,6 +1645,7 @@ async function show() {
   current.drawn = pathPart
   current.drawnTicket = ticket
   dropNoSources(ticket)
+  fillStills(page)
   moreResults()
   lazyRows()
   makeCarousels(page)

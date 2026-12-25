@@ -162,6 +162,27 @@ export async function meta(type, id) {
   }
 }
 
+// A picture for an episode Cinemeta's picture server has none for (new shows: Harry Potter's first week, 2026-12-25):
+// TVmaze's, which is free and needs no key, else the show's own artwork. One look per show an hour, however many
+// episodes ask; the last answer is saved on disk.
+const TVMAZE = 'https://api.tvmaze.com'
+const stillsOf = new Map() // imdb -> { at, list: Promise of TVmaze's episodes }
+function tvmazeEpisodes(imdb) {
+  const hit = stillsOf.get(imdb)
+  if (hit && Date.now() - hit.at < 3600 * 1000) return hit.list
+  const list = getSaved(`${TVMAZE}/lookup/shows?imdb=${imdb}`, 30 * 24 * 3600 * 1000)
+    .then((show) => getSaved(`${TVMAZE}/shows/${Number(show.id)}/episodes`, 3600 * 1000)).catch(() => [])
+  stillsOf.set(imdb, { at: Date.now(), list })
+  return list
+}
+export async function still(imdb, season, episode) {
+  const list = await Promise.race([tvmazeEpisodes(imdb), new Promise((r) => setTimeout(() => r([]), 4000))])
+  const url = list.find((e) => e.season === season && e.number === episode)?.image?.original
+  // The 400-pixel-wide copy: the originals are several MB each.
+  if (/^https:\/\/static\.tvmaze\.com\//.test(url || '')) return url.replace('/original_untouched/', '/large_landscape/')
+  return `https://images.metahub.space/background/medium/${imdb}/img`
+}
+
 // Turns Torrentio's text into something the page can show: quality, size, seeders, where it's from.
 export async function streams(type, id) {
   if (!TYPES.has(type) || !/^(tt\d+(:\d+:\d+)?|kitsu:\d+:\d+)$/.test(id)) throw new Error('Unknown title')
@@ -394,7 +415,17 @@ export function pickLive(ranked, live, options = {}, at = Date.now()) {
   return choice
 }
 
-export function scoreStream(s, { english = false, country = '' } = {}) {
+// An ordinary episode (episode: true, for shows, not films or anime): at the quality wanted, a much smaller copy is
+// worth up to 120 seeders' worth of points, as long as plenty share it. Harry Potter S1E2 took a 4 GB copy with 637
+// seeders over an 887 MB one with 184 (user asked, 2026-12-25). All of it at 1 GB or less, none from 4 GB.
+const HEALTHY = 50
+function smallerBonus(s) {
+  const gb = gigabytes(s.size)
+  if (gb === null || s.seeders < HEALTHY) return 0
+  return Math.round(Math.min(120, Math.max(0, (4 - gb) * 40)))
+}
+
+export function scoreStream(s, { english = false, country = '', episode = false } = {}) {
   const want = settings.quality || '1080'
   const q = s.quality.toLowerCase()
   const is4k = q.includes('4k') || q.includes('2160')
@@ -416,6 +447,7 @@ export function scoreStream(s, { english = false, country = '' } = {}) {
     else if (q.includes('720')) points += 150
     else if (is4k) points += 60
   }
+  if (episode && ((want === '1080' && q.includes('1080')) || (want === '720' && q.includes('720')))) points += smallerBonus(s)
   if (want !== '4k' && /hdr|dolby ?vision|\bdv\b/i.test(q + s.release)) points -= 100
   if (s.seeders < 3) points -= 500
   // Another language only (marked by flags or named in the release), or filmed in a cinema: always last.
