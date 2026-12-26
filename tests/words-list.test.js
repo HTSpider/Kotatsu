@@ -18,11 +18,16 @@ const reply = (n, more = {}) => ({ count: { total: 100, known: 100 - n, words: w
 const NOTHING = { count: null, add: false, mark: false }
 const press = (box, w, word) => box.onclick({ target: { closest: () => ({ dataset: { w, word } }) } })
 const rows = (box) => (box.innerHTML.match(/word-row/g) || []).length
-async function open(first, fresh) {
+const order = (box) => [...box.innerHTML.matchAll(/<b>(語\d+)<\/b>/g)].map((m) => m[1])
+// How many columns the stylesheet would make: the made-up window's, or one in the player.
+globalThis.window = new EventTarget()
+globalThis.getComputedStyle = (list) => ({ gridTemplateColumns: Array(list.columns).fill('302px').join(' ') })
+const resize = (box, columns) => { box.columns = columns; window.dispatchEvent(new Event('resize')) }
+async function open(first, fresh, columns = 1) {
   answers = { '/api/words/1/1': async () => first, '/api/words/1/1/fresh': async () => fresh }
   asked.length = 0
   toasts.length = 0
-  const box = { hidden: true, innerHTML: '' }
+  const box = { hidden: true, innerHTML: '', columns, querySelector: () => (box.innerHTML.includes('words-list') ? { clientWidth: 1000, columns: box.columns } : null) }
   const there = []
   const list = episodeWords(box, { id: 1, episode: 1, title: 'Show', onChange: (yes) => there.push(yes) })
   await settle()
@@ -41,6 +46,37 @@ test('the count, five words, and five more', async () => {
   press(box, 'more')
   assert.equal(rows(box), 12)
   assert.doesNotMatch(box.innerHTML, /data-w="more"/)
+})
+
+test('three columns: fifteen words, More adds five whole rows, and a tick or Undo moves nothing and leaves no hole', async () => {
+  const { box } = await open(NOTHING, reply(40), 3)
+  const first = (n) => words(n).map((w) => w.word)
+  assert.deepEqual(order(box), first(15))
+  assert.equal(box.innerHTML.match(/word-first/g).length, 3)
+  press(box, 'more')
+  assert.deepEqual(order(box), first(30))
+  answers['/api/words/known'] = async (b) => ({ known: b.known, changed: true, count: { total: 100, known: 60 } })
+  for (const [what, word, there] of [['known', '語2', 33], ['known', '語31', 33], ['known', '語32', 33], ['known', '語33', 36], ['undo', '語2', 36], ['undo', '語33', 36], ['undo', '語31', 36], ['undo', '語32', 36]]) {
+    press(box, what, word)
+    await settle()
+    assert.deepEqual(order(box), first(there), `${what} ${word}`)
+  }
+  press(box, 'more')
+  assert.deepEqual(order(box), first(40))
+  assert.doesNotMatch(box.innerHTML, /data-w="more"/)
+})
+
+test('another window width: whole rows again, and no word swaps places or goes', async () => {
+  const { box, list } = await open(NOTHING, reply(40), 3)
+  for (const [columns, there] of [[2, 16], [1, 16], [3, 18], [2, 18]]) {
+    resize(box, columns)
+    assert.deepEqual(order(box), words(there).map((w) => w.word), `${columns} columns`)
+  }
+  list.stop()
+  resize(box, 3)
+  assert.equal(rows(box), 18)
+  const narrow = await open(NOTHING, reply(40), 2)
+  assert.equal(rows(narrow.box), 10)
 })
 
 test('the last count shows while the new one is still being made', async () => {

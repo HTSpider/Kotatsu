@@ -1159,19 +1159,21 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .section { gap: 16px; }
 
 /* Words you know (renderer/words.js): on an anime's page, and beside the picture in the player. */
-.words-box { display: flex; flex-direction: column; gap: 14px; max-width: 760px; padding: 16px 18px; border-radius: 14px; background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.018)); border: 1px solid rgba(255,255,255,.06); }
+.words-box { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; border-radius: 14px; background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.018)); border: 1px solid rgba(255,255,255,.06); }
 .words-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .words-head b { font-size: 17px; font-variant-numeric: tabular-nums; }
 .words-head span { font-size: 14px; color: var(--muted); white-space: nowrap; }
 .words-bar { flex: none; height: 4px; border-radius: 9px; background: rgba(255,255,255,.12); overflow: hidden; }
 .words-bar i { display: block; height: 100%; background: var(--purple-bright); }
-.words-list { display: flex; flex-direction: column; }
+/* Up to three columns, in step with the Episodes grid: its 340 px cards and 16 px gap, less this box's sides, are 302 and 54. */
+.words-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
 .word-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.05); }
-.word-row:first-child { border-top: 0; }
+.word-row.word-first { border-top: 0; }
 .word-what { flex: 1; min-width: 0; }
 .word-what b { margin-right: 8px; font-size: 18px; font-family: "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; }
 .word-what span { font-size: 13.5px; color: var(--muted); }
 .word-what small { display: block; font-size: 13.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#episode-words .word-what div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* one line, so Added and Undo never make a row taller */
 .word-row.done .word-what { opacity: .5; }
 .word-row button:disabled { opacity: .4; cursor: default; }
 .word-done { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 14px; font-weight: 600; color: #7EE2A0; }

@@ -3,7 +3,7 @@
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
 
-const STEP = 5 // new words shown at a time
+const STEP = 5 // rows of new words shown at a time
 const lists = new Set() // the ones on screen: with the mini player, the page and the player can both show an episode's
 
 // Draws into `box`, which stays hidden until there's a count. onChange(there) is told when that changes.
@@ -12,22 +12,30 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
   let count = null // { total, known }
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
-  let shown = STEP
-  let drawn = 0 // rows on screen
+  let shown = STEP // rows asked for
+  let extra = 0 // words to do on top of those (see settled)
+  let columns = 1
+  let drawn = 0 // words on screen
   const left = new AbortController() // stops waiting for a count: each one waiting holds one of the page's six connections
   let stopped = false
   const key = `${id}:${episode}`
   const done = new Map() // word -> { what: 'Added' | 'Known', undo }
   const busy = new Set()
 
-  function row(w) {
+  // Words side by side, as the stylesheet has room for: up to three on the page, one in the player. Hidden: as before.
+  function across() {
+    const grid = box.querySelector('.words-list')
+    return grid?.clientWidth ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : columns
+  }
+
+  function row(w, first) {
     const state = done.get(w.word)
     const off = busy.has(w.word) ? 'disabled' : ''
     const buttons = state
       ? `<span class="word-done">${icons.check}${state.what}</span>${state.undo && can.mark ? `<button class="btn small" data-w="undo" data-word="${esc(w.word)}" ${off}>Undo</button>` : ''}`
       : `${can.add ? `<button class="pbtn" data-w="add" data-word="${esc(w.word)}" aria-label="Add ${esc(w.word)} to Anki" ${off}>${icons.plus}</button>` : ''}
         ${can.mark ? `<button class="pbtn" data-w="known" data-word="${esc(w.word)}" aria-label="I know ${esc(w.word)}" ${off}>${icons.check}</button>` : ''}`
-    return `<div class="word-row ${state ? 'done' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div>
+    return `<div class="word-row ${state ? 'done' : ''} ${first ? 'word-first' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div>
       <small>${esc(w.meaning)}</small></div>${buttons}</div>`
   }
 
@@ -35,11 +43,14 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     const there = Boolean(count?.total)
     if (box.hidden === there) { box.hidden = !there; onChange(there) }
     if (!there) { box.innerHTML = ''; return }
-    let left = shown
+    if (!box.querySelector('.words-list')) box.innerHTML = '<div class="words-list"></div>'
+    columns = across()
+    // Whole rows, and never fewer words than there were: none leaves the screen on Undo or in a narrower window.
+    let left = shown * columns + extra
     const rows = []
     for (const w of list) {
-      if (!done.has(w.word) && left-- <= 0) break
-      rows.push(row(w))
+      if (!done.has(w.word) && left-- <= 0 && rows.length >= drawn && rows.length % columns === 0) break
+      rows.push(row(w, rows.length < columns))
     }
     drawn = rows.length
     box.innerHTML = `<div class="words-head"><b>You know ${count.known} of ${count.total} words</b>${label ? `<span>${esc(label)}</span>` : ''}</div>
@@ -95,7 +106,7 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     // Known already before this (changed is false): no Undo, which would make Anki Card Miner forget it.
     else if (what === 'known') done.set(word, { what: 'Known', undo: reply.changed })
     // One more to do: the last row stays, or a list scrolled to its end would slide down under the pointer.
-    else if (done.delete(word)) shown++
+    else if (done.delete(word)) extra++
     if (reply.count) count = reply.count
     draw()
   }
@@ -105,6 +116,8 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     if (!b) return
     if (b.dataset.w === 'more') { shown += STEP; draw() } else act(b.dataset.w, b.dataset.word)
   }
+
+  window.addEventListener('resize', () => { if (across() !== columns) draw() }, { signal: left.signal })
 
   const from = `/api/words/${id}/${episode}`
   const refresh = () => api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => {})
