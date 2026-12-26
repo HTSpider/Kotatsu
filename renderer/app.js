@@ -38,14 +38,15 @@ export function warmUp(path) {
   promise.catch(() => warm.delete(path))
   warm.set(path, { promise, at: now })
 }
-export async function api(path, body, { wait } = {}) {
+export async function api(path, body, { wait, until } = {}) { // until: a signal that gives up on it sooner
   if (body === undefined && warm.has(path)) {
     const w = warm.get(path)
     warm.delete(path)
     if (Date.now() - w.at < 20000) return w.promise
   }
   // Never wait forever: a page that hears nothing for a while shows Try again instead of loading for ever.
-  const signal = AbortSignal.timeout(wait || (body === undefined ? 30000 : 90000))
+  const limit = AbortSignal.timeout(wait || (body === undefined ? 30000 : 90000))
+  const signal = until ? AbortSignal.any([limit, until]) : limit
   let response
   try {
     response = await fetch(path, body === undefined ? { signal } : {
@@ -1994,6 +1995,7 @@ document.addEventListener('click', async (event) => {
       try { localStorage.setItem(`audio:${current.anime.id}`, a.audio) } catch { /* private window */ }
       el.parentElement.querySelectorAll('button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) })
       page.classList.toggle('english-audio', a.audio === 'en') // the Japanese subtitles chip only shows with Japanese audio
+      anime.showWords()
     }
     else if (a.action === 'anime-filler') {
       try { localStorage.setItem(`filler:${current.anime.id}`, a.filler) } catch { /* private window */ }

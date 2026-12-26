@@ -3,7 +3,8 @@
 // (the same hover as Anki Card Miner's Seanime plugin). The subtitle menu can also show Japanese only, both, or none.
 import { api, esc, toast, clock } from './app.js'
 import { icons } from './icons.js'
-import { standalone, nativePlay } from './phone.js'
+import { isPhone, standalone, nativePlay } from './phone.js'
+import { episodeWords } from './words.js'
 
 const LANGUAGES = {
   jpn: 'Japanese', ja: 'Japanese', eng: 'English', en: 'English', rus: 'Russian', ukr: 'Ukrainian', spa: 'Spanish', fre: 'French',
@@ -286,6 +287,7 @@ export async function openPlayer(args) {
         ${next ? `<button class="pbtn" data-p="next" aria-label="Next episode" title="Next episode: ${esc(next.label || '')} (N)">${icons.nextEpisode}</button>` : ''}
         <span class="time">0:00 / 0:00</span>
         <div class="grow"></div>
+        <button class="pbtn" data-p="words" aria-label="Words" aria-pressed="false" hidden>${icons.words}</button>
         <button class="pbtn" data-p="save" aria-label="Save line to Anki Card Miner" title="Save this line to Anki (S)">${icons.save}</button>
         <div class="dl-progress" hidden tabindex="0" aria-label="Download progress">${icons.download}<span class="dl-pct">0%</span><div class="dl-pop"></div></div>
         <button class="pbtn" data-p="mute" aria-label="Mute">${icons.volume}</button>
@@ -302,8 +304,9 @@ export async function openPlayer(args) {
       <span class="next-over">Next episode</span><b class="next-name">${esc(next?.label || '')}${next?.filler ? '<i class="filler">Filler</i>' : ''}</b>
       <div class="next-buttons"><button class="btn small primary" data-p="next">${icons.play}Play now</button>
       ${next?.skipFiller ? `<button class="btn small" data-p="skip-filler" title="Play ${esc(next.skipFiller.label)}">Skip filler</button>` : ''}
-      <button class="btn small" data-p="stay">Cancel</button></div>
+      <button class="btn small" data-p="stay">Cancel</button><button class="btn small" data-p="words" hidden>Words</button></div>
     </div>
+    <aside class="words-panel" aria-label="Words"><div class="words-box" hidden></div></aside>
   </div>`
   const el = root.querySelector('.player')
   const video = el.querySelector('video')
@@ -353,6 +356,35 @@ export async function openPlayer(args) {
   volume.addEventListener('input', () => setVolume(Number(volume.value)))
   drawVolume()
   const timers = []
+  // The episode's words (renderer/words.js), beside the picture: it gets smaller, and carries on playing. Counted once the
+  // video is going, so it never holds up the start. The buttons for it only show when there's a count.
+  // Only with Japanese audio, as on the anime's page: called again when the audio track changes.
+  let words = null
+  function startWords() {
+    if (isPhone || info.type !== 'anime' || !info.anilistId || !info.episode || info.private) return
+    const { audio } = state.probe
+    const track = audio[state.audio]
+    const labelled = track?.language && track.language !== 'und'
+    if (info.dub && audio.length === 1 ? true : labelled ? !isJapanese(track) : info.dub) {
+      words?.stop()
+      words = null
+      $('.words-panel .words-box').hidden = true
+      el.querySelectorAll('[data-p="words"]').forEach((b) => { b.hidden = true })
+      return openWords(false)
+    }
+    if (words) return
+    words = episodeWords($('.words-panel .words-box'), {
+      id: info.anilistId, episode: info.episode, title: info.name,
+      onChange: (there) => {
+        el.querySelectorAll('[data-p="words"]').forEach((b) => { b.hidden = !there })
+        if (!there) openWords(false)
+      },
+    })
+  }
+  function openWords(on) {
+    el.classList.toggle('words-open', on)
+    $('.controls [data-p="words"]').setAttribute('aria-pressed', String(on))
+  }
   // Set up before anything waits, so Back works while the video is still loading.
   let feed = 0
   let controller = null
@@ -634,6 +666,7 @@ export async function openPlayer(args) {
       // only once the picture is actually going (not while it's still loading).
       if (!el.classList.contains('mini')) window.kotatsu?.watching?.(true)
       console.log(`playing after ${((performance.now() - state.opened) / 1000).toFixed(1)}s`)
+      startWords()
     }
     hideStatus()
   })
@@ -828,11 +861,14 @@ export async function openPlayer(args) {
 
   // The lines with your timing applied, so a line saved to Anki Card Miner lines up with what you saw.
   function sendCues(force = false) {
-    const counts = `${state.cues.ja.length}/${state.cues.en.length}/${state.shift}/${state.alignRuns || 0}`
+    const counts = `${state.cues.ja.length}/${state.cues.en.length}/${state.shift}/${state.alignRuns || 0}/${state.complete.ja}`
     if (counts === state.sentCounts && !force) return
     state.sentCounts = counts
     const moved = (list) => (state.shift ? list.map((c) => ({ ...c, start: c.start + state.shift, end: c.end + state.shift })) : list)
-    api(`/api/player-subs/${key}`, { ja: moved(state.cues.ja), en: moved(state.cues.en) }).catch(() => {})
+    api(`/api/player-subs/${key}`, { ja: moved(state.cues.ja), en: moved(state.cues.en), whole: state.complete.ja }).then(() => {
+      // Japanese only inside the video: its words can be counted once every line has been read.
+      if (state.complete.ja && words && !words.has()) words.refresh()
+    }).catch(() => {})
   }
 
   const subsBox = $('.subs')
@@ -1078,6 +1114,7 @@ export async function openPlayer(args) {
     if (!b) return
     if (b.dataset.audio !== undefined) {
       state.audio = Number(b.dataset.audio)
+      if (state.firstFrame) startWords()
       load(position())
     }
     if (b.dataset.mode) setSubMode(b.dataset.mode)
@@ -1119,6 +1156,7 @@ export async function openPlayer(args) {
     else if (action === 'forward') seek(position() + 10)
     else if (action === 'fullscreen') window.kotatsu.toggleFullscreen()
     else if (action === 'audio' || action === 'subs') showMenu(action)
+    else if (action === 'words') openWords(!el.classList.contains('words-open'))
     else if (action === 'save') saveLine()
     else if (action === 'skip' && b.dataset.to) seek(Number(b.dataset.to))
     else if (action === 'next') playNext()
@@ -1218,6 +1256,7 @@ export async function openPlayer(args) {
   async function close(switching = false, carryOn = false) {
     if (state.closed) return
     state.closed = true
+    words?.stop()
     timers.forEach(clearInterval)
     clearTimeout(state.idleTimer)
     document.removeEventListener('keydown', onKey)
