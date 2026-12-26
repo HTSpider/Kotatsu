@@ -118,11 +118,11 @@ test('closed: the last count, without + or the tick', async () => {
   await listen(port)
 })
 
-test('an older miner: nothing shows, even with a count from before', async () => {
+test('an older miner: no count, even with one from before', async () => {
   answers['/words'] = () => counted('約束')
   await words.fresh(3, 1, { linesFor })
   answers = {}
-  assert.deepEqual(await words.fresh(3, 1, { linesFor }), { count: null, add: false, mark: false })
+  assert.deepEqual(await words.fresh(3, 1, { linesFor }), { count: null, add: false, mark: false, unavailable: 'old' })
 })
 
 test('Anki not ready: the last count, with the tick but no +; nothing without one, and nothing saved over it', async () => {
@@ -137,7 +137,7 @@ test('Anki not ready: the last count, with the tick but no +; nothing without on
 
 test('no Japanese subtitles: nothing, and the miner is never asked', async () => {
   const reply = await words.fresh(5, 1, { linesFor: async () => [] })
-  assert.deepEqual(reply, { count: null, add: false, mark: false })
+  assert.deepEqual(reply, { count: null, add: false, mark: false, unavailable: 'empty' })
   assert.deepEqual(asked, [])
 })
 
@@ -188,6 +188,20 @@ test('words said again in later episodes go first, from counts and subtitles alr
   answers['/words'] = () => counted('学校', '賭け')
   assert.deepEqual((await words.fresh(7, 4, { linesFor })).count.words.map((w) => w.word), ['学校', '賭け'])
   assert.deepEqual((await words.fresh(77, 1, { linesFor })).count.words.map((w) => w.word), ['学校', '賭け'])
+})
+
+test("later episodes' subtitles are never waited for: the count comes first, and the kept list takes their order", async () => {
+  answers['/words'] = () => counted('学校', '校長')
+  let read
+  const began = Date.now()
+  const slow = new Promise((resolve) => { read = resolve })
+  const reply = await words.fresh(70, 1, { linesFor, laterTexts: () => slow })
+  assert.ok(Date.now() - began < 1000)
+  assert.deepEqual(reply.count.words.map((w) => w.word), ['学校', '校長'])
+  read(['校長が来た'])
+  await later(20)
+  assert.deepEqual(words.last(70, 1).words.map((w) => w.word), ['校長', '学校'])
+  assert.deepEqual([words.last(70, 1).total, words.last(70, 1).known], [12, 10])
 })
 
 // ----- The tick -----

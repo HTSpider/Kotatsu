@@ -71,11 +71,12 @@ function filesOf(anilistId) {
     const out = []
     if (settings.jimakuKey) {
       const entries = await get(`/entries/search?anilist_id=${Number(anilistId)}&anime=true`)
-      for (const entry of entries.slice(0, 3)) out.push(...(await get(`/entries/${entry.id}/files`).catch(() => [])).filter((f) => SUBS.test(f.name)).map((f) => ({ name: f.name, url: f.url })))
+      for (const entry of entries.slice(0, 3)) out.push(...(await get(`/entries/${entry.id}/files`).catch(() => { out.missed = true; return [] })).filter((f) => SUBS.test(f.name)).map((f) => ({ name: f.name, url: f.url })))
     } else {
       const ids = (await showsIndex())[anilistId] || []
-      for (const id of ids.slice(0, 3)) out.push(...(await siteFiles(id).catch(() => [])))
+      for (const id of ids.slice(0, 3)) out.push(...(await siteFiles(id).catch(() => { out.missed = true; return [] })))
     }
+    if (out.missed) filesCache.delete(anilistId) // not the whole list: looked for again next time
     return out
   })()
   files.catch(() => filesCache.delete(anilistId))
@@ -99,24 +100,30 @@ export async function episodesWithSubs(anilistId) {
 
 // The Japanese lines for one episode (an SRT if there is one; it has the fewest signs and effects mixed in).
 const cueCache = new Map()
+const failed = new Set() // episodes Jimaku didn't answer about, as opposed to having nothing for them
+export const didntAnswer = (anilistId, episode) => failed.has(`${anilistId}:${episode}`)
 export function cuesFor(anilistId, episode) {
   if (!anilistId || !episode) return Promise.resolve([])
   const key = `${anilistId}:${episode}`
   if (!cueCache.has(key)) {
     cueCache.set(key, (async () => {
-      const files = (await filesOf(anilistId)).filter((f) => episodeOf(f.name) === Number(episode))
+      const all = await filesOf(anilistId)
+      let missed = all.missed
+      const files = all.filter((f) => episodeOf(f.name) === Number(episode))
       files.sort((a, b) => Number(!/\.srt$/i.test(a.name)) - Number(!/\.srt$/i.test(b.name)))
       for (const f of files.slice(0, 3)) {
         const response = await fetch(f.url, { headers: HEADERS, signal: AbortSignal.timeout(20000) }).catch(() => null)
-        if (!response?.ok) continue
+        if (!response?.ok) { if (response?.status !== 404) missed = true; continue }
         fs.mkdirSync(folder, { recursive: true })
         const file = path.join(folder, `jimaku-${anilistId}-${episode}${path.extname(f.name).toLowerCase()}`)
         fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()))
         const cues = await player.readSubtitleFile(file)
-        if (cues.length > 20) return cues
+        if (cues.length > 20) { failed.delete(key); return cues }
       }
+      if (missed) throw new Error("Jimaku didn't answer")
+      failed.delete(key)
       return []
-    })().catch(() => { cueCache.delete(key); return [] }))
+    })().catch(() => { failed.add(key); cueCache.delete(key); return [] }))
   }
   return cueCache.get(key)
 }

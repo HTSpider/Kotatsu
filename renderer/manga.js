@@ -4,6 +4,9 @@ import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommende
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 import { novelSection, webNovelPage, webNovelLink } from './novel.js'
+import { isPhone } from './phone.js'
+import { isOpen, setOpen } from './words.js'
+import { chapterWords } from './mangawords.js'
 
 const LISTS = [['CURRENT', 'Reading'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rereading']]
 const FORMATS = { MANGA: 'Manga', NOVEL: 'Light novel', ONE_SHOT: 'One shot' }
@@ -130,12 +133,17 @@ export async function mangaTitle(params, [id]) {
   html += `<div class="buttons">
     ${next ? `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-lang="${m.lang}" data-chapter="${next.number}">${icons.manga}${!read ? 'Read' : next.number > read ? `Read chapter ${next.number}` : 'Read from the start'}</button>` : ''}
     ${chapters.length || m.volumesMode ? `<button class="btn" data-action="manga-download-panel">${icons.download}Download</button>` : ''}
+    ${japanese ? `<button class="btn" id="count-words" hidden>${icons.words}Count words</button>` : ''}
     ${m.loggedIn && (!m.list || m.list.status === 'PLANNING') ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${m.list?.status === 'PLANNING'}" title="Saved to your AniList Planning list">${icons.plan}<span>${m.list?.status === 'PLANNING' ? 'In Planning' : 'Add to Planning'}</span></button>` : ''}
     ${m.loggedIn && m.list ? `<span class="list-count">${(LISTS.find(([s]) => s === m.list.status) || [, ''])[1]}${m.list.status ? ' · ' : ''}${read}${m.chapters ? ` of ${m.chapters}` : ''} read</span>` : ''}
     <label class="list-status"><span>Source</span><select data-change="manga-source" aria-label="Source">
       ${m.sources.map((s) => `<option value="${s.key}" ${m.source?.source === s.key ? 'selected' : ''}>${s.name}</option>`).join('')}
     </select></label>
   </div>`
+  if (japanese) {
+    html += '<section class="words-box" id="episode-words" hidden></section>'
+    setTimeout(showWords, 0)
+  }
   if (m.volumesMode && m.splitting) {
     // Volumes being split into chapters: a progress card that updates by itself (the page isn't reloaded).
     html += splitCard(m)
@@ -154,6 +162,22 @@ export async function mangaTitle(params, [id]) {
     html += '<div id="raws"></div>'
   }
   return html + relatedHtml(m) + '</div>'
+}
+
+// How many words you know in the chapter that's lit as next (renderer/mangawords.js). Only in Japanese, and not on a phone:
+// Anki Card Miner is on the PC.
+let pageWords = null
+const leaveWords = () => { pageWords?.stop(); pageWords = null }
+window.addEventListener('hashchange', leaveWords)
+function showWords() {
+  const m = current.manga
+  const box = document.getElementById('episode-words')
+  const button = document.getElementById('count-words')
+  const next = m?.lang === 'ja' && m.chapterList.find((c) => c.number > (m.list?.progress || 0))?.number
+  if (pageWords && pageWords.box === box && pageWords.key === `${m?.id}:${next}`) return
+  leaveWords()
+  if (!box || !button || isPhone || !(next >= 0)) return
+  pageWords = { box, ...chapterWords(box, { id: m.id, chapter: next, title: m.originalName || m.name, label: chapterText(next), folds: true, button }) }
 }
 
 // Chapters as a grid of small tiles (not one long list): read ones dimmed, the next one lit, a green dot when it's on
@@ -256,6 +280,7 @@ async function watchSplit(m) {
         Object.assign(current.manga, { chapterList: fresh.chapterList, downloaded: fresh.downloaded, source: fresh.source })
         box.innerHTML = fresh.chapterList.length ? chapterSection(current.manga, fresh.chapterList, current.manga.list?.progress || 0) : ''
         box.parentElement.querySelector(':scope > p.empty')?.remove()
+        showWords()
       }
     }
     if (finished) {
@@ -478,6 +503,7 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
       <div class="names"><b>${esc(m.name)}</b><span class="chapter-name"></span></div>
       <div class="grow"></div>
       ${japanese || ja ? `<button class="pbtn bubble-btn" data-r="bubble" title="Drag a box around a speech bubble to save it to Anki Card Miner">${icons.save}Save bubble</button>` : ''}
+      ${ja ? `<button class="pbtn bubble-btn" data-r="words" aria-pressed="false" hidden>${icons.words}Words</button>` : ''}
       <select class="mode" aria-label="Reading mode">${MODES.map(([k, label]) => `<option value="${k}" ${k === state.mode ? 'selected' : ''}>${label}</option>`).join('')}</select>
       <select class="fit" aria-label="Page size">${FITS.map(([k, label]) => `<option value="${k}" ${k === state.fit ? 'selected' : ''}>${label}</option>`).join('')}</select>
       <div class="zoom" role="group" aria-label="Zoom">
@@ -494,6 +520,7 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
       <span class="page-count"></span>
       <button class="pbtn" data-r="next-chapter">Next ${japanese ? 'volume' : 'chapter'} ›</button>
     </div>
+    ${ja ? `<aside class="words-panel" aria-label="Words"><div class="words-hide"><button class="pbtn" data-r="words" aria-label="Hide words">${icons.back}</button></div><div class="words-box" hidden></div></aside>` : ''}
   </div>`
   const el = root.querySelector('.reader')
   const body = el.querySelector('.reader-body')
@@ -512,9 +539,37 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     return chapters[i + step]?.number
   }
 
+  // The words of the chapter being read, beside its pages. Closed until you press Words, and then as you last left it, the
+  // same choice as in the player.
+  let words = null
+  function startWords() {
+    words?.stop()
+    if (!ja || isPhone) return
+    words = chapterWords(el.querySelector('.words-panel .words-box'), {
+      id: m.id, chapter: number(), title: m.originalName || m.name,
+      onChange: () => {
+        if (state.closed) return
+        el.querySelector('.reader-top [data-r="words"]').hidden = false
+        openWords(isOpen('player'))
+      },
+    })
+  }
+  function openWords(on) {
+    if (el.classList.contains('words-open') === on) return
+    // The long strip's pages can change size with the room there is: the one you're on stays where it is.
+    const strip = body.querySelector('.strip')
+    const img = strip?.querySelector(`img[data-n="${state.page}"]`)
+    const down = img && (strip.scrollTop - img.offsetTop) / Math.max(1, img.offsetHeight)
+    el.classList.toggle('words-open', on)
+    el.querySelector('.reader-top [data-r="words"]').setAttribute('aria-pressed', String(on))
+    layout()
+    if (img) strip.scrollTop = img.offsetTop + down * img.offsetHeight
+  }
+
   async function load(n, page = 1) {
     state.chapter = n
     state.page = page
+    startWords()
     el.querySelector('.chapter-name').textContent = label(n)
     el.querySelector('[data-r="prev-chapter"]').disabled = neighbour(-1) === undefined
     el.querySelector('[data-r="next-chapter"]').disabled = neighbour(1) === undefined
@@ -768,6 +823,11 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     } else if (r === 'prev-chapter' && neighbour(-1) !== undefined) load(neighbour(-1), 1)
     else if (r === 'fullscreen') window.kotatsu.toggleFullscreen()
     else if (r === 'bubble') pickBubble()
+    else if (r === 'words') {
+      const on = !el.classList.contains('words-open')
+      setOpen('player', on)
+      openWords(on)
+    }
     else if (r === 'zoom-in') setZoom(state.zoom * 1.2)
     else if (r === 'zoom-out') setZoom(state.zoom / 1.2)
     else if (r === 'zoom-reset') setZoom(1)
@@ -866,6 +926,8 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
 
   function onKey(e) {
     if (e.target.matches('select')) return
+    // In the words panel these press its buttons and scroll its list.
+    if (e.target.closest('.words-panel') && [' ', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) return
     const rightToLeft = state.mode === 'rtl' || state.mode === 'double'
     const forward = rightToLeft ? 'ArrowLeft' : 'ArrowRight'
     const back = rightToLeft ? 'ArrowRight' : 'ArrowLeft'
@@ -896,6 +958,7 @@ export async function openReader(id, chapter, startPage = 1, kind = 'en') {
     state.closed = true
     document.removeEventListener('keydown', onKey)
     window.removeEventListener('resize', layout)
+    words?.stop()
     saveProgress()
     root.innerHTML = ''
     window.dispatchEvent(new HashChangeEvent('hashchange'))

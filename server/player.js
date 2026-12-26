@@ -197,6 +197,23 @@ export async function lineClip(input, { start, end, at }, audioN) {
   }
 }
 
+// Part of a picture (box: left, top, right and bottom as fractions) as a JPEG in base64, or null. The same size as Anki
+// Card Miner's own manga cards. The file has no ending, so ffmpeg goes by what's in it.
+export async function cropPicture(picture, [l, t, r, b]) {
+  const folder = fs.mkdtempSync(path.join(SUB_FOLDER, 'page-'))
+  const out = path.join(folder, 'cut.jpg')
+  try {
+    fs.writeFileSync(path.join(folder, 'page'), picture)
+    const args = ['-v', 'error', '-nostdin', '-y', '-i', path.join(folder, 'page'), '-frames:v', '1',
+      '-vf', `crop=max(2\\,iw*${(r - l).toFixed(5)}):max(2\\,ih*${(b - t).toFixed(5)}):iw*${l.toFixed(5)}:ih*${t.toFixed(5)},scale=min(800\\,iw):min(800\\,ih):force_original_aspect_ratio=decrease`,
+      '-pix_fmt', 'yuvj420p', '-q:v', '3', out]
+    const cut = await new Promise((resolve) => execFile(FFMPEG, args, { timeout: 8000, windowsHide: true }, (error) => resolve(!error)))
+    return cut && fs.existsSync(out) ? fs.readFileSync(out).toString('base64') : null
+  } finally {
+    fs.rm(folder, { recursive: true, force: true, maxRetries: 10 }, () => {})
+  }
+}
+
 export function stop(key, forget = false) {
   const entry = running.get(key)
   if (!entry) return

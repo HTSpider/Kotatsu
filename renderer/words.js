@@ -3,7 +3,15 @@
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
 
-const STEP = 5 // rows of new words shown at a time
+const CHUNK = 60 // words drawn at a time; the next ones long before you've scrolled to them
+// + and ticks go three at a time. Ones pressed meanwhile wait their turn, and are still done after the page is left.
+let running = 0
+const waiting = []
+async function inTurn(job) {
+  if (running >= 3) await new Promise((resolve) => waiting.push(resolve))
+  running++
+  try { return await job() } finally { running--; waiting.shift()?.() }
+}
 const lists = new Set() // the ones on screen: with the mini player, the page and the player can both show an episode's
 // Which lists you last left open: page (the anime's) and player. Kept with the settings, because this window's own storage
 // doesn't outlive Kotatsu being closed (its address changes).
@@ -13,108 +21,238 @@ export function setOpen(where, on) {
   open[where] = on
   api('/api/settings', { wordsOpen: { [where]: on } }).catch(() => {})
 }
+export const recall = (kept) => Object.assign(open, { ...kept, ...open }) // as the server has them, unless changed since
+// Why there's no count, in the line where it would be: `unavailable` from the server (words.js and mangawords.js), and
+// three of this page's own.
+const WHY = {
+  counting: () => 'Counting…',
+  opening: () => 'Opening Anki Card Miner…',
+  reading: () => 'Waiting for the Japanese subtitles',
+  closed: () => 'Open Anki Card Miner to count your words',
+  anki: () => 'Open Anki to count your words',
+  old: () => 'Update Anki Card Miner to count your words',
+  empty: (name) => `No Japanese subtitles for ${name}`,
+  none: (name) => `No Japanese words in ${name}`,
+  site: () => "Jimaku didn't answer",
+  error: () => "Anki Card Miner couldn't count the words",
+  // Only when reading a manga chapter's pages:
+  loading: () => 'Anki Card Miner is still getting ready',
+  reader: () => 'Read one bubble in Anki Card Miner first, then count',
+  windows: () => "Windows' Japanese text reader isn't working on this PC",
+  missed: (name) => `Too many pages of ${name} couldn't be read`,
+  pages: (name) => `Couldn't open the pages of ${name}`,
+  screen: () => "Couldn't tell whether a game or video is full screen",
+}
 let pointer = null // where it was last seen
 window.addEventListener('mousemove', (e) => { pointer = { x: e.clientX, y: e.clientY } }, true)
 
-// Draws into `box`, which stays hidden until there's a count. onChange(there) is told when that changes.
+// The box turning up just after the page pushes everything under it down. If that's where
+// the pointer is, the page scrolls by as much, so what's under the pointer stays there. Not from :hover: just after a
+// scroll that still names what was there before, and the words themselves would move.
+export function steady(box, change) {
+  const page = pointer && box.closest?.('#page')
+  const under = page && document.elementFromPoint(pointer.x, pointer.y)
+  if (!under || !page.contains(under) || box.contains(under)) return change()
+  const top = under.getBoundingClientRect().top
+  change()
+  page.scrollTop += under.getBoundingClientRect().top - top
+}
+
+// The line saying why there's no count, with Open when Anki Card Miner is closed and was found on this PC. While that or
+// Anki is closed it's looked for again by itself, so the count comes once it's open. Used for an episode here and for a
+// manga chapter (mangawords.js).
+// why(): the reason now, a key of WHY. draw(): what the line says has changed. retry(): count again. switchedOff():
+// Japanese words has been switched off. Returns { line, use, open, again, stop }.
+export function reasons(box, { why, draw, retry, switchedOff }) {
+  const left = new AbortController()
+  let canOpen = false // Anki Card Miner was found on this PC
+  let opening = 0 // when Open was pressed
+  let timer = null
+  let checking = false
+  const stop = () => { clearTimeout(timer); left.abort() }
+  const waits = () => !left.signal.aborted && (why() === 'closed' || why() === 'anki')
+  // Only while this is really on screen: not in a minimised window, a closed panel, or on the page behind the player or
+  // the manga reader.
+  const showing = () => !document.hidden && box.getClientRects().length > 0 && (Boolean(box.closest('.player, .reader')) || !document.querySelector('.player:not(.mini), .reader'))
+  function again() {
+    clearTimeout(timer)
+    if (waits()) timer = setTimeout(check, why() === 'anki' ? 5000 : 2000)
+  }
+  async function check() {
+    if (!waits() || checking) return
+    if (!showing()) return again()
+    checking = true
+    try {
+      if (why() === 'closed') {
+        const reply = await api('/api/words/ready', undefined, { until: left.signal }).catch(() => ({}))
+        if (!waits()) return
+        if (reply.off) { stop(); return switchedOff() }
+        if (!reply.open) {
+          if (opening && Date.now() - opening > 60000) { opening = 0; draw() } // it never came up: the button again
+          return again()
+        }
+        opening = 0
+      }
+      await retry()
+    } finally { checking = false }
+  }
+  window.addEventListener('visibilitychange', check, { signal: left.signal })
+  return {
+    line(name, label) {
+      const say = WHY[why() === 'closed' && opening ? 'opening' : why()] || WHY.error
+      return `<div class="words-head words-why" role="status"><b>${esc(say(name))}</b>${why() === 'closed' && canOpen && !opening ? '<button class="btn small" data-w="open">Open</button>' : ''}${label ? `<span>${esc(label)}</span>` : ''}</div>`
+    },
+    // A new answer from the server, once why() goes by it.
+    use(reply) {
+      canOpen = Boolean(reply.canOpen)
+      if (why() !== 'closed') opening = 0
+    },
+    async open() {
+      opening = Date.now()
+      draw()
+      const reply = await api('/api/words/open-miner', {}).catch((error) => ({ error: error.message }))
+      if (!reply.error) return
+      toast(reply.error, 'bad')
+      opening = 0
+      if (!left.signal.aborted) draw()
+    },
+    again,
+    stop,
+  }
+}
+
+// Draws into `box`: the count, or the line saying why there isn't one. Hidden while Japanese words is off. onChange(there)
+// is told when that changes. coming(): whether Japanese subtitles are still being read from the video.
 // folds: the count is one slim line, and pressing it opens and closes the list under it.
+// For a counted manga chapter (mangawords.js) `episode` is the chapter's number, and `name` what a line calls it.
 // Returns { refresh, has, stop }.
-export function episodeWords(box, { id, episode, title, label = '', folds = false, onChange = () => {} }) {
-  let count = null // { total, known }
+export function episodeWords(box, { id, episode, title, name = `episode ${episode}`, label = '', folds = false, onChange = () => {}, coming = () => false }) {
+  let count = null // { total, known, about }
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
-  let shown = STEP // rows asked for
-  let extra = 0 // words to do on top of those (see settled)
-  let columns = 1
-  let drawn = 0 // words on screen
+  let shown = CHUNK // words asked for
+  let rows = [] // the ones drawn, each as its HTML
   const left = new AbortController() // stops waiting for a count: each one waiting holds one of the page's six connections
   let stopped = false
+  let tells = false // Japanese words is on, so there's always a count or a reason
+  let why = null // a key of WHY
+  let off = false // switched off in Settings: nothing more is asked
   const key = `${id}:${episode}`
   const done = new Map() // word -> { what: 'Added' | 'Known', undo }
   const busy = new Set()
 
-  // Words side by side, as the stylesheet has room for: up to three on the page, one in the player. Hidden: as before.
-  function across() {
-    const grid = box.querySelector('.words-list')
-    return grid?.clientWidth ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : columns
-  }
-
-  function row(w, first) {
+  const grid = () => box.querySelector('.words-list')
+  function row(w) {
     const state = done.get(w.word)
-    const off = busy.has(w.word) ? 'disabled' : ''
+    const off = busy.has(w.word) ? 'aria-disabled="true"' : ''
     const buttons = state
       ? `<span class="word-done">${icons.check}${state.what}</span>${state.undo && can.mark ? `<button class="btn small" data-w="undo" data-word="${esc(w.word)}" ${off}>Undo</button>` : ''}`
       : `${can.add ? `<button class="pbtn" data-w="add" data-word="${esc(w.word)}" aria-label="Add ${esc(w.word)} to Anki" ${off}>${icons.plus}</button>` : ''}
         ${can.mark ? `<button class="pbtn" data-w="known" data-word="${esc(w.word)}" aria-label="I know ${esc(w.word)}" ${off}>${icons.check}</button>` : ''}`
-    return `<div class="word-row ${state ? 'done' : ''} ${first ? 'word-first' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div>
+    return `<div class="word-row ${state ? 'done' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div>
       <small>${esc(w.meaning)}</small></div>${buttons}</div>`
   }
 
   function redraw() {
-    const there = Boolean(count?.total)
+    const counted = Boolean(count?.total)
+    const there = counted || (tells && Boolean(why))
     if (box.hidden === there) { box.hidden = !there; onChange(there) }
     if (!there) { box.innerHTML = ''; return }
-    if (!box.querySelector('.words-list')) box.innerHTML = '<div class="words-list"></div>'
-    columns = across()
-    // Whole rows, and never fewer words than there were: none leaves the screen on Undo or in a narrower window.
-    let left = shown * columns + extra
-    const rows = []
-    for (const w of list) {
-      if (!done.has(w.word) && left-- <= 0 && rows.length >= drawn && rows.length % columns === 0) break
-      rows.push(row(w, rows.length < columns))
+    if (!counted) {
+      box.innerHTML = reason.line(name, label)
+      rows = []
+      return
     }
-    drawn = rows.length
     if (folds) box.classList.toggle('folded', !isOpen('page'))
-    const head = `<b>You know ${count.known} of ${count.total} words</b>`
-    const bar = `<div class="words-bar"><i style="width:${(count.known / count.total) * 100}%"></i></div>`
-    const line = `${head}${bar}<span>${esc(label)}</span>`
-    box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}`
-      : rows.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
-      : `<div class="words-head">${line}</div>`}
-      ${rows.length ? `<div class="words-list">${rows.join('')}</div>` : ''}
-      ${rows.length < list.length ? '<button class="more-btn" data-w="more">More</button>' : ''}`
+    // Made once. After that only what changed is drawn again: the list stays where it's scrolled to, the keyboard where it
+    // is, and a press on one word isn't lost because another was just added.
+    if (!box.querySelector('.words-bar') || Boolean(grid()) !== list.length > 0) {
+      const head = '<b></b>'
+      const bar = '<div class="words-bar"><i style="width:0"></i></div>'
+      const line = `${head}${bar}<span>${esc(label)}</span>`
+      box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}`
+        : list.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
+        : `<div class="words-head">${line}</div>`}
+        ${list.length ? '<div class="words-list"></div>' : ''}`
+      rows = []
+      grid()?.addEventListener('scroll', more)
+      grid()?.addEventListener('focusin', more) // Tab can run ahead of the scrolling
+    }
+    box.querySelector('.words-head b').textContent = `You know ${count.about ? 'about ' : ''}${count.known} of ${count.total} words`
+    box.querySelector('.words-bar i').style.width = `${(count.known / count.total) * 100}%`
+    if (list.length) drawRows()
+  }
+
+  function drawRows() {
+    const at = grid()
+    const want = list.slice(0, shown).map(row)
+    const elements = at.children
+    want.forEach((html, i) => {
+      if (i >= rows.length || html === rows[i]) return
+      const focused = elements[i].contains(globalThis.document?.activeElement) ? document.activeElement.dataset.w : null
+      elements[i].outerHTML = html
+      if (focused) (at.children[i].querySelector(`[data-w="${focused}"]`) || at.children[i].querySelector('button'))?.focus({ preventScroll: true })
+    })
+    for (let i = rows.length - 1; i >= want.length; i--) at.children[i].remove()
+    if (want.length > rows.length) at.insertAdjacentHTML('beforeend', want.slice(rows.length).join(''))
+    rows = want
+  }
+  function more() {
+    const at = grid()
+    if (!at || rows.length >= list.length || at.scrollHeight - at.scrollTop - at.clientHeight > 2000) return
+    shown += CHUNK
+    drawRows()
+  }
+  // How many words are on screen or above it. None while the list is folded or its panel closed.
+  function seen() {
+    const at = grid()
+    if (!at || (folds && !isOpen('page'))) return 0
+    const elements = [...at.children]
+    const below = elements.findIndex((e) => e.offsetTop - elements[0].offsetTop >= at.scrollTop + at.clientHeight)
+    return below < 0 ? elements.length : below
   }
 
   function use(reply) {
     if (stopped) return
-    count = reply.count && { total: reply.count.total, known: reply.count.known }
+    count = reply.count && { total: reply.count.total, known: reply.count.known, about: reply.count.about }
     can = { add: reply.add, mark: reply.mark }
+    why = reply.unavailable || (reply.count && !reply.count.total ? 'none' : null)
+    if ((why === 'empty' || why === 'site') && coming()) why = 'reading'
+    reason.use(reply)
     const words = reply.count?.words || []
     // The rows on screen stay exactly where they are: + makes a card, so a new count must never put another word under
     // the pointer. One the new count doesn't have is known by now (its card was made elsewhere, say). The rest follow,
     // in the new order.
-    const onScreen = list.slice(0, drawn)
+    const onScreen = list.slice(0, seen())
     const known = new Set(words.map((w) => w.word))
     if (count) for (const w of onScreen) if (!known.has(w.word) && !done.has(w.word) && !busy.has(w.word)) done.set(w.word, { what: 'Known', undo: false })
+    const above = new Set(onScreen.map((w) => w.word))
+    onScreen.push(...list.filter((w) => !above.has(w.word) && (done.has(w.word) || busy.has(w.word)))) // dealt with further down
     const kept = new Set(onScreen.map((w) => w.word))
     list = [...onScreen, ...words.filter((w) => !kept.has(w.word))]
     draw()
+    reason.again()
   }
 
-  // The box turning up a few seconds after the page, or growing by a row, pushes everything under it down. If that's where
-  // the pointer is, the page scrolls by as much, so what's under the pointer stays there. Not from :hover: just after a
-  // scroll that still names what was there before, and the words themselves would move.
-  function draw() {
-    const page = pointer && box.closest?.('#page')
-    const under = page && document.elementFromPoint(pointer.x, pointer.y)
-    if (!under || !page.contains(under) || box.contains(under)) return redraw()
-    const top = under.getBoundingClientRect().top
-    redraw()
-    page.scrollTop += under.getBoundingClientRect().top - top
-  }
+  const draw = () => steady(box, redraw)
+  const reason = reasons(box, { why: () => why, draw, retry: refresh, switchedOff: () => { off = true; tells = false; draw() } })
 
   async function act(what, word) {
     if (busy.has(word)) return
     busy.add(word)
     draw()
-    const reply = await (what === 'add' ? api('/api/words/add', { id, episode, word, title })
+    const reply = await inTurn(() => what === 'add' ? api('/api/words/add', { id, episode, word, title })
       : what === 'undo' && done.get(word)?.what === 'Added' ? api('/api/words/add-undo', { id, episode, word })
       : api('/api/words/known', { id, episode, word, known: what === 'known' }))
       .catch((error) => ({ error: error.message }))
     busy.delete(word)
     if (reply.error) {
-      toast(reply.error, 'bad')
-      if (reply.closed) can = { add: false, mark: false }
+      // Closed with several waiting: said once.
+      if (!reply.closed || can.add || can.mark) toast(reply.error, 'bad')
+      if (reply.closed) {
+        can = { add: false, mark: false }
+        if (tells && !why) { why = 'closed'; reason.again() }
+      }
       if (!stopped) draw()
     } else for (const each of lists) if (each.key === key) each.settled(what, word, reply)
   }
@@ -122,8 +260,7 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
     if (what === 'add') done.set(word, { what: 'Added', undo: true })
     // Known already before this (changed is false): no Undo, which would make Anki Card Miner forget it.
     else if (what === 'known') done.set(word, { what: 'Known', undo: reply.changed })
-    // One more to do: the last row stays, or a list scrolled to its end would slide down under the pointer.
-    else if (done.delete(word)) extra++
+    else done.delete(word)
     if (reply.count) count = reply.count
     draw()
   }
@@ -131,21 +268,23 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
   box.onclick = (e) => {
     const b = e.target.closest('[data-w]')
     if (!b) return
-    if (b.dataset.w === 'fold') {
+    if (b.dataset.w === 'open') reason.open()
+    else if (b.dataset.w === 'fold') {
       // Only shown or hidden, not drawn again: the line pressed stays put, and keeps the keyboard.
       setOpen('page', !isOpen('page'))
       box.classList.toggle('folded', !isOpen('page'))
       b.setAttribute('aria-expanded', String(isOpen('page')))
-    } else if (b.dataset.w === 'more') { shown += STEP; draw() } else act(b.dataset.w, b.dataset.word)
+    } else act(b.dataset.w, b.dataset.word)
   }
 
-  window.addEventListener('resize', () => { if (across() !== columns) draw() }, { signal: left.signal })
-
   const from = `/api/words/${id}/${episode}`
-  let off = false // switched off in Settings: nothing more is asked
-  const refresh = () => off || api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => {})
-  api(from).then((reply) => { off = Boolean(reply.off); Object.assign(open, { ...reply.open, ...open }); if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
+  function refresh() {
+    if (off) return
+    if (!count?.total && why !== 'anki') { why = 'counting'; draw() }
+    return api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => { if (!stopped) { why = 'error'; draw() } })
+  }
+  api(from).then((reply) => { off = Boolean(reply.off); tells = reply.off === false; recall(reply.open); if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
   const mine = { key, settled }
   lists.add(mine)
-  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; left.abort(); lists.delete(mine) } }
+  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; reason.stop(); left.abort(); lists.delete(mine) } }
 }

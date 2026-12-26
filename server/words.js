@@ -8,6 +8,7 @@ import { settings, loadFile, saveFile } from './store.js'
 import { note } from './log.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
+import { about, forCard } from './mangatext.js'
 
 // Settings › Japanese words. Off for everyone until it's switched on: then nothing is shown, counted or asked of Anki Card
 // Miner. Everything about words, on any kind of page, goes by this one check, each time, so switching it works at once.
@@ -21,10 +22,11 @@ const ask = (route, body, timeout) => (on() ? miner.words(route, body, timeout) 
 const FOLDER = path.join(app.getPath('userData'), 'words')
 fs.mkdirSync(FOLDER, { recursive: true })
 try {
-  for (const name of fs.readdirSync(FOLDER)) {
-    const file = path.join(FOLDER, name)
-    if (Date.now() - fs.statSync(file).mtimeMs > 180 * 86400000) fs.rmSync(file, { force: true })
-  }
+  // A manga chapter's count and its text (mangatext.js) go together, once neither has been touched for that long.
+  const files = fs.readdirSync(FOLDER).map((name) => ({ file: path.join(FOLDER, name), key: name.replace(/(\.text)?\.json$/, ''), at: fs.statSync(path.join(FOLDER, name)).mtimeMs }))
+  const newest = new Map()
+  for (const { key, at } of files) newest.set(key, Math.max(at, newest.get(key) || 0))
+  for (const { file, key } of files) if (Date.now() - newest.get(key) > 180 * 86400000) fs.rmSync(file, { force: true })
 } catch { /* next time */ }
 
 const keyOf = (id, episode) => `${Number(id)}-${Number(episode)}`
@@ -75,8 +77,12 @@ const counting = new Map() // episode -> the count under way
 // they're put right in what it answers.
 const changes = []
 
-// A new count: { count, add, mark }. `add` and `mark` say whether + and the tick can work right now.
-// linesFor() gives the episode's Japanese lines; laterTexts() the Japanese of later episodes that's on this PC.
+// A new count: { count, add, mark, unavailable }. `add` and `mark` say whether + and the tick can work right now.
+// `unavailable`: why nothing new could be counted, beside the last count if there is one. 'closed' and 'old' are Anki Card
+// Miner, 'anki' is Anki itself, 'empty' is no Japanese to count, 'error' anything else. linesFor can add its own by throwing
+// an error with a `why` (see /fresh in server.js). renderer/words.js has the words for each.
+// linesFor(wanted) gives the episode's Japanese lines (wanted(): whether anyone still waits for them); laterTexts() the
+// Japanese of later episodes that's on this PC.
 // signal: aborted once whoever asked has left the page. A count nobody waits for any more is never asked for.
 export async function fresh(id, episode, { linesFor, laterTexts = async () => [], signal = null }) {
   if (!on()) return NOTHING
@@ -107,37 +113,61 @@ function inTurn(job) {
   return mine
 }
 
+const since = (at) => `${((Date.now() - at) / 1000).toFixed(1)}s`
+
 async function countNow(id, episode, linesFor, laterTexts, wanted) {
   const key = keyOf(id, episode)
-  const lines = await linesFor()
+  const start = Date.now()
+  const lines = await linesFor(wanted)
+  const subtitles = since(start)
+  const queued = Date.now()
   if (!on()) return NOTHING
   if (!lines.length) {
     const open = Boolean(read(key)) && await miner.isOpen()
-    return { count: read(key), add: open, mark: open }
+    return { count: read(key), add: open, mark: open, unavailable: 'empty' }
   }
   let from = 0
   let began = 0
-  const reply = await inTurn(() => {
+  let waited = ''
+  let later = null // { texts }, once they've been read
+  const reply = await inTurn(async () => {
     if (!wanted()) return null
+    // Closed is known in a moment this way; Windows takes 2 seconds to refuse a request.
+    if (on() && !await miner.isOpen()) return { error: "Anki Card Miner isn't open.", closed: true }
     from = changes.length
+    waited = since(queued)
     began = Date.now()
+    // Read alongside the count, never waited for: a show with many episodes here can take longer than the count itself.
+    later = { reading: laterTexts().catch(() => []).then((texts) => { later.texts = texts; later.took = since(began) }) }
     return ask('/words', { lines }, 60000)
   })
   if (!on()) return NOTHING // switched off meanwhile
   if (!reply) return null
-  if (reply.old) return NOTHING
+  if (reply.old) return { ...NOTHING, unavailable: 'old' }
   // Closed: the last count without + or the tick. Open but not able to count (Anki isn't ready, say): no +.
-  if (reply.error || !Array.isArray(reply.words)) return { count: read(key), add: false, mark: !reply.closed }
-  const again = comingBack(id, episode, await laterTexts().catch(() => []))
+  if (reply.error || !Array.isArray(reply.words)) {
+    const closed = Boolean(reply.closed) && !await miner.isOpen() // open, but with an answer that can't be read: not closed
+    return { count: read(key), add: false, mark: !closed, unavailable: closed ? 'closed' : /reach Anki/.test(reply.error) ? 'anki' : 'error' }
+  }
+  const took = since(began)
   // Most used first, as Anki Card Miner sends them, with the ones that come back in later episodes in front.
-  const count = { total: reply.total, known: reply.known, words: [...reply.words.filter(again), ...reply.words.filter((w) => !again(w))] }
+  const inOrder = (list) => { const again = comingBack(id, episode, later.texts || []); return [...list.filter(again), ...list.filter((w) => !again(w))] }
+  const count = { total: reply.total, known: reply.known, words: inOrder(reply.words), ...about(id, episode) }
   for (const change of changes.slice(from)) {
     if (change.key !== key) continue
     if (change.known) take(count, change.word)
     else if (change.back) putBack(count, change.back)
   }
   keep(key, count)
-  note(`words: an episode's ${reply.total} counted in ${((Date.now() - began) / 1000).toFixed(1)}s`)
+  note(`words: ${count.about ? 'a chapter' : 'an episode'}'s ${reply.total} counted in ${since(start)} (${count.about ? 'pages' : 'subtitles'} ${subtitles}, waiting ${waited}, Anki Card Miner ${took}, later episodes ${later.took || 'still being read'})`)
+  // Too late for this answer: the kept count is put in their order, for the next time the list is opened.
+  if (!later.texts) {
+    later.reading.then(() => {
+      const kept = on() && read(key)
+      if (kept) keep(key, { ...kept, words: inOrder(kept.words) })
+      note(`words: later episodes took ${later.took}`)
+    })
+  }
   return { count, add: true, mark: true }
 }
 
@@ -147,7 +177,7 @@ function comingBack(id, episode, texts) {
   const later = new Set()
   try {
     for (const name of fs.readdirSync(FOLDER)) {
-      const [, show, n] = /^(\d+)-(\d+)\.json$/.exec(name) || []
+      const [, show, n] = /^(\d+)-(\d+(?:\.\d+)?)\.json$/.exec(name) || []
       if (Number(show) === Number(id) && Number(n) > Number(episode)) for (const w of read(`${show}-${n}`)?.words || []) later.add(w.word)
     }
   } catch { /* none */ }
@@ -157,7 +187,7 @@ function comingBack(id, episode, texts) {
 
 // ----- The tick -----
 
-const numbers = (count) => (count ? { total: count.total, known: count.known } : null)
+const numbers = (count) => (count ? { total: count.total, known: count.known, ...(count.about ? { about: true } : {}) } : null)
 const marked = new Map() // episode and word -> what putBack needs
 
 // Marks a word as known, or undoes that. `changed` false: it was that way already, so there's nothing to undo (undoing
@@ -200,6 +230,7 @@ async function addNow(id, episode, word, title, video) {
     ...(clip?.english ? { english: clip.english } : {}),
     ...(clip ? { picture: clip.picture } : {}),
     ...(clip?.audio ? { audio: clip.audio } : {}),
+    ...forCard(id, episode, found),
   }, 60000)
   if (reply.error) return reply
   const count = read(key)
@@ -255,6 +286,7 @@ function cut(video, text) {
 }
 
 async function cutNow(video, text) {
+  if (video.still) return video.still() // a manga bubble
   const cues = video.cues?.ja || []
   const cue = lineOf(cues, text)
   if (!cue) return null
