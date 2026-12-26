@@ -1030,7 +1030,7 @@ route('GET', /^\/api\/words\/(\d+)\/(\d+)$/, async (req, res, q, [id, episode]) 
   const open = settings.wordsOpen || {}
   if (!count) return send(res, 200, { ...NO_WORDS, open, off: pcsync.enabled || !words.on() })
   const ready = await miner.isOpen()
-  send(res, 200, { count, add: ready, mark: ready, open })
+  send(res, 200, { count, add: ready, mark: ready, open, off: false })
 })
 route('GET', /^\/api\/words\/(\d+)\/(\d+)\/fresh$/, async (req, res, q, [id, episode]) => {
   if (pcsync.enabled) return send(res, 200, NO_WORDS)

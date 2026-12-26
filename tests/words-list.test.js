@@ -28,7 +28,7 @@ function madeUpBox() {
   const drawn = [] // the words whose row was drawn again
   const list = {
     scrollTop: 0, clientHeight: 1000, scrollHeight: 1000,
-    get children() { return rows.map((_, i) => ({ contains: () => false, set outerHTML(v) { rows[i] = v; drawn.push(/<b>(.*?)</.exec(v)[1]) }, remove() { rows.splice(i, 1) } })) },
+    get children() { return rows.map((_, i) => ({ contains: () => list.focused === i, querySelector: () => ({ focus() { list.focused = i; list.onfocusin() } }), set outerHTML(v) { if (list.focused === i) list.focused = null; rows[i] = v;drawn.push(/<b>(.*?)</.exec(v)[1]) }, remove() { rows.splice(i, 1) } })) },
     addEventListener: (type, fn) => { list[`on${type}`] = fn },
     insertAdjacentHTML: (_, more) => rows.push(...more.split(/(?=<div class="word-row)/)),
   }
@@ -192,6 +192,26 @@ test('467 and 2000 words: 60 at first, the next ones long before the end is reac
     for (let i = 0; i < n / 60; i++) { box.list.scrollHeight = rows(box) * 56; box.list.scrollTop = box.list.scrollHeight - 1500; box.list.onscroll() }
     assert.deepEqual(order(box), words(n).map((w) => w.word))
     assert.deepEqual(box.drawn, []) // none of them drawn twice
+  }
+})
+
+test('+, the tick and Undo in a long list: only that row is drawn again, more come only near the end, and it stays where it was scrolled to', async () => {
+  for (const [what, scrollTop, after] of [['add', 0, 60], ['add', 1000, 120], ['known', 1000, 120]]) {
+    const { box } = await open(NOTHING, reply(467, { count: { total: 3000, known: 2533, words: words(467) } }))
+    Object.defineProperty(box.list, 'scrollHeight', { get: () => rows(box) * 56 })
+    box.list.scrollTop = scrollTop
+    answers['/api/words/add'] = answers['/api/words/add-undo'] = async () => ({ ok: true })
+    answers['/api/words/known'] = async () => ({ changed: true })
+    for (const w of [what, 'undo']) {
+      box.list.focused = 29 // a press puts the keyboard on its button
+      globalThis.document = { activeElement: { dataset: { w } }, querySelector: () => null }
+      press(box, w, '語30')
+      await settle()
+      assert.equal(/data-w="undo" data-word="語30"/.test(box.innerHTML), w !== 'undo')
+      assert.deepEqual([rows(box), box.list.scrollTop, box.list.focused], [after, scrollTop, 29])
+    }
+    assert.deepEqual(box.drawn, Array(4).fill('語30')) // pressed and answered, twice
+    assert.deepEqual(order(box), words(after).map((w) => w.word))
   }
 })
 
