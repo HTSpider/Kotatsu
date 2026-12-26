@@ -4,10 +4,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
-import { loadFile, saveFile } from './store.js'
+import { settings, loadFile, saveFile } from './store.js'
 import { note } from './log.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
+
+// Settings › Japanese words. Off for everyone until it's switched on: then nothing is shown, counted or asked of Anki Card
+// Miner. Everything about words, on any kind of page, goes by this one check, each time, so switching it works at once.
+export const on = () => settings.japaneseWords === true
+const NOTHING = { count: null, add: false, mark: false }
+const OFF = { error: 'Japanese words is off in Settings.' }
+// Every request about words. Work already under way when it's switched off stops here.
+const ask = (route, body, timeout) => (on() ? miner.words(route, body, timeout) : OFF)
 
 // One small file per episode, kept for six months.
 const FOLDER = path.join(app.getPath('userData'), 'words')
@@ -36,7 +44,7 @@ function keep(key, count) {
   } catch { /* counted again next time */ }
 }
 // The last count: { total, known, words } or null.
-export const last = (id, episode) => read(keyOf(id, episode))
+export const last = (id, episode) => (on() ? read(keyOf(id, episode)) : null)
 
 // How many words were added and marked from these lists, ever. Only the two numbers are kept.
 const made = loadFile('words-made.json', { added: 0, marked: 0 })
@@ -71,6 +79,7 @@ const changes = []
 // linesFor() gives the episode's Japanese lines; laterTexts() the Japanese of later episodes that's on this PC.
 // signal: aborted once whoever asked has left the page. A count nobody waits for any more is never asked for.
 export async function fresh(id, episode, { linesFor, laterTexts = async () => [], signal = null }) {
+  if (!on()) return NOTHING
   const key = keyOf(id, episode)
   for (;;) {
     if (!counting.has(key)) {
@@ -101,6 +110,7 @@ function inTurn(job) {
 async function countNow(id, episode, linesFor, laterTexts, wanted) {
   const key = keyOf(id, episode)
   const lines = await linesFor()
+  if (!on()) return NOTHING
   if (!lines.length) {
     const open = Boolean(read(key)) && await miner.isOpen()
     return { count: read(key), add: open, mark: open }
@@ -111,10 +121,11 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
     if (!wanted()) return null
     from = changes.length
     began = Date.now()
-    return miner.words('/words', { lines }, 60000)
+    return ask('/words', { lines }, 60000)
   })
+  if (!on()) return NOTHING // switched off meanwhile
   if (!reply) return null
-  if (reply.old) return { count: null, add: false, mark: false }
+  if (reply.old) return NOTHING
   // Closed: the last count without + or the tick. Open but not able to count (Anki isn't ready, say): no +.
   if (reply.error || !Array.isArray(reply.words)) return { count: read(key), add: false, mark: !reply.closed }
   const again = comingBack(id, episode, await laterTexts().catch(() => []))
@@ -153,7 +164,7 @@ const marked = new Map() // episode and word -> what putBack needs
 // would forget a word you knew before).
 export async function mark(id, episode, word, known) {
   const key = keyOf(id, episode)
-  const reply = await miner.words('/word-known', { word, known }, 15000)
+  const reply = await ask('/word-known', { word, known }, 15000)
   if (reply.error) return reply
   const count = read(key)
   const back = known ? null : marked.get(`${key} ${word}`)
@@ -179,11 +190,12 @@ export function add(id, episode, word, title, video) {
 
 // video: the episode while it's open in the player, { key, input, info, cues, have }, or null.
 async function addNow(id, episode, word, title, video) {
+  if (!on()) return OFF // before any picture is cut
   const key = keyOf(id, episode)
   const found = read(key)?.words.find((w) => w.word === word)
   if (!found) return { error: "That word isn't in the list any more." }
   const clip = video ? await cut(video, found.text) : null
-  const reply = await miner.words('/word-card', {
+  const reply = await ask('/word-card', {
     word: found.word, reading: found.reading, surface: found.surface, text: found.text, title, mediaId: Number(id),
     ...(clip?.english ? { english: clip.english } : {}),
     ...(clip ? { picture: clip.picture } : {}),
@@ -213,7 +225,7 @@ async function undoAddNow(id, episode, word) {
   await adding.get(`${key} ${word}`) // never while the card is still being made
   const card = cards.get(`${key} ${word}`)
   if (!card) return { error: "That card wasn't just added from an episode." }
-  const reply = await miner.words('/word-card-undo', { note: card.note }, 60000)
+  const reply = await ask('/word-card-undo', { note: card.note }, 60000)
   if (reply.error) return reply
   cards.delete(`${key} ${word}`)
   const count = read(key)

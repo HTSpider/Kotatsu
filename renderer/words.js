@@ -5,12 +5,21 @@ import { icons } from './icons.js'
 
 const STEP = 5 // rows of new words shown at a time
 const lists = new Set() // the ones on screen: with the mini player, the page and the player can both show an episode's
+// Which lists you last left open: page (the anime's) and player. Kept with the settings, because this window's own storage
+// doesn't outlive Kotatsu being closed (its address changes).
+const open = {}
+export const isOpen = (where) => Boolean(open[where])
+export function setOpen(where, on) {
+  open[where] = on
+  api('/api/settings', { wordsOpen: { [where]: on } }).catch(() => {})
+}
 let pointer = null // where it was last seen
 window.addEventListener('mousemove', (e) => { pointer = { x: e.clientX, y: e.clientY } }, true)
 
 // Draws into `box`, which stays hidden until there's a count. onChange(there) is told when that changes.
+// folds: the count is one slim line, and pressing it opens and closes the list under it.
 // Returns { refresh, has, stop }.
-export function episodeWords(box, { id, episode, title, label = '', onChange = () => {} }) {
+export function episodeWords(box, { id, episode, title, label = '', folds = false, onChange = () => {} }) {
   let count = null // { total, known }
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
@@ -55,8 +64,13 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
       rows.push(row(w, rows.length < columns))
     }
     drawn = rows.length
-    box.innerHTML = `<div class="words-head"><b>You know ${count.known} of ${count.total} words</b>${label ? `<span>${esc(label)}</span>` : ''}</div>
-      <div class="words-bar"><i style="width:${(count.known / count.total) * 100}%"></i></div>
+    if (folds) box.classList.toggle('folded', !isOpen('page'))
+    const head = `<b>You know ${count.known} of ${count.total} words</b>`
+    const bar = `<div class="words-bar"><i style="width:${(count.known / count.total) * 100}%"></i></div>`
+    const line = `${head}${bar}<span>${esc(label)}</span>`
+    box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}`
+      : rows.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
+      : `<div class="words-head">${line}</div>`}
       ${rows.length ? `<div class="words-list">${rows.join('')}</div>` : ''}
       ${rows.length < list.length ? '<button class="more-btn" data-w="more">More</button>' : ''}`
   }
@@ -117,14 +131,20 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
   box.onclick = (e) => {
     const b = e.target.closest('[data-w]')
     if (!b) return
-    if (b.dataset.w === 'more') { shown += STEP; draw() } else act(b.dataset.w, b.dataset.word)
+    if (b.dataset.w === 'fold') {
+      // Only shown or hidden, not drawn again: the line pressed stays put, and keeps the keyboard.
+      setOpen('page', !isOpen('page'))
+      box.classList.toggle('folded', !isOpen('page'))
+      b.setAttribute('aria-expanded', String(isOpen('page')))
+    } else if (b.dataset.w === 'more') { shown += STEP; draw() } else act(b.dataset.w, b.dataset.word)
   }
 
   window.addEventListener('resize', () => { if (across() !== columns) draw() }, { signal: left.signal })
 
   const from = `/api/words/${id}/${episode}`
-  const refresh = () => api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => {})
-  api(from).then((reply) => { if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
+  let off = false // switched off in Settings: nothing more is asked
+  const refresh = () => off || api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => {})
+  api(from).then((reply) => { off = Boolean(reply.off); Object.assign(open, { ...reply.open, ...open }); if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
   const mine = { key, settled }
   lists.add(mine)
   return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; left.abort(); lists.delete(mine) } }

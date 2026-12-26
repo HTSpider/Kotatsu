@@ -3,7 +3,7 @@ import { api, esc, trailerFrame, toast, clock, bg, hero, current, showSources, r
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
-import { standalone } from './phone.js'
+import { isPhone } from './phone.js'
 import { episodeWords } from './words.js'
 
 const LISTS = [['CURRENT', 'Watching'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rewatching']]
@@ -273,7 +273,7 @@ async function markJapanese(m) {
 }
 
 // How many words you know of the episode Play starts, and its new ones (renderer/words.js). Only with Japanese audio, like
-// the chip above, and not in the phone app: Anki Card Miner is on the PC.
+// the chip above, and not on a phone: Anki Card Miner is on the PC.
 let pageWords = null
 const leaveWords = () => { pageWords?.stop(); pageWords = null }
 window.addEventListener('hashchange', leaveWords)
@@ -281,11 +281,11 @@ export function showWords() {
   leaveWords()
   const m = current.anime
   const box = document.getElementById('episode-words')
-  if (!box || standalone || !m?.episodeList.length || current.animeNext?.id !== m.id) return
+  if (!box || isPhone || !m?.episodeList.length || current.animeNext?.id !== m.id) return
   box.hidden = true
   if (wantsDub(m.id)) return
   const { episode } = current.animeNext
-  pageWords = episodeWords(box, { id: m.id, episode, title: m.originalName || m.name, label: `Episode ${episode}` })
+  pageWords = episodeWords(box, { id: m.id, episode, title: m.originalName || m.name, label: `Episode ${episode}`, folds: true })
 }
 
 function animeEpisodeCard(m, e, watched) {
