@@ -77,6 +77,8 @@ function send(res, status, body) {
   res.end(data)
 }
 
+// Whether a request came from Kotatsu's own page (a website can post to this address too, if it guesses the port).
+const ownPage = (req) => !req.fromPhone && (!req.headers.origin || req.headers.origin === `http://127.0.0.1:${port}`)
 async function readBody(req) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -1009,6 +1011,20 @@ function playingEpisode(id, episode) {
   const open = torrents.list().find((j) => probes.has(j.key) && !j.meta?.private && Number(j.meta?.anilistId) === id && Number(j.meta?.episode) === episode)
   return open ? torrents.get(open.key) : null
 }
+// The Japanese lines in a subtitle file beside a video on this PC.
+async function linesBeside(filePath) {
+  const beside = sidecarSubs({ done: true, filePath }).find((s) => s.language === 'jpn')
+  return beside ? player.readSubtitleFile(beside.file) : []
+}
+// Asked every 2 seconds while a page showing "Open Anki Card Miner" waits for it, and what its button does.
+route('GET', '/api/words/ready', async (req, res) => {
+  if (pcsync.enabled || !words.on()) return send(res, 200, { off: true })
+  send(res, 200, { open: await miner.isOpen() })
+})
+route('POST', '/api/words/open-miner', async (req, res) => {
+  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
+  send(res, 200, await miner.openProgram())
+})
 route('GET', /^\/api\/words\/(\d+)\/(\d+)$/, async (req, res, q, [id, episode]) => {
   const count = pcsync.enabled ? null : words.last(id, episode)
   const open = settings.wordsOpen || {}
@@ -1022,16 +1038,21 @@ route('GET', /^\/api\/words\/(\d+)\/(\d+)\/fresh$/, async (req, res, q, [id, epi
     const cues = await jimaku.cuesFor(Number(id), Number(episode))
     if (cues.length) return cues
     const playing = playingEpisode(Number(id), Number(episode))
-    return playing?.cues?.whole ? playing.cues.ja : [] // Japanese only inside the video itself
+    if (playing?.cues?.whole && playing.cues.ja.length) return playing.cues.ja // Japanese only inside the video itself
+    const filePath = anime.onDisk()[id]?.[episode]
+    const beside = filePath ? await linesBeside(filePath).catch(() => []) : []
+    if (!beside.length && jimaku.didntAnswer(Number(id), Number(episode))) throw Object.assign(new Error("Jimaku didn't answer"), { why: 'site' })
+    return beside
   }
-  const laterTexts = async () => Promise.all(Object.entries(anime.onDisk()[id] || {}).filter(([n]) => Number(n) > Number(episode)).map(async ([, filePath]) => {
-    const beside = sidecarSubs({ done: true, filePath }).find((s) => s.language === 'jpn')
-    return beside ? (await player.readSubtitleFile(beside.file)).map((c) => c.text).join('\n') : ''
-  }))
+  const laterTexts = async () => Promise.all(Object.entries(anime.onDisk()[id] || {}).filter(([n]) => Number(n) > Number(episode)).map(async ([, filePath]) => (await linesBeside(filePath)).map((c) => c.text).join('\n')))
   const left = new AbortController()
   res.on('close', () => left.abort())
-  const reply = await words.fresh(id, episode, { linesFor, laterTexts, signal: left.signal })
-  if (!left.signal.aborted) send(res, 200, reply)
+  const reply = await words.fresh(id, episode, { linesFor, laterTexts, signal: left.signal }).catch(async (error) => {
+    if (!error.why) throw error
+    const ready = Boolean(words.last(id, episode)) && await miner.isOpen()
+    return { count: words.last(id, episode), add: ready, mark: ready, unavailable: error.why }
+  })
+  if (!left.signal.aborted) send(res, 200, reply?.unavailable === 'closed' ? { ...reply, canOpen: Boolean(miner.program.find()) } : reply)
 })
 route('POST', '/api/words/known', async (req, res) => {
   const b = await readBody(req)
@@ -2054,6 +2075,7 @@ route('GET', '/api/trakt', async (req, res) => send(res, 200, trakt.status()))
 
 route('POST', '/api/settings', async (req, res) => {
   const b = await readBody(req)
+  const before = structuredClone(settings)
   for (const kind of ['anime', 'movies', 'manga']) {
     if (typeof b.folders?.[kind] === 'string' && b.folders[kind].trim()) settings.folders[kind] = b.folders[kind].trim()
   }
@@ -2097,7 +2119,6 @@ route('POST', '/api/settings', async (req, res) => {
   }
   if (!req.fromPhone && typeof b.japaneseWords === 'boolean') {
     settings.japaneseWords = b.japaneseWords
-    note(`words: switched ${b.japaneseWords ? 'on' : 'off'}`)
   }
   if (!req.fromPhone && b.wordsOpen && typeof b.wordsOpen === 'object') {
     settings.wordsOpen = { ...settings.wordsOpen }
@@ -2108,7 +2129,14 @@ route('POST', '/api/settings', async (req, res) => {
     settings.startWithWindows = b.startWithWindows
     if (b.startWithWindows) settings.background = true
   }
-  saveSettings()
+  try {
+    saveSettings()
+  } catch (error) {
+    // Not saved (the file is read-only, say): what was asked for goes back to how it was, as the page then shows.
+    for (const key of [...Object.keys(b), 'background', 'startWithWindows']) if (key in before) settings[key] = before[key]; else delete settings[key]
+    throw error
+  }
+  if (settings.japaneseWords !== before.japaneseWords) note(`words: switched ${settings.japaneseWords ? 'on' : 'off'}`)
   for (const fn of settingsWatchers) try { fn() } catch { /* the tray can wait */ }
   send(res, 200, safeSettings())
 })

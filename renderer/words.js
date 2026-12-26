@@ -13,13 +13,27 @@ export function setOpen(where, on) {
   open[where] = on
   api('/api/settings', { wordsOpen: { [where]: on } }).catch(() => {})
 }
+// Why there's no count, in the line where it would be: `unavailable` from the server (words.js), and three of this page's own.
+const WHY = {
+  counting: () => 'Counting…',
+  opening: () => 'Opening Anki Card Miner…',
+  reading: () => 'Waiting for the Japanese subtitles',
+  closed: () => 'Open Anki Card Miner to count your words',
+  anki: () => 'Open Anki to count your words',
+  old: () => 'Update Anki Card Miner to count your words',
+  empty: (name) => `No Japanese subtitles for ${name}`,
+  none: (name) => `No Japanese words in ${name}`,
+  site: () => "Jimaku didn't answer",
+  error: () => "Anki Card Miner couldn't count the words",
+}
 let pointer = null // where it was last seen
 window.addEventListener('mousemove', (e) => { pointer = { x: e.clientX, y: e.clientY } }, true)
 
-// Draws into `box`, which stays hidden until there's a count. onChange(there) is told when that changes.
+// Draws into `box`: the count, or the line saying why there isn't one. Hidden while Japanese words is off. onChange(there)
+// is told when that changes. coming(): whether Japanese subtitles are still being read from the video.
 // folds: the count is one slim line, and pressing it opens and closes the list under it.
 // Returns { refresh, has, stop }.
-export function episodeWords(box, { id, episode, title, label = '', folds = false, onChange = () => {} }) {
+export function episodeWords(box, { id, episode, title, label = '', folds = false, onChange = () => {}, coming = () => false }) {
   let count = null // { total, known }
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
@@ -29,6 +43,12 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
   let drawn = 0 // words on screen
   const left = new AbortController() // stops waiting for a count: each one waiting holds one of the page's six connections
   let stopped = false
+  let tells = false // Japanese words is on, so there's always a count or a reason
+  let why = null // a key of WHY
+  let canOpen = false // Anki Card Miner was found on this PC
+  let opening = 0 // when Open was pressed
+  let timer = null
+  let checking = false
   const key = `${id}:${episode}`
   const done = new Map() // word -> { what: 'Added' | 'Known', undo }
   const busy = new Set()
@@ -51,9 +71,16 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
   }
 
   function redraw() {
-    const there = Boolean(count?.total)
+    const counted = Boolean(count?.total)
+    const there = counted || (tells && Boolean(why))
     if (box.hidden === there) { box.hidden = !there; onChange(there) }
     if (!there) { box.innerHTML = ''; return }
+    if (!counted) {
+      const say = WHY[why === 'closed' && opening ? 'opening' : why] || WHY.error
+      box.innerHTML = `<div class="words-head words-why" role="status"><b>${esc(say(`episode ${episode}`))}</b>${why === 'closed' && canOpen && !opening ? '<button class="btn small" data-w="open">Open</button>' : ''}${label ? `<span>${esc(label)}</span>` : ''}</div>`
+      drawn = 0
+      return
+    }
     if (!box.querySelector('.words-list')) box.innerHTML = '<div class="words-list"></div>'
     columns = across()
     // Whole rows, and never fewer words than there were: none leaves the screen on Undo or in a narrower window.
@@ -79,6 +106,10 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
     if (stopped) return
     count = reply.count && { total: reply.count.total, known: reply.count.known }
     can = { add: reply.add, mark: reply.mark }
+    why = reply.unavailable || (reply.count && !reply.count.total ? 'none' : null)
+    if ((why === 'empty' || why === 'site') && coming()) why = 'reading'
+    canOpen = Boolean(reply.canOpen)
+    if (why !== 'closed') opening = 0
     const words = reply.count?.words || []
     // The rows on screen stay exactly where they are: + makes a card, so a new count must never put another word under
     // the pointer. One the new count doesn't have is known by now (its card was made elsewhere, say). The rest follow,
@@ -89,6 +120,43 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
     const kept = new Set(onScreen.map((w) => w.word))
     list = [...onScreen, ...words.filter((w) => !kept.has(w.word))]
     draw()
+    again()
+  }
+
+  // Anki Card Miner or Anki closed: looked for again by itself, so the count comes once it's open. Only while this is
+  // really on screen: not in a minimised window, a closed panel, or on the page behind the player.
+  const showing = () => !document.hidden && box.getClientRects().length > 0 && (Boolean(box.closest('.player')) || !document.querySelector('.player:not(.mini)'))
+  function again() {
+    clearTimeout(timer)
+    if (!stopped && !off && (why === 'closed' || why === 'anki')) timer = setTimeout(check, why === 'anki' ? 5000 : 2000)
+  }
+  async function check() {
+    if (stopped || off || checking || (why !== 'closed' && why !== 'anki')) return
+    if (!showing()) return again()
+    checking = true
+    try {
+      if (why === 'closed') {
+        const reply = await api('/api/words/ready', undefined, { until: left.signal }).catch(() => ({}))
+        if (stopped) return
+        if (reply.off) { off = true; tells = false; return draw() }
+        if (!reply.open) {
+          if (opening && Date.now() - opening > 60000) { opening = 0; draw() } // it never came up: the button again
+          return again()
+        }
+        opening = 0
+      }
+      await refresh()
+    } finally { checking = false }
+  }
+  window.addEventListener('visibilitychange', check, { signal: left.signal })
+  async function openMiner() {
+    opening = Date.now()
+    draw()
+    const reply = await api('/api/words/open-miner', {}).catch((error) => ({ error: error.message }))
+    if (!reply.error) return
+    toast(reply.error, 'bad')
+    opening = 0
+    if (!stopped) draw()
   }
 
   // The box turning up a few seconds after the page, or growing by a row, pushes everything under it down. If that's where
@@ -131,7 +199,8 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
   box.onclick = (e) => {
     const b = e.target.closest('[data-w]')
     if (!b) return
-    if (b.dataset.w === 'fold') {
+    if (b.dataset.w === 'open') openMiner()
+    else if (b.dataset.w === 'fold') {
       // Only shown or hidden, not drawn again: the line pressed stays put, and keeps the keyboard.
       setOpen('page', !isOpen('page'))
       box.classList.toggle('folded', !isOpen('page'))
@@ -143,9 +212,13 @@ export function episodeWords(box, { id, episode, title, label = '', folds = fals
 
   const from = `/api/words/${id}/${episode}`
   let off = false // switched off in Settings: nothing more is asked
-  const refresh = () => off || api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => {})
-  api(from).then((reply) => { off = Boolean(reply.off); Object.assign(open, { ...reply.open, ...open }); if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
+  function refresh() {
+    if (off) return
+    if (!count?.total && why !== 'anki') { why = 'counting'; draw() }
+    return api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => { if (!stopped) { why = 'error'; draw() } })
+  }
+  api(from).then((reply) => { off = Boolean(reply.off); tells = reply.off === false; Object.assign(open, { ...reply.open, ...open }); if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
   const mine = { key, settled }
   lists.add(mine)
-  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; left.abort(); lists.delete(mine) } }
+  return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; clearTimeout(timer); left.abort(); lists.delete(mine) } }
 }

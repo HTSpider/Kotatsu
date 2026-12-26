@@ -1178,6 +1178,11 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 /* Folded, the list keeps its width, so it opens with the right number of columns. */
 #episode-words.folded .words-list { position: absolute; left: 18px; right: 18px; height: 0; overflow: hidden; visibility: hidden; }
 #episode-words.folded .more-btn { display: none; }
+/* Why there's no count: the same line, quieter, and exactly as tall, so nothing moves when the count takes its place. */
+.words-why { flex-wrap: wrap; align-items: center; }
+.words-why b { font-weight: 600; color: var(--muted); }
+#episode-words .words-why { flex-wrap: nowrap; }
+#episode-words .words-why .btn { margin: -8px auto -8px 0; }
 /* Up to three columns, in step with the Episodes grid: its 340 px cards and 16 px gap, less this box's sides, are 302 and 54. */
 .words-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
 .word-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.05); }

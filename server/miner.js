@@ -3,7 +3,8 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { app } from 'electron'
+import { execFile } from 'node:child_process'
+import { app, shell } from 'electron'
 import * as player from './player.js'
 
 // (KOTATSU_MINER points test runs somewhere else, so they never save into the real one.)
@@ -53,6 +54,38 @@ export function isOpen() {
     socket.once('connect', () => { clearTimeout(timer); socket.end(); resolve(true) })
     socket.on('error', () => { clearTimeout(timer); resolve(false) })
   })
+}
+
+// ----- Opening it -----
+
+// Its shortcut in the Start menu (its set-up makes one), if what that points at is still there. No path is kept in Kotatsu.
+export function findLink(folders = [app.getPath('appData'), process.env.ProgramData], targetOf = (link) => shell.readShortcutLink(link).target) {
+  for (const folder of folders.filter(Boolean)) {
+    const link = path.join(folder, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Anki Card Miner.lnk')
+    try { if (fs.existsSync(link) && fs.existsSync(targetOf(link))) return link } catch { /* not one that can be read */ }
+  }
+  return null
+}
+// Tests put their own in place of these two, and with a made-up miner (KOTATSU_MINER) the real one is never found.
+export const program = {
+  find: () => (process.env.KOTATSU_MINER ? null : findLink()),
+  // Minimised, and without taking the keyboard (the 7) from a video that's playing.
+  start: (link) => new Promise((resolve, reject) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "(New-Object -ComObject Shell.Application).ShellExecute($env:KOTATSU_OPEN, '', '', 'open', 7)"],
+      { env: { ...process.env, KOTATSU_OPEN: link }, windowsHide: true, timeout: 20000 }, (error) => (error ? reject(error) : resolve()))
+  }),
+}
+let startedAt = 0
+// Starts it if it's closed, once, however often it's asked. Only ever the one found above: nothing can be passed in.
+export async function openProgram() {
+  if (await isOpen()) return { open: true }
+  const link = program.find()
+  if (!link) return { error: "Anki Card Miner wasn't found on this PC." }
+  if (Date.now() - startedAt > 30000) {
+    startedAt = Date.now()
+    try { await program.start(link) } catch { startedAt = 0; return { error: "Anki Card Miner couldn't be opened." } }
+  }
+  return { open: false }
 }
 
 let port = 0

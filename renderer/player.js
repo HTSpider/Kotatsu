@@ -357,7 +357,8 @@ export async function openPlayer(args) {
   drawVolume()
   const timers = []
   // The episode's words (renderer/words.js), beside the picture: it gets smaller, and carries on playing. Counted once the
-  // video is going, so it never holds up the start. The buttons for it only show when there's a count.
+  // video is going, so it never holds up the start. The buttons for it only show when there's a count,
+  // or a reason there isn't one.
   // Only with Japanese audio, as on the anime's page: called again when the audio track changes.
   // The panel is closed until you press Words, and then as you last left it, for the next episode too.
   let words = null
@@ -377,6 +378,7 @@ export async function openPlayer(args) {
     if (words) return
     words = episodeWords($('.words-panel .words-box'), {
       id: info.anilistId, episode: info.episode, title: info.name,
+      coming: () => state.tracks.ja !== null && !state.complete.ja,
       onChange: (there) => {
         el.querySelectorAll('[data-p="words"]').forEach((b) => { b.hidden = !there })
         openWords(there && isOpen('player'))

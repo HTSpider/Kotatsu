@@ -62,6 +62,103 @@ test("the anime page's list starts folded, one press opens it without drawing it
   assert.doesNotMatch((await open(NOTHING, reply(0), 1, true)).box.innerHTML, /data-w="fold"/) // nothing new: nothing to open
 })
 
+// A page with the switch on, in a window that's showing (or not).
+let shown = null
+async function telling(fresh, more = {}) {
+  shown?.stop() // the one before is left, as a page is
+  let visible = true
+  globalThis.document = { get hidden() { return !visible }, querySelector: () => null }
+  const opened = await open({ ...NOTHING, off: false }, fresh)
+  shown = opened.list
+  Object.assign(opened.box, { getClientRects: () => [1], closest: () => null })
+  Object.assign(answers, { '/api/words/ready': async () => ({ open: false }), ...more })
+  return { ...opened, line: () => /<b>(.*?)<\/b>/.exec(opened.box.innerHTML)?.[1], times: (p) => asked.filter(([x]) => x === p).length, show: (yes) => { visible = yes; window.dispatchEvent(new Event('visibilitychange')) } }
+}
+
+test('with the switch on there is always a count or a reason, from the first moment', async () => {
+  let finish
+  const slow = await telling(new Promise((resolve) => { finish = resolve }))
+  assert.equal(slow.line(), 'Counting…')
+  assert.deepEqual(slow.there, [true])
+  finish(reply(3))
+  await settle()
+  assert.match(slow.box.innerHTML, /You know 97 of 100 words/)
+  assert.deepEqual(slow.there, [true])
+  for (const [unavailable, says] of [['empty', 'No Japanese subtitles for episode 1'], ['site', "Jimaku didn't answer"], ['old', 'Update Anki Card Miner to count your words'], ['error', "Anki Card Miner couldn't count the words"], ['something new', "Anki Card Miner couldn't count the words"]]) {
+    const page = await telling({ ...NOTHING, unavailable })
+    assert.equal(page.line(), says)
+    assert.doesNotMatch(page.box.innerHTML, /<button/)
+  }
+  assert.equal((await telling({ count: { total: 0, known: 0, words: [] }, add: true, mark: true })).line(), 'No Japanese words in episode 1')
+  assert.equal((await telling(Promise.reject(new Error('gone')))).line(), "Anki Card Miner couldn't count the words")
+})
+
+test('closed: the button only when it can be opened; it is looked for only while showing, and the count then comes by itself', async () => {
+  assert.doesNotMatch((await telling({ ...NOTHING, unavailable: 'closed' })).box.innerHTML, /<button/)
+  const page = await telling({ ...NOTHING, unavailable: 'closed', canOpen: true }, { '/api/words/open-miner': async () => ({ open: false }) })
+  assert.equal(page.line(), 'Open Anki Card Miner to count your words')
+  assert.match(page.box.innerHTML, /data-w="open">Open</)
+  page.show(false)
+  await settle()
+  assert.equal(page.times('/api/words/ready'), 0)
+  press(page.box, 'open')
+  await settle()
+  assert.equal(page.line(), 'Opening Anki Card Miner…')
+  page.show(true)
+  await settle()
+  assert.equal(page.times('/api/words/ready'), 1)
+  assert.equal(page.line(), 'Opening Anki Card Miner…')
+  answers['/api/words/ready'] = async () => ({ open: true })
+  answers['/api/words/1/1/fresh'] = async () => reply(3)
+  page.show(true)
+  await settle()
+  assert.match(page.box.innerHTML, /You know 97 of 100 words/)
+  page.show(true)
+  await settle()
+  assert.equal(page.times('/api/words/ready'), 2) // counted: no more looking
+})
+
+test('closed with a last count: the count shows, and + comes once it is open; left or switched off, nothing more is asked', async () => {
+  const closed = { ...reply(3, { add: false, mark: false }), unavailable: 'closed' }
+  const page = await telling(closed)
+  assert.match(page.box.innerHTML, /You know 97/)
+  answers['/api/words/ready'] = async () => ({ open: true })
+  answers['/api/words/1/1/fresh'] = async () => reply(3)
+  page.show(true)
+  await settle()
+  assert.match(page.box.innerHTML, /data-w="add"/)
+  const left = await telling({ ...NOTHING, unavailable: 'closed' })
+  left.list.stop()
+  left.show(true)
+  await settle()
+  assert.equal(left.times('/api/words/ready'), 0)
+  const off = await telling({ ...NOTHING, unavailable: 'closed' }, { '/api/words/ready': async () => ({ off: true }) })
+  off.show(true)
+  await settle()
+  off.show(true)
+  await settle()
+  assert.deepEqual([off.box.hidden, off.times('/api/words/ready')], [true, 1])
+})
+
+test('Anki closed: said, asked again without the line changing, and Open refused is said', async () => {
+  const page = await telling({ ...NOTHING, unavailable: 'anki' })
+  assert.equal(page.line(), 'Open Anki to count your words')
+  let finish
+  answers['/api/words/1/1/fresh'] = () => new Promise((resolve) => { finish = resolve })
+  page.show(true)
+  await settle()
+  assert.equal(page.line(), 'Open Anki to count your words')
+  finish(reply(3))
+  await settle()
+  assert.match(page.box.innerHTML, /You know 97/)
+  const refused = await telling({ ...NOTHING, unavailable: 'closed', canOpen: true }, { '/api/words/open-miner': async () => ({ error: "Anki Card Miner couldn't be opened." }) })
+  press(refused.box, 'open')
+  await settle()
+  assert.deepEqual(toasts, ["Anki Card Miner couldn't be opened."])
+  assert.match(refused.box.innerHTML, /data-w="open"/)
+  refused.list.stop()
+})
+
 test('the count, five words, and five more', async () => {
   const { box, there } = await open(NOTHING, reply(12))
   assert.equal(box.hidden, false)

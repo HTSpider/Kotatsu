@@ -75,7 +75,10 @@ const counting = new Map() // episode -> the count under way
 // they're put right in what it answers.
 const changes = []
 
-// A new count: { count, add, mark }. `add` and `mark` say whether + and the tick can work right now.
+// A new count: { count, add, mark, unavailable }. `add` and `mark` say whether + and the tick can work right now.
+// `unavailable`: why nothing new could be counted, beside the last count if there is one. 'closed' and 'old' are Anki Card
+// Miner, 'anki' is Anki itself, 'empty' is no Japanese to count, 'error' anything else. linesFor can add its own by throwing
+// an error with a `why` (see /fresh in server.js). renderer/words.js has the words for each.
 // linesFor() gives the episode's Japanese lines; laterTexts() the Japanese of later episodes that's on this PC.
 // signal: aborted once whoever asked has left the page. A count nobody waits for any more is never asked for.
 export async function fresh(id, episode, { linesFor, laterTexts = async () => [], signal = null }) {
@@ -113,21 +116,26 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
   if (!on()) return NOTHING
   if (!lines.length) {
     const open = Boolean(read(key)) && await miner.isOpen()
-    return { count: read(key), add: open, mark: open }
+    return { count: read(key), add: open, mark: open, unavailable: 'empty' }
   }
   let from = 0
   let began = 0
-  const reply = await inTurn(() => {
+  const reply = await inTurn(async () => {
     if (!wanted()) return null
+    // Closed is known in a moment this way; Windows takes 2 seconds to refuse a request.
+    if (on() && !await miner.isOpen()) return { error: "Anki Card Miner isn't open.", closed: true }
     from = changes.length
     began = Date.now()
     return ask('/words', { lines }, 60000)
   })
   if (!on()) return NOTHING // switched off meanwhile
   if (!reply) return null
-  if (reply.old) return NOTHING
+  if (reply.old) return { ...NOTHING, unavailable: 'old' }
   // Closed: the last count without + or the tick. Open but not able to count (Anki isn't ready, say): no +.
-  if (reply.error || !Array.isArray(reply.words)) return { count: read(key), add: false, mark: !reply.closed }
+  if (reply.error || !Array.isArray(reply.words)) {
+    const closed = Boolean(reply.closed) && !await miner.isOpen() // open, but with an answer that can't be read: not closed
+    return { count: read(key), add: false, mark: !closed, unavailable: closed ? 'closed' : /reach Anki/.test(reply.error) ? 'anki' : 'error' }
+  }
   const again = comingBack(id, episode, await laterTexts().catch(() => []))
   // Most used first, as Anki Card Miner sends them, with the ones that come back in later episodes in front.
   const count = { total: reply.total, known: reply.known, words: [...reply.words.filter(again), ...reply.words.filter((w) => !again(w))] }
