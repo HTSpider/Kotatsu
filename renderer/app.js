@@ -1312,7 +1312,9 @@ const pages = {
         <div class="setting"><div class="label"><b>Cache</b><span id="cache-size">Working it out…</span></div>
           <button class="btn small" data-action="clear-cache">Clear cache</button></div></section>
       ${app ? '' : `<section class="section"><div class="section-head"><h2>Anki Card Miner</h2></div>
-        <div class="setting"><div class="label"><b><span class="dot ${miner.connected ? 'on' : ''}"></span>${miner.connected ? 'Connected' : 'Not open'}</b></div></div></section>`}
+        <div class="setting"><div class="label"><b><span class="dot ${miner.connected ? 'on' : ''}"></span>${miner.connected ? 'Connected' : 'Not open'}</b></div></div>
+        ${isPhone ? '' : `<div class="setting"><div class="label"><b>Japanese words</b></div>
+          <button class="switch" role="switch" aria-label="Japanese words" aria-checked="${s.japaneseWords}" data-action="japanese-words"></button></div>`}</section>`}
       ${isPhone ? '' : `<section class="section" id="running-section">${runningSection(s)}</section>`}
       ${isPhone ? '' : `<section class="section" id="screen-section">${screenSection(s)}</section>`}
       ${phone && !isPhone ? `<section class="section" id="phone-section">${phoneSection(phone)}</section>` : ''}
@@ -2257,6 +2259,11 @@ document.addEventListener('click', async (event) => {
       searchCache.clear()
       current.manga = null
       toast(on ? 'Titles are in English now' : 'Titles are in their own language again', 'good')
+    } else if (a.action === 'japanese-words') {
+      const on = el.getAttribute('aria-checked') !== 'true'
+      await api('/api/settings', { japaneseWords: on })
+      el.setAttribute('aria-checked', String(on))
+      window.dispatchEvent(new Event('kotatsu-words')) // a video playing on in the mini player (player.js)
     } else if (a.action === 'seeding') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { keepSeeding: on })

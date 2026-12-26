@@ -11,7 +11,7 @@ mock.module(new URL('../renderer/app.js', import.meta.url).href, { namedExports:
   toast: (text) => toasts.push(text),
 } })
 globalThis.window = new EventTarget()
-const { episodeWords } = await import('../renderer/words.js')
+const { episodeWords, isOpen, setOpen } = await import('../renderer/words.js')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 const words = (n) => Array.from({ length: n }, (_, i) => ({ word: `語${i + 1}`, reading: `ご${i + 1}`, meaning: 'word' }))
@@ -23,16 +23,44 @@ const order = (box) => [...box.innerHTML.matchAll(/<b>(語\d+)<\/b>/g)].map((m) 
 // How many columns the stylesheet would make: the made-up window's, or one in the player.
 globalThis.getComputedStyle = (list) => ({ gridTemplateColumns: Array(list.columns).fill('302px').join(' ') })
 const resize = (box, columns) => { box.columns = columns; window.dispatchEvent(new Event('resize')) }
-async function open(first, fresh, columns = 1) {
-  answers = { '/api/words/1/1': async () => first, '/api/words/1/1/fresh': async () => fresh }
+async function open(first, fresh, columns = 1, folds = false) {
+  answers = { '/api/settings': async () => ({}), '/api/words/1/1': async () => first, '/api/words/1/1/fresh': async () => fresh }
   asked.length = 0
   toasts.length = 0
-  const box = { hidden: true, innerHTML: '', columns, querySelector: () => (box.innerHTML.includes('words-list') ? { clientWidth: 1000, columns: box.columns } : null) }
+  const classes = new Set()
+  const box = { hidden: true, innerHTML: '', columns, classes, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) }, querySelector: () => (box.innerHTML.includes('words-list') ? { clientWidth: 1000, columns: box.columns } : null) }
   const there = []
-  const list = episodeWords(box, { id: 1, episode: 1, title: 'Show', onChange: (yes) => there.push(yes) })
+  const list = episodeWords(box, { id: 1, episode: 1, title: 'Show', folds, onChange: (yes) => there.push(yes) })
   await settle()
   return { box, there, list }
 }
+
+test('switched off in Settings: nothing shows, and no new count is asked for, now or later', async () => {
+  const { box, list, there } = await open({ ...NOTHING, off: true }, reply(3))
+  list.refresh()
+  await settle()
+  assert.deepEqual([box.hidden, there, asked.map(([p]) => p)], [true, [], ['/api/words/1/1']])
+})
+
+test("the anime page's list starts folded, one press opens it without drawing it again, and it is remembered", async () => {
+  const fold = (box) => { const line = { dataset: { w: 'fold' }, setAttribute: (k, v) => { line[k] = v } }; box.onclick({ target: { closest: () => line } }); return line['aria-expanded'] }
+  const first = await open(NOTHING, reply(12), 1, true)
+  assert.ok(first.box.classes.has('folded'))
+  assert.match(first.box.innerHTML, /<button class="words-head" data-w="fold" aria-expanded="false"><b>You know 88 of 100 words/)
+  const drawn = first.box.innerHTML
+  assert.equal(fold(first.box), 'true')
+  assert.equal(first.box.classes.has('folded'), false)
+  assert.equal(first.box.innerHTML, drawn)
+  assert.deepEqual(asked.at(-1), ['/api/settings', { wordsOpen: { page: true } }])
+  const next = await open({ ...NOTHING, open: { page: false, player: true } }, reply(12), 1, true) // an answer from before the press
+  assert.equal(next.box.classes.has('folded'), false)
+  assert.equal(isOpen('player'), true) // from the settings file, as after a restart
+  setOpen('player', false)
+  assert.equal(isOpen('player'), false)
+  assert.equal(fold(next.box), 'false')
+  assert.ok((await open(NOTHING, reply(12), 1, true)).box.classes.has('folded'))
+  assert.doesNotMatch((await open(NOTHING, reply(0), 1, true)).box.innerHTML, /data-w="fold"/) // nothing new: nothing to open
+})
 
 test('the count, five words, and five more', async () => {
   const { box, there } = await open(NOTHING, reply(12))

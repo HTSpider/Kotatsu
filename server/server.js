@@ -1000,7 +1000,9 @@ route('POST', /^\/api\/player-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
 })
 
 // The words of an anime episode: how many you know and the new ones (words.js). The last count comes first, at once;
-// /fresh counts again behind it. The phone app has no Anki Card Miner, so it's told there's nothing.
+// /fresh counts again behind it. The phone app has no Anki Card Miner, so it's told there's nothing. Switched off in
+// Settings (words.on), words.js refuses them all; `off` saves the page asking for a new count, and `open`
+// says which lists were last left open.
 const NO_WORDS = { count: null, add: false, mark: false }
 // The episode if it's open in the player now.
 function playingEpisode(id, episode) {
@@ -1009,9 +1011,10 @@ function playingEpisode(id, episode) {
 }
 route('GET', /^\/api\/words\/(\d+)\/(\d+)$/, async (req, res, q, [id, episode]) => {
   const count = pcsync.enabled ? null : words.last(id, episode)
-  if (!count) return send(res, 200, NO_WORDS)
-  const open = await miner.isOpen()
-  send(res, 200, { count, add: open, mark: open })
+  const open = settings.wordsOpen || {}
+  if (!count) return send(res, 200, { ...NO_WORDS, open, off: pcsync.enabled || !words.on() })
+  const ready = await miner.isOpen()
+  send(res, 200, { count, add: ready, mark: ready, open })
 })
 route('GET', /^\/api\/words\/(\d+)\/(\d+)\/fresh$/, async (req, res, q, [id, episode]) => {
   if (pcsync.enabled) return send(res, 200, NO_WORDS)
@@ -2017,7 +2020,7 @@ if (settings.omdbKey && omdbKeyOf(settings.omdbKey) !== settings.omdbKey) {
 const settingsWatchers = []
 export const watchSettings = (fn) => settingsWatchers.push(fn)
 
-const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), switchMainScreen: settings.switchMainScreen !== false, folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), subdlKey: Boolean(settings.subdlKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
+const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), switchMainScreen: settings.switchMainScreen !== false, folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), japaneseWords: words.on(), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), subdlKey: Boolean(settings.subdlKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
   discord: { on: Boolean(settings.discord?.on), appId: settings.discord?.appId || '' } })
 route('GET', '/api/settings', async (req, res) => send(res, 200, safeSettings()))
 // Updates (installed copies): where it stands; look now, get the one that's out, put it in now, or automatic on/off.
@@ -2091,6 +2094,14 @@ route('POST', '/api/settings', async (req, res) => {
   if (!req.fromPhone && typeof b.background === 'boolean') {
     settings.background = b.background
     if (!b.background) settings.startWithWindows = false // starting hidden needs the tray to open it from
+  }
+  if (!req.fromPhone && typeof b.japaneseWords === 'boolean') {
+    settings.japaneseWords = b.japaneseWords
+    note(`words: switched ${b.japaneseWords ? 'on' : 'off'}`)
+  }
+  if (!req.fromPhone && b.wordsOpen && typeof b.wordsOpen === 'object') {
+    settings.wordsOpen = { ...settings.wordsOpen }
+    for (const where of ['page', 'player']) if (typeof b.wordsOpen[where] === 'boolean') settings.wordsOpen[where] = b.wordsOpen[where]
   }
   if (!req.fromPhone && typeof b.switchMainScreen === 'boolean') settings.switchMainScreen = b.switchMainScreen
   if (!req.fromPhone && typeof b.startWithWindows === 'boolean') {

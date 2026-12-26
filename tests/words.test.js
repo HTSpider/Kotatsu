@@ -30,6 +30,7 @@ const { port } = server.address()
 process.env.KOTATSU_MINER = `http://127.0.0.1:${port}`
 const words = await import('../server/words.js')
 const player = await import('../server/player.js')
+const { settings } = await import('../server/store.js')
 after(() => (server.listening ? shut() : null))
 
 const LINES = [{ text: '（夢子）\n約束を忘れないで', start: 1, end: 2.5 }]
@@ -39,6 +40,59 @@ const linesFor = async () => LINES
 const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const made = () => { try { return JSON.parse(fs.readFileSync(path.join(scratch, 'words-made.json'), 'utf8')) } catch { return { added: 0, marked: 0 } } }
 beforeEach(() => { asked.length = 0; answers = {} })
+
+// ----- Settings › Japanese words -----
+
+test('off until switched on: a fresh install refuses everything, and the miner is never asked, not even whether it is open', async () => {
+  let touched = 0
+  const touch = () => { touched++ }
+  server.on('connection', touch)
+  answers = Object.fromEntries(['/words', '/word-known', '/word-card', '/word-card-undo'].map((p) => [p, () => counted('約束')]))
+  fs.writeFileSync(path.join(scratch, 'words', '50-1.json'), JSON.stringify(counted('約束'))) // a count from before
+  const refused = async () => {
+    let lines = 0
+    assert.equal(words.on(), false)
+    assert.equal(words.last(50, 1), null)
+    assert.deepEqual(await words.fresh(50, 1, { linesFor: async () => { lines++; return LINES } }), { count: null, add: false, mark: false })
+    assert.equal(lines, 0) // no subtitles fetched either
+    for (const reply of [await words.mark(50, 1, '約束', true), await words.add(50, 1, '約束', '', null)]) assert.match(reply.error, /off in Settings/)
+    assert.ok((await words.undoAdd(50, 1, '約束')).error)
+  }
+  assert.equal('japaneseWords' in settings, false)
+  await refused()
+  for (const value of [false, null, 'true', 1]) { settings.japaneseWords = value; await refused() }
+  assert.deepEqual([asked, touched], [[], 0])
+  settings.japaneseWords = true // at once, and on for the rest of these tests
+  assert.equal(words.last(50, 1).total, 11)
+  assert.equal((await words.fresh(50, 1, { linesFor })).count.total, 11)
+  assert.equal(asked.length, 1)
+  server.off('connection', touch)
+})
+
+test('switched off while a count, a tick and a + are under way: nothing more is asked, and nothing is left hanging', async () => {
+  answers['/words'] = () => counted('一つ', '二つ')
+  await words.fresh(51, 1, { linesFor })
+  await words.fresh(51, 2, { linesFor })
+  asked.length = 0
+  answers['/words'] = async () => { await later(150); return counted('一つ') }
+  answers['/word-known'] = async (b) => { await later(150); return { ...b, changed: true } }
+  answers['/word-card'] = (b) => ({ note: 1, word: b.word, deck: 'Made up' })
+  const slow = { key: 'slow', input: 'none', info: later(150).then(() => { throw new Error('gone') }), have: async () => [true], cues: { ja: [{ start: 1, end: 2, text: '二つです' }], en: [] } }
+  const first = words.fresh(51, 1, { linesFor })
+  const waiting = words.fresh(51, 2, { linesFor })
+  const tick = words.mark(51, 1, '一つ', true)
+  const plus = words.add(51, 1, '二つ', '', slow) // still cutting its picture
+  await later(50)
+  settings.japaneseWords = false
+  const NOTHING = { count: null, add: false, mark: false }
+  assert.deepEqual([await first, await waiting], [NOTHING, NOTHING])
+  assert.equal((await tick).changed, true) // Anki Card Miner already had it, so it's kept
+  assert.match((await plus).error, /off in Settings/)
+  assert.deepEqual(asked.map(([p]) => p).sort(), ['/word-known', '/words'])
+  settings.japaneseWords = true
+  assert.deepEqual(words.last(51, 1).words.map((w) => w.word), ['二つ']) // the word that got no card is still there
+  assert.equal((await words.fresh(51, 2, { linesFor })).count.total, 11)
+})
 
 // ----- Counting -----
 
