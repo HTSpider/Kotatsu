@@ -1044,9 +1044,17 @@ route('GET', /^\/api\/words\/(\d+)\/(\d+)\/fresh$/, async (req, res, q, [id, epi
     if (!beside.length && jimaku.didntAnswer(Number(id), Number(episode))) throw Object.assign(new Error("Jimaku didn't answer"), { why: 'site' })
     return beside
   }
-  const laterTexts = async () => Promise.all(Object.entries(anime.onDisk()[id] || {}).filter(([n]) => Number(n) > Number(episode)).map(async ([, filePath]) => (await linesBeside(filePath)).map((c) => c.text).join('\n')))
+  // One at a time, so they never slow the count or a video.
+  const laterTexts = async () => {
+    const texts = []
+    for (const [n, filePath] of Object.entries(anime.onDisk()[id] || {})) {
+      if (left.signal.aborted || !words.on()) break
+      if (Number(n) > Number(episode)) texts.push((await linesBeside(filePath)).map((c) => c.text).join('\n'))
+    }
+    return texts
+  }
   const left = new AbortController()
-  res.on('close', () => left.abort())
+  res.on('close', () => { if (!res.writableFinished) left.abort() }) // left before the answer, not just after it
   const reply = await words.fresh(id, episode, { linesFor, laterTexts, signal: left.signal }).catch(async (error) => {
     if (!error.why) throw error
     const ready = Boolean(words.last(id, episode)) && await miner.isOpen()

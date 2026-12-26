@@ -110,9 +110,14 @@ function inTurn(job) {
   return mine
 }
 
+const since = (at) => `${((Date.now() - at) / 1000).toFixed(1)}s`
+
 async function countNow(id, episode, linesFor, laterTexts, wanted) {
   const key = keyOf(id, episode)
+  const start = Date.now()
   const lines = await linesFor()
+  const subtitles = since(start)
+  const queued = Date.now()
   if (!on()) return NOTHING
   if (!lines.length) {
     const open = Boolean(read(key)) && await miner.isOpen()
@@ -120,12 +125,17 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
   }
   let from = 0
   let began = 0
+  let waited = ''
+  let later = null // { texts }, once they've been read
   const reply = await inTurn(async () => {
     if (!wanted()) return null
     // Closed is known in a moment this way; Windows takes 2 seconds to refuse a request.
     if (on() && !await miner.isOpen()) return { error: "Anki Card Miner isn't open.", closed: true }
     from = changes.length
+    waited = since(queued)
     began = Date.now()
+    // Read alongside the count, never waited for: a show with many episodes here can take longer than the count itself.
+    later = { reading: laterTexts().catch(() => []).then((texts) => { later.texts = texts; later.took = since(began) }) }
     return ask('/words', { lines }, 60000)
   })
   if (!on()) return NOTHING // switched off meanwhile
@@ -136,16 +146,25 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
     const closed = Boolean(reply.closed) && !await miner.isOpen() // open, but with an answer that can't be read: not closed
     return { count: read(key), add: false, mark: !closed, unavailable: closed ? 'closed' : /reach Anki/.test(reply.error) ? 'anki' : 'error' }
   }
-  const again = comingBack(id, episode, await laterTexts().catch(() => []))
+  const took = since(began)
   // Most used first, as Anki Card Miner sends them, with the ones that come back in later episodes in front.
-  const count = { total: reply.total, known: reply.known, words: [...reply.words.filter(again), ...reply.words.filter((w) => !again(w))] }
+  const inOrder = (list) => { const again = comingBack(id, episode, later.texts || []); return [...list.filter(again), ...list.filter((w) => !again(w))] }
+  const count = { total: reply.total, known: reply.known, words: inOrder(reply.words) }
   for (const change of changes.slice(from)) {
     if (change.key !== key) continue
     if (change.known) take(count, change.word)
     else if (change.back) putBack(count, change.back)
   }
   keep(key, count)
-  note(`words: an episode's ${reply.total} counted in ${((Date.now() - began) / 1000).toFixed(1)}s`)
+  note(`words: an episode's ${reply.total} counted in ${since(start)} (subtitles ${subtitles}, waiting ${waited}, Anki Card Miner ${took}, later episodes ${later.took || 'still being read'})`)
+  // Too late for this answer: the kept count is put in their order, for the next time the list is opened.
+  if (!later.texts) {
+    later.reading.then(() => {
+      const kept = on() && read(key)
+      if (kept) keep(key, { ...kept, words: inOrder(kept.words) })
+      note(`words: later episodes took ${later.took}`)
+    })
+  }
   return { count, add: true, mark: true }
 }
 
