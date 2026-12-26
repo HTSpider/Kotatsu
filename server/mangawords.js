@@ -1,0 +1,238 @@
+// The words of a Japanese manga chapter. Anki Card Miner reads the speech on each page, one page at a time and only when
+// asked for; from there it is counted, listed, ticked and added like an episode's (words.js). What it read is kept
+// beside the count, so counting again only takes the count, and a word's bubble can be cut for its card.
+import * as words from './words.js'
+import * as miner from './miner.js'
+import * as player from './player.js'
+import { chapterPages, howMany, pagePicture } from './chapterpages.js'
+import { watchScreen } from './fullscreen.js'
+import { textOf, keepText, bubblesOf, missedIn } from './mangatext.js'
+import { note } from './log.js'
+
+const { on } = words // Settings › Japanese words, the same check as an episode's
+const NOTHING = { count: null, add: false, mark: false }
+
+const reading = new Map() // chapter -> { page, of, waiting } while it's being read
+const nameOf = (id, chapter) => `${Number(id)}-${Number(chapter)}`
+// How far reading a chapter has got: { page, of, waiting }, or null when it isn't being read. waiting: something is full screen.
+export const progress = (id, chapter) => reading.get(nameOf(id, chapter)) || null
+
+// Why reading stopped: 'left', 'off', or why it can't be done now: 'closed', 'old', 'loading' (still getting
+// ready), 'reader' and 'windows' (what it reads with isn't on this PC), 'missed' (too many pages), 'pages', 'screen' or 'error'.
+const stop = (why) => Object.assign(new Error(why), { why })
+const orStop = (why) => () => { throw stop(why) }
+
+// One page at a time, whichever chapters are asked for.
+let turn = Promise.resolve()
+function inTurn(job) {
+  const mine = turn.then(job)
+  turn = mine.catch(() => {})
+  return mine
+}
+
+// "…", "！？" and drawn-out sounds hide words from the count. The long mark of a word such as コーヒー stays.
+// So does one inside any word (らーめん, すごーい): Anki Card Miner tries those with and without it.
+export const plain = (text) => text.replace(/[…‥．！？!?〜～]+/g, ' ')
+  .replace(/ー+(?=[ぁ-ゖァ-ヺ一-鿿々])/g, 'ー')
+  .replace(/ー{2,}|(?<![ァ-ヺー])ー(?![ぁ-ゖァ-ヺ一-鿿々])/g, ' ').trim()
+
+const isBox = (box) => Array.isArray(box) && box.length === 4 && box.every((n) => typeof n === 'number' && n >= 0 && n <= 1) && box[0] < box[2] && box[1] < box[3]
+const clean = (bubbles) => bubbles.filter((b) => typeof b?.text === 'string' && b.text.trim() && isBox(b.box))
+  .map((b) => ({ box: b.box, text: b.text.replace(/\s*\n\s*/g, '').trim() }))
+
+// A page that can't be read is left out, and the count says so. More than one in ten, and it wouldn't be a fair count.
+const tooMany = (text) => missedIn(text) > Math.max(1, Math.floor(text.of / 10))
+// What Anki Card Miner says is wrong (its `code`): with that page only, or with reading any page.
+const THIS_PAGE = new Set(['big', 'picture', 'slow'])
+const ANY_PAGE = new Set(['reader', 'windows'])
+
+// A chapter that has been read to its end, as lines for the count, or null. `start` is the bubble's number, and comes
+// back with each word.
+export function lines(id, chapter) {
+  const text = textOf(id, chapter)
+  if (!text || text.pages.length < text.of || tooMany(text)) return null
+  return bubblesOf(text).map((b, n) => ({ text: plain(b.text), start: n, end: n })).filter((l) => l.text)
+}
+
+// Reads the pages that haven't been read yet, and tries ones left out before again. Each one is kept as it's done, so coming
+// back carries on from there. change(state) is told how far it has got.
+async function read(id, chapter, wanted, { findPages, picture, screen, pause, limit, getReady, change }) {
+  const go = () => { if (!on()) throw stop('off'); if (!wanted()) throw stop('left') }
+  go()
+  if (!await miner.isOpen()) throw stop('closed')
+  const pages = await findPages(id, chapter, true).catch(orStop('pages'))
+  if (!pages || !howMany(pages)) throw stop('pages')
+  const of = howMany(pages)
+  const before = textOf(id, chapter)
+  const text = before?.of === of ? before : { of, pages: [] }
+  const todo = Array.from({ length: of }, (_, n) => n).filter((n) => !text.pages[n])
+  const state = { page: of - todo.length, of, waiting: false, loading: false }
+  const began = Date.now()
+  const from = todo.length
+  let loading = 0 // when it first said it's still getting ready
+  go()
+  const watching = screen()
+  reading.set(nameOf(id, chapter), state)
+  change(state)
+  const set = (what) => { if (Object.entries(what).some(([k, v]) => state[k] !== v)) change(Object.assign(state, what)) }
+  try {
+    while (todo.length) {
+      await inTurn(async () => {
+        const clear = async () => {
+          go()
+          while (await watching.full().catch(orStop('screen'))) {
+            set({ waiting: true })
+            loading = 0 // time behind a game isn't time getting ready
+            await new Promise((resolve) => setTimeout(resolve, pause))
+            go()
+          }
+          set({ waiting: false })
+          go()
+        }
+        await clear()
+        const page = await picture(pages, todo[0]).catch(orStop('pages'))
+        await clear() // a site can take a while
+        // Dropped straight away when something goes full screen, or nobody wants it any more: Anki Card Miner then stops at
+        // the next bubble. That page isn't kept. If the count goes on, it's read again once the screen is free.
+        const drop = new AbortController()
+        const look = setInterval(async () => {
+          if (!on() || !wanted() || await watching.full().catch(() => true)) drop.abort()
+        }, Math.min(pause, 250))
+        const reply = await miner.words('/manga-read', { picture: page.toString('base64') }, limit, drop.signal).finally(() => clearInterval(look))
+        if (reply?.dropped) return
+        if (reply?.old) throw stop('old')
+        // Open, but it hung up or its answer can't be read: not closed, or the page would count again and again by itself.
+        if (reply?.closed) throw stop(await miner.isOpen() ? 'error' : 'closed')
+        if (reply?.code === 'loading') {
+          loading ||= Date.now()
+          if (Date.now() - loading > getReady) throw stop('loading')
+          set({ loading: true })
+          await new Promise((resolve) => setTimeout(resolve, pause))
+          return
+        }
+        if (ANY_PAGE.has(reply?.code)) throw stop(reply.code)
+        const missed = THIS_PAGE.has(reply?.code)
+        if (!missed && !Array.isArray(reply?.bubbles)) throw stop('error')
+        loading = 0
+        text.pages[todo.shift()] = missed ? null : clean(reply.bubbles)
+        keepText(id, chapter, text)
+        if (tooMany(text) && !todo.some((n) => n < text.pages.length)) throw stop('missed')
+        set({ page: of - todo.length, loading: false })
+      })
+    }
+    note(`words: ${from} manga pages read in ${((Date.now() - began) / 1000).toFixed(1)}s`)
+  } finally {
+    watching.stop()
+    reading.delete(nameOf(id, chapter))
+  }
+}
+
+// A chapter's words, reading its pages first if need be: { count, add, mark }, as for an episode. `unavailable` says why
+// it couldn't be read or counted just now, beside the last count if there is one. Nothing is tried again by itself.
+// signal: aborted once whoever asked has left; the page being read is dropped, and the ones before it are kept.
+export async function count(id, chapter, { signal = null, findPages = chapterPages, picture = pagePicture, screen = watchScreen, pause = 2000, limit = 120000, getReady = 240000, change = () => {} } = {}) {
+  if (!on()) return NOTHING
+  const linesFor = async (wanted) => {
+    await null // words.js notes who is asking just after it calls this; before that, everyone seems to have left
+    if (!lines(id, chapter)) await read(id, chapter, wanted, { findPages, picture, screen, pause, limit, getReady, change })
+    if (!on()) throw stop('off')
+    return lines(id, chapter) || []
+  }
+  for (let again = false; ; again = true) {
+    try {
+      const reply = await words.fresh(id, chapter, { linesFor, signal })
+      if (!reply || reply.add) return reply
+      if (!on()) return NOTHING
+      // Read, but not counted: no speech in it, or why words.js couldn't.
+      const none = !lines(id, chapter)?.length
+      return { ...reply, unavailable: none ? (missedIn(textOf(id, chapter) || { pages: [] }) ? 'missed' : 'none') : reply.unavailable || 'old' }
+    } catch (error) {
+      if (!error.why) throw error
+      if (error.why === 'off') return NOTHING
+      if (error.why === 'left') {
+        if (signal?.aborted) return null
+        if (again) return NOTHING
+        continue // it was stopping for someone who left, just as this page asked: once more, never round and round
+      }
+      note(`words: a manga chapter couldn't be read (${error.why})`)
+      return { count: words.last(id, chapter), add: false, mark: false, unavailable: error.why }
+    }
+  }
+}
+
+// ----- Asked for by the page -----
+
+// A count can take minutes, or hours behind a game, and the window gives up on a request long before that. So each of the
+// page's asks starts the count or joins it, and is answered as soon as something changes, or after 20 seconds with nothing
+// new. Once no ask has come for 5 seconds the page has gone, and the count stops.
+const runs = new Map() // chapter -> { left, now, reply, asks, waiting, timer }
+const placeOf = (now) => `${now.page}/${now.of}/${now.waiting}/${now.loading}`
+const wake = (run) => { for (const go of run.waiting) go(); run.waiting.clear() }
+
+// { reply } once it's counted, or how far it has got: { page, of, waiting, loading, seen }. seen: the `seen` of the last
+// answer, so only something new is answered at once. gone: aborted when the page has let go of this ask.
+export async function ask(id, chapter, { seen = '', gone = null, hold = 20000, silence = 5000, ...options } = {}) {
+  if (!on()) return { reply: { ...NOTHING, off: true } }
+  const key = nameOf(id, chapter)
+  if (!runs.has(key)) {
+    const run = { left: new AbortController(), now: { page: 0, of: 0, waiting: false, loading: false, ...progress(id, chapter) }, reply: null, asks: 0, waiting: new Set(), timer: null }
+    runs.set(key, run)
+    // Stopped and pressed again at once, the reading under way carries on for the new run: so whichever is there now is told.
+    const change = (state) => { const now = runs.get(key) || run; now.now = { ...state }; wake(now) }
+    count(id, chapter, { ...options, signal: run.left.signal, change })
+      .catch((error) => { note(`words: counting a manga chapter failed: ${error.message}`); return { ...NOTHING, unavailable: 'error' } })
+      .then((reply) => { run.reply = on() ? reply || NOTHING : { ...NOTHING, off: true }; wake(run) })
+  }
+  const run = runs.get(key)
+  run.asks++
+  clearTimeout(run.timer)
+  if (!run.reply && placeOf(run.now) === seen && !gone?.aborted) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, hold)
+      const go = () => { clearTimeout(timer); resolve() }
+      run.waiting.add(go)
+      gone?.addEventListener('abort', go, { once: true })
+    })
+  }
+  if (!--run.asks) run.timer = setTimeout(() => end(key, run), silence)
+  if (!run.reply || gone?.aborted) return { ...run.now, seen: placeOf(run.now) }
+  end(key, run) // told once: asking again counts again
+  return { reply: run.reply }
+}
+function end(key, run) {
+  clearTimeout(run.timer)
+  run.left.abort()
+  if (runs.get(key) === run) runs.delete(key)
+  wake(run)
+}
+// Stop was pressed, or the page was left.
+export function stopCount(id, chapter) {
+  const key = nameOf(id, chapter)
+  if (runs.has(key)) end(key, runs.get(key))
+}
+
+// ----- The card's picture -----
+
+// The bubble with some of the panel round it, the same as Anki Card Miner's own manga cards.
+export function around([l, t, r, b]) {
+  const grow = Math.max(r - l, b - t) * 0.6
+  return [Math.max(0, l - grow), Math.max(0, t - grow), Math.min(1, r + grow), Math.min(1, b + grow)]
+}
+
+// For words.add: something that cuts the bubble a word was said in, or null when this isn't a chapter that was read.
+export function still(id, chapter, word, { findPages = chapterPages, picture = pagePicture } = {}) {
+  const text = textOf(id, chapter)
+  if (!text) return null
+  return {
+    key: `manga-${nameOf(id, chapter)}`,
+    still: async () => {
+      let n = words.last(id, chapter)?.words.find((w) => w.word === word)?.start
+      const at = text.pages.findIndex((page) => n < (page || []).length || ((n -= (page || []).length), false))
+      if (at < 0) return null
+      const pages = await findPages(id, chapter, true)
+      if (!pages || howMany(pages) !== text.of) return null // not the pages that were read
+      const cut = await player.cropPicture(await picture(pages, at), around(text.pages[at][n].box))
+      return cut && { picture: cut }
+    },
+  }
+}

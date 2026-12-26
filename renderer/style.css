@@ -1177,30 +1177,35 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 #episode-words.folded .chev { transform: rotate(-90deg); }
 /* Folded, the list keeps its width, so it opens with the right number of columns. */
 #episode-words.folded .words-list { position: absolute; left: 18px; right: 18px; height: 0; overflow: hidden; visibility: hidden; }
-#episode-words.folded .more-btn { display: none; }
-/* Up to three columns, in step with the Episodes grid: its 340 px cards and 16 px gap, less this box's sides, are 302 and 54. */
-.words-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
-.word-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.05); }
-.word-row.word-first { border-top: 0; }
+/* Why there's no count: the same line, quieter, and exactly as tall, so nothing moves when the count takes its place. */
+.words-why { flex-wrap: wrap; align-items: center; }
+.words-why b { font-weight: 600; color: var(--muted); }
+#episode-words .words-why { flex-wrap: nowrap; }
+#episode-words .words-why .btn { margin: -8px auto -8px 0; }
+/* The list scrolls by itself under the count, its scroll bar in the box's own edge: six and a half rows on the page, so there
+   is plainly more, and the panel's whole height in the player.
+   Up to three columns, in step with the Episodes grid: its 340 px cards and 16 px gap, less this box's sides, are 302 and 54. */
+.words-list { max-height: 364px; margin-right: -14px; padding-right: 4px; overflow-y: auto; scrollbar-gutter: stable; align-content: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
+.word-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 0; box-shadow: 0 -1px rgba(255,255,255,.05); } /* above the first row it falls outside the list */
 .word-what { flex: 1; min-width: 0; }
 .word-what b { margin-right: 8px; font-size: 18px; font-family: "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; }
 .word-what span { font-size: 13.5px; color: var(--muted); }
 .word-what small { display: block; font-size: 13.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #episode-words .word-what div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* one line, so Added and Undo never make a row taller */
 .word-row.done .word-what { opacity: .5; }
-.word-row button:disabled { opacity: .4; cursor: default; }
+.word-row button[aria-disabled] { opacity: .4; cursor: default; }
 .word-done { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 14px; font-weight: 600; color: #7EE2A0; }
 .word-done svg { width: 16px; height: 16px; }
-.words-box .more-btn { margin-top: -4px; }
 /* In the player the picture makes room for them, so they're never over it. */
-.words-panel { display: none; position: absolute; top: 0; right: 0; bottom: 0; width: 360px; z-index: 3; padding: 0 8px 16px; overflow-y: auto; background: var(--bg); border-left: 1px solid rgba(255,255,255,.07); }
-/* Its arrow, level with the window's buttons and always in reach. */
-.words-hide { position: sticky; top: 0; z-index: 1; height: 52px; display: flex; align-items: center; background: var(--bg); }
+.words-panel { display: none; position: absolute; top: 0; right: 0; bottom: 0; width: 360px; z-index: 3; padding: 0 8px; flex-direction: column; background: var(--bg); border-left: 1px solid rgba(255,255,255,.07); }
+/* Its arrow, level with the window's buttons. */
+.words-hide { flex: none; height: 52px; display: flex; align-items: center; }
 .words-hide .pbtn { -webkit-app-region: no-drag; }
 .words-hide svg { transform: rotate(180deg); }
-.words-panel .words-box { border: 0; background: none; padding: 0 14px; }
+.words-panel .words-box { flex: 1; min-height: 0; border: 0; background: none; padding: 0 14px; }
+.words-panel .words-list { flex: 1; min-height: 0; max-height: none; margin-right: -18px; padding: 0 8px 16px 0; }
 .player.words-open:not(.mini) { padding-right: 360px; }
-.player.words-open:not(.mini) .words-panel { display: block; }
+.player.words-open:not(.mini) .words-panel { display: flex; }
 .player.words-open:not(.mini) :is(.top, .bottom, .subs) { right: 360px; }
 .player.words-open:not(.mini) .hover-zone { right: calc(20% + 360px); }
 .player.words-open:not(.mini) :is(.skip-btn, .next-card) { right: 392px; }
@@ -1210,3 +1215,16 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .next-card:has([data-p="words"]:not([hidden])) { width: 316px; }
 .next-card .next-buttons { flex-wrap: wrap; }
 .player.words-open .next-card [data-p="words"] { display: none; }
+
+/* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
+.words-count { align-items: center; }
+#episode-words .words-count .btn { flex: none; margin: -8px -6px -8px 0; }
+.count-btn { align-self: flex-start; }
+.words-panel .words-box[data-missed] .words-head { order: -2; }
+.words-panel .words-box[data-missed]::before { content: attr(data-missed); order: -1; margin-top: -8px; font-size: 14px; color: var(--muted); }
+.reader.words-open { padding-right: 360px; }
+.reader.words-open .words-panel { display: flex; }
+/* The window's buttons sit over the panel then, so the bar needs no room for them. */
+.reader.words-open .reader-top { padding-right: 16px; }
+.reader.words-open[data-mode="strip"] :is(.reader-top, .reader-bottom) { right: 360px; }
+.reader [data-r="words"][aria-pressed="true"] { color: var(--purple-text); }

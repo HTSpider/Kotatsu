@@ -12,6 +12,10 @@ import * as torrents from './torrents.js'
 import * as player from './player.js'
 import * as miner from './miner.js'
 import * as words from './words.js'
+import * as mangawords from './mangawords.js'
+import { textOf } from './mangatext.js'
+import { chapterPages, usesVolumes } from './chapterpages.js'
+import { videoIs } from './fullscreen.js'
 import * as anilist from './anilist.js'
 import * as anime from './anime.js'
 import * as manga from './manga.js'
@@ -77,6 +81,8 @@ function send(res, status, body) {
   res.end(data)
 }
 
+// Whether a request came from Kotatsu's own page (a website can post to this address too, if it guesses the port).
+const ownPage = (req) => !req.fromPhone && (!req.headers.origin || req.headers.origin === `http://127.0.0.1:${port}`)
 async function readBody(req) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -1009,29 +1015,60 @@ function playingEpisode(id, episode) {
   const open = torrents.list().find((j) => probes.has(j.key) && !j.meta?.private && Number(j.meta?.anilistId) === id && Number(j.meta?.episode) === episode)
   return open ? torrents.get(open.key) : null
 }
-route('GET', /^\/api\/words\/(\d+)\/(\d+)$/, async (req, res, q, [id, episode]) => {
+// The Japanese lines in a subtitle file beside a video on this PC.
+async function linesBeside(filePath) {
+  const beside = sidecarSubs({ done: true, filePath }).find((s) => s.language === 'jpn')
+  return beside ? player.readSubtitleFile(beside.file) : []
+}
+// A count that couldn't be made because Anki Card Miner is closed also says whether it can be opened from here.
+const withOpen = (reply) => (reply?.unavailable === 'closed' ? { ...reply, canOpen: Boolean(miner.program.find()) } : reply)
+// Asked every 2 seconds while a page showing "Open Anki Card Miner" waits for it, and what its button does.
+route('GET', '/api/words/ready', async (req, res) => {
+  if (pcsync.enabled || !words.on()) return send(res, 200, { off: true })
+  send(res, 200, { open: await miner.isOpen() })
+})
+route('POST', '/api/words/open-miner', async (req, res) => {
+  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
+  send(res, 200, await miner.openProgram())
+})
+route('GET', /^\/api\/words\/(\d+)\/(\d+(?:\.\d+)?)$/, async (req, res, q, [id, episode]) => {
   const count = pcsync.enabled ? null : words.last(id, episode)
   const open = settings.wordsOpen || {}
   if (!count) return send(res, 200, { ...NO_WORDS, open, off: pcsync.enabled || !words.on() })
   const ready = await miner.isOpen()
-  send(res, 200, { count, add: ready, mark: ready, open })
+  send(res, 200, { count, add: ready, mark: ready, open, off: false })
 })
-route('GET', /^\/api\/words\/(\d+)\/(\d+)\/fresh$/, async (req, res, q, [id, episode]) => {
+route('GET', /^\/api\/words\/(\d+)\/(\d+(?:\.\d+)?)\/fresh$/, async (req, res, q, [id, episode]) => {
   if (pcsync.enabled) return send(res, 200, NO_WORDS)
   const linesFor = async () => {
+    // A manga chapter: only what's been read already.
+    if (textOf(id, episode) || words.last(id, episode)?.about) return mangawords.lines(id, episode) || []
     const cues = await jimaku.cuesFor(Number(id), Number(episode))
     if (cues.length) return cues
     const playing = playingEpisode(Number(id), Number(episode))
-    return playing?.cues?.whole ? playing.cues.ja : [] // Japanese only inside the video itself
+    if (playing?.cues?.whole && playing.cues.ja.length) return playing.cues.ja // Japanese only inside the video itself
+    const filePath = anime.onDisk()[id]?.[episode]
+    const beside = filePath ? await linesBeside(filePath).catch(() => []) : []
+    if (!beside.length && jimaku.didntAnswer(Number(id), Number(episode))) throw Object.assign(new Error("Jimaku didn't answer"), { why: 'site' })
+    return beside
   }
-  const laterTexts = async () => Promise.all(Object.entries(anime.onDisk()[id] || {}).filter(([n]) => Number(n) > Number(episode)).map(async ([, filePath]) => {
-    const beside = sidecarSubs({ done: true, filePath }).find((s) => s.language === 'jpn')
-    return beside ? (await player.readSubtitleFile(beside.file)).map((c) => c.text).join('\n') : ''
-  }))
+  // One at a time, so they never slow the count or a video.
+  const laterTexts = async () => {
+    const texts = []
+    for (const [n, filePath] of Object.entries(anime.onDisk()[id] || {})) {
+      if (left.signal.aborted || !words.on()) break
+      if (Number(n) > Number(episode)) texts.push((await linesBeside(filePath)).map((c) => c.text).join('\n'))
+    }
+    return texts
+  }
   const left = new AbortController()
-  res.on('close', () => left.abort())
-  const reply = await words.fresh(id, episode, { linesFor, laterTexts, signal: left.signal })
-  if (!left.signal.aborted) send(res, 200, reply)
+  res.on('close', () => { if (!res.writableFinished) left.abort() }) // left before the answer, not just after it
+  const reply = await words.fresh(id, episode, { linesFor, laterTexts, signal: left.signal }).catch(async (error) => {
+    if (!error.why) throw error
+    const ready = Boolean(words.last(id, episode)) && await miner.isOpen()
+    return { count: words.last(id, episode), add: ready, mark: ready, unavailable: error.why }
+  })
+  if (!left.signal.aborted) send(res, 200, withOpen(reply))
 })
 route('POST', '/api/words/known', async (req, res) => {
   const b = await readBody(req)
@@ -1043,7 +1080,7 @@ route('POST', '/api/words/add', async (req, res) => {
   if (pcsync.enabled || !b.word) return send(res, 400, { error: 'No word came through.' })
   const found = playingEpisode(Number(b.id), Number(b.episode))
   const video = found && { key: found.key, input: inputFor(found), info: probeFor(found), cues: found.cues, have: (parts) => torrents.have(found.key, parts) }
-  send(res, 200, await words.add(b.id, b.episode, String(b.word), String(b.title || ''), video))
+  send(res, 200, await words.add(b.id, b.episode, String(b.word), String(b.title || ''), video || mangawords.still(b.id, b.episode, String(b.word))))
 })
 route('POST', '/api/words/add-undo', async (req, res) => {
   const b = await readBody(req)
@@ -1193,6 +1230,7 @@ async function lineUp(key, found, entry, name, lang) {
 
 route('POST', '/api/now', async (req, res) => {
   const body = await readBody(req)
+  if (!req.fromPhone) videoIs(Boolean(body.paused))
   const found = torrents.get(body.key)
   if (!found) return send(res, 200, { connected: false, messages: [] })
   if (body.shift !== undefined) found.subShift = Number(body.shift) || 0
@@ -1477,8 +1515,6 @@ route('GET', /^\/api\/raws\/(\d+)\/split$/, async (req, res, q, [id]) => {
   send(res, 200, { ...rawsplit.status(id), unpacking: raws.splitting.has(id) })
 })
 
-const usesVolumes = (id) => manga.savedMatch(manga.keyFor(id, true))?.source === 'volumes'
-
 route('GET', /^\/api\/manga\/(\d+)$/, async (req, res, q, [id]) => {
   const ja = q.get('lang') === 'ja'
   const m = await anilist.mangaMedia(id)
@@ -1574,32 +1610,27 @@ route('POST', /^\/api\/manga\/(\d+)\/source$/, async (req, res, q, [id]) => {
 
 // The pages of one chapter: from your PC when downloaded, else through Kotatsu from the source.
 route('GET', /^\/api\/manga\/(\d+)\/pages$/, async (req, res, q, [id]) => {
-  const number = Number(q.get('chapter'))
-  const ja = q.get('lang') === 'ja'
-  if (ja) {
-    const fromVolume = await rawsplit.chapterPages(id, number)
-    if (fromVolume && (usesVolumes(id) || !manga.localPages(manga.keyFor(id, true), number))) {
-      return send(res, 200, { pages: fromVolume.map((f) => `/api/raws/file?p=${encodeURIComponent(f)}`), local: true })
-    }
-  }
-  const local = manga.localPages(manga.keyFor(id, ja), number)
-  if (local) return send(res, 200, { pages: local.map((p) => `/api/manga/file?p=${encodeURIComponent(p)}`), local: true })
-  const m = await anilist.mangaMedia(id)
-  // The chapter from the manga's site, or (when that site doesn't have it or won't open) from the next site that does.
-  const pagesOn = async (f) => {
-    const chapter = (await manga.chapters(f)).find((c) => c.number === number)
-    if (!chapter) return null
-    const urls = await manga.pages(f.source, chapter.id)
-    return urls.length ? urls : null
-  }
-  let found = await manga.match(m, undefined, ja).catch(() => null)
-  let urls = found ? await pagesOn(found).catch(() => null) : null
-  if (!urls) {
-    const other = await manga.anotherSite(m, ja, pagesOn)
-    if (other) ({ found, result: urls } = other)
-  }
-  if (!urls) return send(res, 404, { error: 'none of the manga sites could open it right now. Try again in a little while.' })
-  send(res, 200, { pages: urls.map((u) => `/api/manga/image?s=${found.source}&u=${encodeURIComponent(u)}`), local: false, source: found })
+  const found = await chapterPages(id, Number(q.get('chapter')), q.get('lang') === 'ja')
+  if (!found) return send(res, 404, { error: 'none of the manga sites could open it right now. Try again in a little while.' })
+  if (found.files) return send(res, 200, { pages: found.files.map((f) => `/api/${found.volume ? 'raws' : 'manga'}/file?p=${encodeURIComponent(f)}`), local: true })
+  send(res, 200, { pages: found.urls.map((u) => `/api/manga/image?s=${found.source.source}&u=${encodeURIComponent(u)}`), local: false, source: found.source })
+})
+
+// The words of a Japanese chapter (mangawords.js), once Count words is pressed: asked again and again until it's counted, and
+// each ask says how far it has got. Once counted, the /api/words requests work for it as they do for an episode.
+route('POST', /^\/api\/manga\/(\d+)\/words$/, async (req, res, q, [id]) => {
+  const b = await readBody(req)
+  const chapter = Number(b.chapter ?? NaN)
+  if (!(chapter >= 0) || b.lang !== 'ja') return send(res, 400, { error: 'Only Japanese chapters can be counted.' })
+  if (pcsync.enabled) return send(res, 200, { reply: { ...NO_WORDS, off: true } })
+  const gone = new AbortController()
+  res.on('close', () => gone.abort())
+  const answer = await mangawords.ask(id, chapter, { seen: String(b.seen || ''), gone: gone.signal })
+  if (!gone.signal.aborted) send(res, 200, answer.reply ? { reply: withOpen(answer.reply) } : answer)
+})
+route('POST', /^\/api\/manga\/(\d+)\/words\/stop$/, async (req, res, q, [id]) => {
+  mangawords.stopCount(id, (await readBody(req)).chapter)
+  send(res, 200, { ok: true })
 })
 
 route('GET', '/api/manga/image', async (req, res, q) => {
@@ -2054,6 +2085,7 @@ route('GET', '/api/trakt', async (req, res) => send(res, 200, trakt.status()))
 
 route('POST', '/api/settings', async (req, res) => {
   const b = await readBody(req)
+  const before = structuredClone(settings)
   for (const kind of ['anime', 'movies', 'manga']) {
     if (typeof b.folders?.[kind] === 'string' && b.folders[kind].trim()) settings.folders[kind] = b.folders[kind].trim()
   }
@@ -2097,7 +2129,6 @@ route('POST', '/api/settings', async (req, res) => {
   }
   if (!req.fromPhone && typeof b.japaneseWords === 'boolean') {
     settings.japaneseWords = b.japaneseWords
-    note(`words: switched ${b.japaneseWords ? 'on' : 'off'}`)
   }
   if (!req.fromPhone && b.wordsOpen && typeof b.wordsOpen === 'object') {
     settings.wordsOpen = { ...settings.wordsOpen }
@@ -2108,7 +2139,14 @@ route('POST', '/api/settings', async (req, res) => {
     settings.startWithWindows = b.startWithWindows
     if (b.startWithWindows) settings.background = true
   }
-  saveSettings()
+  try {
+    saveSettings()
+  } catch (error) {
+    // Not saved (the file is read-only, say): what was asked for goes back to how it was, as the page then shows.
+    for (const key of [...Object.keys(b), 'background', 'startWithWindows']) if (key in before) settings[key] = before[key]; else delete settings[key]
+    throw error
+  }
+  if (settings.japaneseWords !== before.japaneseWords) note(`words: switched ${settings.japaneseWords ? 'on' : 'off'}`)
   for (const fn of settingsWatchers) try { fn() } catch { /* the tray can wait */ }
   send(res, 200, safeSettings())
 })
