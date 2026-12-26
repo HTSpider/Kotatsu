@@ -10,6 +10,7 @@ mock.module(new URL('../renderer/app.js', import.meta.url).href, { namedExports:
   esc: (v) => String(v ?? ''),
   toast: (text) => toasts.push(text),
 } })
+globalThis.window = new EventTarget()
 const { episodeWords } = await import('../renderer/words.js')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
@@ -20,7 +21,6 @@ const press = (box, w, word) => box.onclick({ target: { closest: () => ({ datase
 const rows = (box) => (box.innerHTML.match(/word-row/g) || []).length
 const order = (box) => [...box.innerHTML.matchAll(/<b>(語\d+)<\/b>/g)].map((m) => m[1])
 // How many columns the stylesheet would make: the made-up window's, or one in the player.
-globalThis.window = new EventTarget()
 globalThis.getComputedStyle = (list) => ({ gridTemplateColumns: Array(list.columns).fill('302px').join(' ') })
 const resize = (box, columns) => { box.columns = columns; window.dispatchEvent(new Event('resize')) }
 async function open(first, fresh, columns = 1) {

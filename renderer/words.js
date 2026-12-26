@@ -5,6 +5,8 @@ import { icons } from './icons.js'
 
 const STEP = 5 // rows of new words shown at a time
 const lists = new Set() // the ones on screen: with the mini player, the page and the player can both show an episode's
+let pointer = null // where it was last seen
+window.addEventListener('mousemove', (e) => { pointer = { x: e.clientX, y: e.clientY } }, true)
 
 // Draws into `box`, which stays hidden until there's a count. onChange(there) is told when that changes.
 // Returns { refresh, has, stop }.
@@ -39,7 +41,7 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
       <small>${esc(w.meaning)}</small></div>${buttons}</div>`
   }
 
-  function draw() {
+  function redraw() {
     const there = Boolean(count?.total)
     if (box.hidden === there) { box.hidden = !there; onChange(there) }
     if (!there) { box.innerHTML = ''; return }
@@ -72,17 +74,18 @@ export function episodeWords(box, { id, episode, title, label = '', onChange = (
     if (count) for (const w of onScreen) if (!known.has(w.word) && !done.has(w.word) && !busy.has(w.word)) done.set(w.word, { what: 'Known', undo: false })
     const kept = new Set(onScreen.map((w) => w.word))
     list = [...onScreen, ...words.filter((w) => !kept.has(w.word))]
-    keepStill(draw)
+    draw()
   }
 
-  // The box turning up a few seconds after the page pushes everything under it down. If that's where the pointer is, the
-  // page scrolls by as much, so what's under the pointer stays there.
-  function keepStill(change) {
-    const page = box.closest?.('#page')
-    const under = page && [...page.querySelectorAll(':hover')].at(-1)
-    if (!under || box.contains(under)) return change()
+  // The box turning up a few seconds after the page, or growing by a row, pushes everything under it down. If that's where
+  // the pointer is, the page scrolls by as much, so what's under the pointer stays there. Not from :hover: just after a
+  // scroll that still names what was there before, and the words themselves would move.
+  function draw() {
+    const page = pointer && box.closest?.('#page')
+    const under = page && document.elementFromPoint(pointer.x, pointer.y)
+    if (!under || !page.contains(under) || box.contains(under)) return redraw()
     const top = under.getBoundingClientRect().top
-    change()
+    redraw()
     page.scrollTop += under.getBoundingClientRect().top - top
   }
 
