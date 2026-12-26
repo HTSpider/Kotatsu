@@ -130,9 +130,11 @@ export async function withRatings(list, max = 40) {
     return full?.rating ? { ...m, rating: full.rating } : m
   }))
 }
-export async function meta(type, id) {
+export async function meta(type, id, { fresh = false } = {}) {
   if (!TYPES.has(type) || !/^tt\d+$/.test(id)) throw new Error('Unknown title')
-  const { meta: m } = await getSaved(`${CINEMETA}/meta/${type}/${id}.json`, 6 * 3600 * 1000)
+  const url = `${CINEMETA}/meta/${type}/${id}.json`
+  if (fresh) keep(url, await getJson(url, 0))
+  const { meta: m } = await getSaved(url, 6 * 3600 * 1000)
   if (!m) throw new Error('Title not found')
   const episodes = (m.videos || [])
     .filter((v) => v.season > 0)

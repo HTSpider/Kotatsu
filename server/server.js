@@ -1735,7 +1735,31 @@ route('GET', '/api/progress', async (req, res) => {
   // Sources you chose yourself from the list stay.
   const keep = (p) => (p.stream && !p.stream.picked && media.badSource(p.stream) ? { ...p, stream: null } : p)
   send(res, 200, Object.values(progress).map(keep).sort((a, b) => b.updated - a.updated))
+  recheckNext().catch(() => {})
 })
+
+// The next episode of finished shows is looked up again behind the page, one show at a time: when it comes out, and
+// otherwise every 6 hours. So a show waiting for an episode comes back, with the episode's real name. "updated" stays
+// as it was: the order and the other device's copy don't change.
+const NEXT_EVERY = 6 * 3600 * 1000
+const nextCheck = new Map() // show -> when it's next looked up (only in memory)
+let checkingNext = false
+async function recheckNext() {
+  if (checkingNext) return
+  checkingNext = true
+  try {
+    const due = Object.values(progress).filter((p) => p.type === 'series' && p.finished && p.next !== undefined && !(nextCheck.get(p.id) > Date.now()))
+    for (const p of due.sort((a, b) => b.updated - a.updated)) {
+      nextCheck.set(p.id, Date.now() + NEXT_EVERY)
+      let next
+      try { next = await nextAfter(p, true) } catch { nextCheck.set(p.id, Date.now() + 10 * 60 * 1000); continue } // no internet
+      if (progress[p.id] !== p || JSON.stringify(next) === JSON.stringify(p.next)) continue
+      p.next = next
+      saveProgress()
+      note(`continue watching: ${p.name}, ${next ? `next is S${next.season} E${next.episode}` : 'next episode not out yet'}`)
+    }
+  } finally { checkingNext = false }
+}
 
 // History: every episode, film and chapter you've watched or read lately, newest first (server/history.js).
 route('GET', '/api/history', async (req, res) => send(res, 200, history.list()))
@@ -1757,11 +1781,14 @@ route('POST', '/api/progress/remove', async (req, res) => {
 })
 
 // The episode after a finished one, so Continue watching can offer it (like Stremio). Null at the end of what's out.
-async function nextAfter(b) {
+async function nextAfter(b, fresh = false) {
   if (b.type === 'series') {
-    const m = await media.meta('series', String(b.id))
+    const m = await media.meta('series', String(b.id), { fresh })
     const at = m.episodes.findIndex((e) => e.id === b.videoId)
-    const n = at >= 0 ? m.episodes[at + 1] : null
+    if (at < 0) return b.next || null
+    const n = m.episodes[at + 1]
+    const out = Date.parse(n?.released || '')
+    if (out > Date.now()) { nextCheck.set(b.id, Math.min(out, Date.now() + NEXT_EVERY)); return null }
     return n ? { videoId: n.id, season: n.season, episode: n.episode, episodeName: n.name || '' } : null
   }
   if (b.type === 'anime' && b.anilistId) {
@@ -2377,6 +2404,7 @@ export function startServer() {
       miner.setPort(port)
       // Test copies stay off the network.
       if (!TESTING || process.env.KOTATSU_PHONE_PORT) phone.start(handle)
+      recheckNext().catch(() => {}) // before Home first asks, where it can
       resolve(port)
     })
   })
