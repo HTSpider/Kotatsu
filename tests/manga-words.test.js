@@ -191,7 +191,7 @@ test('something full screen: no page is read until it is gone, it says so, and l
   full = true
   const reply = mangawords.count(6, 1, made())
   await later(100)
-  assert.deepEqual([asked, mangawords.progress(6, 1)], [[], { page: 0, of: 3, waiting: true }])
+  assert.deepEqual([asked, mangawords.progress(6, 1)], [[], { page: 0, of: 3, waiting: true, loading: false }])
   full = false
   assert.equal((await reply).count.total, 3)
   full = true
