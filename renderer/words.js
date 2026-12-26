@@ -187,15 +187,17 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     const at = grid()
     const want = list.slice(0, shown).map(row)
     const elements = at.children
+    let refocus = null
     want.forEach((html, i) => {
       if (i >= rows.length || html === rows[i]) return
       const focused = elements[i].contains(globalThis.document?.activeElement) ? document.activeElement.dataset.w : null
       elements[i].outerHTML = html
-      if (focused) (at.children[i].querySelector(`[data-w="${focused}"]`) || at.children[i].querySelector('button'))?.focus({ preventScroll: true })
+      if (focused) refocus = () => (at.children[i].querySelector(`[data-w="${focused}"]`) || at.children[i].querySelector('button'))?.focus({ preventScroll: true })
     })
     for (let i = rows.length - 1; i >= want.length; i--) at.children[i].remove()
     if (want.length > rows.length) at.insertAdjacentHTML('beforeend', want.slice(rows.length).join(''))
     rows = want
+    refocus?.() // last: it sets off more(), which draws from `rows`
   }
   function more() {
     const at = grid()
