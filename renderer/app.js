@@ -440,7 +440,7 @@ export function kindPills(tab, params = new URLSearchParams()) {
   if (!KINDS[tab]) return ''
   const on = kindNow(tab, params)
   return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS[tab].map((kind) =>
-    `<a role="tab" class="pill ${kind === on ? 'on' : ''}" aria-selected="${kind === on}" href="${kindHash(tab, params, kind, false)}">${kind[0]}</a>`).join('')}</div>`
+    `<a role="tab" class="pill ${kind === on ? 'on' : ''}" aria-selected="${kind === on}" href="${kindHash(tab, params, kind)}">${kind[0]}</a>`).join('')}</div>`
 }
 // The type picker at the start of the search box: the tab's own kinds (the same as the pills); on Home, every kind,
 // each taking you to its own tab (with the words typed).
@@ -1984,7 +1984,9 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'raw-download-all' || a.action === 'raw-download-bundle') {
       await manga.downloadRaw(a.action === 'raw-download-all' ? 'all' : 'bundle')
       updateBadge()
-    } else if (a.action === 'chapter-range') manga.showRange(a.range)
+    } else if (a.action === 'raw-next') await manga.addNextVolume()
+    else if (a.action === 'words-kind') manga.pickKind(a.kind)
+    else if (a.action === 'chapter-range') manga.showRange(a.range)
     else if (a.action === 'episode-range') anime.showEpisodeRange(a.range)
     else if (a.action === 'manga-download-panel') manga.downloadPanel()
     else if (a.action === 'manga-download') {

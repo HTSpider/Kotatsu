@@ -133,6 +133,7 @@ export async function mangaTitle(params, [id]) {
   </div>`
   html += `<div class="buttons">
     ${next ? `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-lang="${m.lang}" data-chapter="${next.number}">${icons.manga}${!read ? 'Read' : next.number > read ? `Read chapter ${next.number}` : 'Read from the start'}</button>` : ''}
+    ${m.nextVolume != null && !m.splitting ? `<button class="btn" data-action="raw-next">${icons.plus}Add volume ${m.nextVolume}</button>` : ''}
     ${chapters.length || m.volumesMode ? `<button class="btn" data-action="manga-download-panel">${icons.download}Download</button>` : ''}
     ${isPhone ? '' : `<button class="btn" id="count-words" hidden>${icons.words}Count words</button>`}
     ${m.loggedIn && (!m.list || m.list.status === 'PLANNING') ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${m.list?.status === 'PLANNING'}" title="Saved to your AniList Planning list">${icons.plan}<span>${m.list?.status === 'PLANNING' ? 'In Planning' : 'Add to Planning'}</span></button>` : ''}
@@ -142,7 +143,7 @@ export async function mangaTitle(params, [id]) {
     </select></label>
   </div>`
   if (!isPhone) {
-    html += '<div class="words-of"><section class="words-box" id="episode-words" hidden></section><select id="words-part" data-change="words-part" aria-label="Volume or chapter"></select></div>'
+    html += '<div class="words-of"><section class="words-box" id="episode-words" hidden></section><div id="words-kind" role="group" aria-label="Count words in" hidden><button data-action="words-kind" data-kind="volumes">Volumes</button><button data-action="words-kind" data-kind="chapters">Chapters</button></div><select id="words-part" data-change="words-part" aria-label="Volume or chapter"></select></div>'
     setTimeout(showWords, 0)
   }
   if (m.volumesMode && m.splitting) {
@@ -176,6 +177,11 @@ export function pickWords(value) {
   pickedPart.set(current.manga.id, value.startsWith('v') ? value : Number(value))
   showWords(null, true)
 }
+const pickedKind = new Map() // manga id -> 'volumes' or 'chapters': one kind is listed at a time
+export function pickKind(kind) {
+  pickedKind.set(current.manga.id, kind)
+  showWords()
+}
 const wordLists = new Map() // manga id -> { off, parts }
 async function showWords(event, now = false) {
   const id = current.manga?.id
@@ -195,19 +201,27 @@ async function showWords(event, now = false) {
   const named = (volumes) => parts.filter((p) => p.startsWith('v') === volumes).sort((a, b) => numberOf(a) - numberOf(b))
   const volumes = named(true)
   const firstListed = [`v${next?.volume}`, ...volumes, ...named(false)].find((p) => listed.includes(p))
-  const part = [pickedPart.get(id), goal, firstListed, next?.number].find((p) => p != null && parts.includes(String(p)))
+  const usual = [pickedPart.get(id), goal, firstListed, next?.number].find((p) => p != null && parts.includes(String(p)))
+  // Volumes or chapters: only a choice when there are volumes. Chapters shows without any too, and says how to get them.
+  const kind = !volumes.length ? 'chapters' : pickedKind.get(id) || (String(usual).startsWith('v') ? 'volumes' : 'chapters')
+  const ofKind = named(kind === 'volumes')
+  const part = [usual, goal, kind === 'volumes' ? firstListed : next?.number, ofKind[0]].find((p) => p != null && ofKind.includes(String(p)))
+  const kinds = document.getElementById('words-kind')
+  kinds.hidden = off || !volumes.length
+  for (const b of kinds.children) b.setAttribute('aria-pressed', b.dataset.kind === kind)
   if (pageWords && pageWords.box === box && pageWords.key === `${id}:${part}`) return
   leaveWords()
   select.hidden = part == null
   if (part == null) {
     // Nothing to count on this tab: say where it is, rather than nothing at all.
-    const hint = !off && m.lang !== 'ja'
-    box.hidden = !hint
-    box.innerHTML = hint ? `<div class="words-head words-why"><b>Japanese words are counted from the Japanese chapters</b><a class="btn small" href="#/manga/${id}?lang=ja">Open Japanese</a></div>` : ''
+    const why = m.lang !== 'ja' ? (volumes.length ? 'Single chapters are counted from the Japanese pages' : 'Japanese words are counted from the Japanese chapters')
+      : volumes.length ? 'To count single chapters, download a Japanese volume' : ''
+    box.hidden = off || !why
+    box.innerHTML = box.hidden ? '' : `<div class="words-head words-why"><b>${why}</b>${m.lang !== 'ja' ? `<a class="btn small" href="#/manga/${id}?lang=ja">Open Japanese</a>` : ''}</div>`
+    button.hidden = true
     return
   }
-  const chapters = { name: volumes.length ? 'Chapters' : '', parts: named(false).map((p) => ({ part: p, text: chapterText(Number(p)) })) }
-  picker(select, id, [...(volumes.length ? [{ name: 'Volumes', parts: volumes.map((p) => ({ part: p, text: `Volume ${numberOf(p)}` })) }] : []), ...(chapters.parts.length ? [chapters] : m.lang === 'ja' ? [] : [{ name: 'Chapters are on the Japanese tab', parts: [] }])], part)
+  picker(select, id, [{ parts: ofKind.map((p) => ({ part: p, text: kind === 'volumes' ? `Volume ${numberOf(p)}` : chapterText(Number(p)) })) }], part)
   pageWords = { box, ...chapterWords(box, { id, chapter: String(part).startsWith('v') ? part : Number(part), title: m.originalName || m.name, folds: true, button, now: now || listed.includes(String(part)) }) }
 }
 
@@ -271,7 +285,7 @@ function splitCard(m) {
 }
 
 function splitText(s) {
-  if (s.unpacking) return { what: 'Unpacking your download to find the volumes inside', pct: 0 }
+  if (s.unpacking) return { what: 'Taking the volume out of your download', pct: 0 }
   if (!s.total) return { what: 'Getting started…', pct: 0 }
   const part = s.steps ? s.step / s.steps : 0
   const within = s.phase === 'chapters' ? 0.3 + 0.7 * part : 0.3 * part
@@ -450,6 +464,12 @@ export function setSource(source) {
 }
 
 // ----- Downloading -----
+
+// The next volume of an all-in-one download: the page shows its card right away, and the chapters as they're found.
+export async function addNextVolume() {
+  await api(`/api/raws/${current.manga.id}/next`, {})
+  window.dispatchEvent(new Event('hashchange'))
+}
 
 export async function downloadChapters(numbers) {
   const m = current.manga

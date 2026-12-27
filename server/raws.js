@@ -1,15 +1,17 @@
 // Japanese manga (raws): volumes from Nyaa's "Literature - Raw" section, downloaded with the torrent engine,
 // then opened and read in the same reader. Packs come in three shapes:
 //   1. one file per volume (zip / cbz / epub / rar)        -> pick volumes one by one
-//   2. one big archive holding every volume                -> download it once, Kotatsu splits it into volumes
+//   2. one big archive holding every volume                -> download it once, Kotatsu takes volumes out one at a time
 //   3. one volume as a folder of pictures                  -> download the whole torrent
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { Worker } from 'node:worker_threads'
 import { app } from 'electron'
 import { unzipSync, Unzip, UnzipInflate } from 'fflate'
-import { createExtractorFromData, createExtractorFromFile } from 'node-unrar-js'
+import { createExtractorFromData } from 'node-unrar-js'
 import * as torrents from './torrents.js'
+import { note } from './log.js'
 
 const LIBRARY_FILE = path.join(app.getPath('userData'), 'manga-raws.json')
 const OPENED = path.join(app.getPath('userData'), 'raw-pages') // pictures taken out of downloaded volumes
@@ -126,14 +128,95 @@ export const splitting = new Set() // anilist ids whose all-in-one archive is be
 torrents.whenFinished.push((job) => {
   if (job.meta?.type === 'manga-raw') register(job.meta.anilistId, job.meta.volume, job.filePath)
   if (job.meta?.type === 'manga-raw-bundle') {
-    splitting.add(String(job.meta.anilistId))
-    split(job).catch((error) => console.error('Splitting volumes:', error.message)).finally(() => splitting.delete(String(job.meta.anilistId)))
+    openBundle(job)
   }
 })
+
+const openBundle = (job) => {
+  const id = String(job.meta.anilistId)
+  if (splitting.has(id)) return
+  splitting.add(id)
+  split(job).catch((error) => note(`couldn't open the all-in-one download of manga ${id}: ${error.message}`)).finally(() => splitting.delete(id))
+}
+
+// A rar's volumes come out one at a time, as you ask for them: every volume at once is slow and takes the space twice.
+const BUNDLES_FILE = path.join(app.getPath('userData'), 'manga-bundles.json')
+const bundles = loadJson(BUNDLES_FILE, {}) // anilist id -> { file, volumes: { volume: its place inside }, last: the last one taken out }
+
+const unpack = (options) => new Promise((resolve, reject) => {
+  const worker = new Worker(new URL('./raw-unpack.js', import.meta.url), { workerData: options })
+  worker.once('message', resolve)
+  worker.once('error', reject)
+  worker.once('exit', () => reject(new Error('It stopped before it finished.')))
+})
+
+// Where each volume is, from the names in an archive: a folder of pictures, or a file of its own. With several versions of
+// one: black and white first (the printed book, and what chapters are matched with), then one page to a picture, then the
+// biggest pictures. Books about the manga are numbered from 1 too, so they're left out.
+export function volumesInside(files) {
+  const places = new Map()
+  const pages = new Map()
+  for (const f of files) {
+    const place = IMAGE.test(f.name) ? path.posix.dirname(f.name) : BOOK.test(f.name) ? f.name : null
+    if (!place || /starter.?book|fan.?book|guide.?book|art.?book|ファンブック|ガイドブック|画集|小説/i.test(path.posix.basename(place))) continue
+    places.set(place, (places.get(place) || 0) + f.size)
+    pages.set(place, (pages.get(place) || 0) + 1)
+  }
+  const best = {}
+  for (const [place, size] of places) {
+    const n = volumeOf(path.posix.basename(place))
+    if (n === null) continue
+    const it = { place, size, spreads: pages.get(place) > 1 && pages.get(place) < 130, color: /colou?r|カラー/i.test(path.posix.basename(place).replace(/\+colou?r/gi, '')) }
+    const other = best[n]
+    if (!other || (it.color !== other.color ? other.color : it.spreads !== other.spreads ? other.spreads : it.size > other.size)) best[n] = it
+  }
+  return Object.fromEntries(Object.entries(best).map(([n, it]) => [n, it.place]))
+}
+
+// The volume to take out next, or null when there's none left (or the download has gone).
+export function nextInBundle(anilistId) {
+  const b = bundles[anilistId]
+  if (!b || !fs.existsSync(b.file)) return null
+  return Object.keys(b.volumes).map(Number).sort((x, y) => x - y).find((n) => n > (b.last ?? -1) && !library[anilistId]?.[n]) ?? null
+}
+
+async function takeNext(anilistId) {
+  const n = nextInBundle(anilistId)
+  if (n === null) return
+  const b = bundles[anilistId]
+  const out = path.join(OPENED, `bundle-${hash(b.file)}`)
+  if (!(await unpack({ file: b.file, out, inside: b.volumes[n] }))) throw new Error(`volume ${n} has no pages`)
+  b.last = n
+  fs.writeFileSync(BUNDLES_FILE, JSON.stringify(bundles, null, 1))
+  register(anilistId, n, path.join(out, b.volumes[n]))
+}
+
+export async function addNext(anilistId) {
+  const id = String(anilistId)
+  if (splitting.has(id)) return
+  splitting.add(id)
+  await takeNext(id).finally(() => splitting.delete(id))
+}
+
+// A download that finished but was never opened (Kotatsu closed first) is opened when Kotatsu starts.
+setTimeout(() => {
+  for (const job of torrents.list()) {
+    const id = String(job.meta?.anilistId)
+    if (job.meta?.type !== 'manga-raw-bundle' || !job.done || !job.filePath || bundles[id] || Object.keys(library[id] || {}).length || !fs.existsSync(job.filePath)) continue
+    openBundle(job)
+  }
+}, 4000).unref?.()
 
 // Takes an all-in-one download apart and finds each volume inside (nested archives, or folders of pictures).
 async function split(job) {
   let root = job.filePath
+  if (/\.(rar|cbr)$/i.test(root)) {
+    const volumes = volumesInside(await unpack({ file: root }))
+    if (Object.keys(volumes).length) {
+      bundles[job.meta.anilistId] = { file: root, volumes }
+      return takeNext(String(job.meta.anilistId))
+    }
+  }
   if (fs.statSync(root).isFile()) {
     const out = path.join(OPENED, `bundle-${hash(root)}`)
     await extractAll(root, out)
@@ -164,8 +247,7 @@ const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 1
 async function extractAll(file, out) {
   fs.mkdirSync(out, { recursive: true })
   if (/\.(rar|cbr)$/i.test(file)) {
-    const extractor = await createExtractorFromFile({ filepath: file, targetPath: out })
-    ;[...extractor.extract().files] // walking the list is what writes them out
+    await unpack({ file, out, inside: '' })
     return
   }
   // Big zips are read in pieces, so they never need to fit in memory.
