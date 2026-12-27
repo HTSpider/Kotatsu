@@ -440,7 +440,7 @@ export function kindPills(tab, params = new URLSearchParams()) {
   if (!KINDS[tab]) return ''
   const on = kindNow(tab, params)
   return `<div class="seasons kind-pills" role="tablist" aria-label="Kind">${KINDS[tab].map((kind) =>
-    `<a role="tab" class="pill ${kind === on ? 'on' : ''}" aria-selected="${kind === on}" href="${kindHash(tab, params, kind, false)}">${kind[0]}</a>`).join('')}</div>`
+    `<a role="tab" class="pill ${kind === on ? 'on' : ''}" aria-selected="${kind === on}" href="${kindHash(tab, params, kind)}">${kind[0]}</a>`).join('')}</div>`
 }
 // The type picker at the start of the search box: the tab's own kinds (the same as the pills); on Home, every kind,
 // each taking you to its own tab (with the words typed).
