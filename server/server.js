@@ -1032,6 +1032,7 @@ route('POST', '/api/words/open-miner', async (req, res) => {
   if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
   send(res, 200, await miner.openProgram())
 })
+route('GET', /^\/api\/words\/(\d+)$/, async (req, res, q, [id]) => send(res, 200, pcsync.enabled ? {} : words.counts(id)))
 route('GET', /^\/api\/words\/(\d+)\/(v?\d+(?:\.\d+)?)$/, async (req, res, q, [id, episode]) => {
   const count = pcsync.enabled ? null : words.last(id, episode)
   const open = settings.wordsOpen || {}

@@ -68,6 +68,23 @@ export function steady(box, change) {
   page.scrollTop += under.getBoundingClientRect().top - top
 }
 
+// The picker at the start of the line: which episode, chapter or volume it's about. Open, it has each one's last count too.
+// groups: [{ name, parts: [{ part, text }] }]. Returns set(part, count), for one counted since.
+export function picker(select, id, groups, picked) {
+  let counts = {}
+  const option = ({ part, text }) => {
+    const c = String(part) !== String(picked) && counts[part]
+    return `<option value="${part}" ${String(part) === String(picked) ? 'selected' : ''}>${esc(text)}${c?.total ? ` · ${c.known} of ${c.total}` : ''}</option>`
+  }
+  // Never while it's open: the list would jump under the pointer.
+  const draw = () => { if (document.activeElement !== select) select.innerHTML = groups.map((g) => (g.name ? `<optgroup label="${g.name}">${g.parts.map(option).join('')}</optgroup>` : g.parts.map(option).join(''))).join('') }
+  select.blur()
+  draw()
+  const ready = api(`/api/words/${id}`).then((found) => { counts = { ...found, ...counts }; draw() }).catch(() => {})
+  select.onblur = draw
+  return { ready, has: (part) => Boolean(counts[part]), set: (part, count) => { counts[part] = count; draw() } }
+}
+
 // The line saying why there's no count, with Open when Anki Card Miner is closed and was found on this PC. While that or
 // Anki is closed it's looked for again by itself, so the count comes once it's open. Used for an episode here and for a
 // manga chapter (mangawords.js).

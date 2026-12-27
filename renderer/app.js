@@ -2572,6 +2572,7 @@ document.addEventListener('change', async (event) => {
     if (el.dataset.change === 'manga-status') await manga.setStatus(el.value)
     if (el.dataset.change === 'manga-source') manga.setSource(el.value)
     if (el.dataset.change === 'words-part') manga.pickWords(el.value)
+    if (el.dataset.change === 'words-episode') anime.pickWords(el.value)
     if (el.dataset.change === 'raw-pack') manga.showPack(Number(el.value))
     if (el.dataset.change === 'novel-pack') novel.showNovelPack(Number(el.value))
   } catch (error) {

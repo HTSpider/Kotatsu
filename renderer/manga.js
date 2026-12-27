@@ -5,7 +5,7 @@ import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 import { novelSection, webNovelPage, webNovelLink } from './novel.js'
 import { isPhone } from './phone.js'
-import { isOpen, setOpen } from './words.js'
+import { isOpen, picker, setOpen } from './words.js'
 import { chapterWords } from './mangawords.js'
 import { partFor } from './goal.js'
 
@@ -188,9 +188,8 @@ async function showWords(event, now = false) {
   if (pageWords && pageWords.box === box && pageWords.key === `${m?.id}:${part}`) return
   leaveWords()
   if (!box || !button || isPhone || !(next >= 0)) return
-  const option = (value, text) => `<option value="${value}" ${value === part ? 'selected' : ''}>${text}</option>`
-  const chapters = m.chapterList.map((c) => option(c.number, chapterText(c.number))).join('')
-  document.getElementById('words-part').innerHTML = volumes.length ? `<optgroup label="Volumes">${volumes.map((v) => option(`v${v}`, `Volume ${v}`)).join('')}</optgroup><optgroup label="Chapters">${chapters}</optgroup>` : chapters
+  const chapters = { name: volumes.length ? 'Chapters' : '', parts: m.chapterList.map((c) => ({ part: c.number, text: chapterText(c.number) })) }
+  picker(document.getElementById('words-part'), m.id, volumes.length ? [{ name: 'Volumes', parts: volumes.map((v) => ({ part: `v${v}`, text: `Volume ${v}` })) }, chapters] : [chapters], part)
   pageWords = { box, ...chapterWords(box, { id: m.id, chapter: part, title: m.originalName || m.name, folds: true, button, now }) }
 }
 

@@ -4,7 +4,7 @@ import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 import { isPhone } from './phone.js'
-import { episodeWords } from './words.js'
+import { episodeWords, picker } from './words.js'
 
 const LISTS = [['CURRENT', 'Watching'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rewatching']]
 const FORMATS = { TV: 'TV', TV_SHORT: 'TV Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }
@@ -170,7 +170,7 @@ export async function animeTitle(params, [id]) {
     ${m.loggedIn && m.list ? `<span class="list-count">${(LISTS.find(([s]) => s === m.list.status) || [, ''])[1]}${m.list.status ? ' · ' : ''}${watched}${m.episodes ? ` of ${m.episodes}` : ''} watched</span>` : ''}
   </div>`
   if (!m.kitsu && m.episodeList.length) html += '<p class="empty">No sources can be found for this one; only episodes on your PC will play.</p>'
-  html += '<section class="words-box" id="episode-words" hidden></section>'
+  html += `<div class="words-of"><section class="words-box" id="episode-words" hidden></section>${isPhone ? '' : '<select id="words-part" data-change="words-episode" aria-label="Episode"></select>'}</div>`
   html += m.episodeList.length
     ? `<section class="section" id="episode-section">${episodeSection(m, watched)}</section>`
     : '<p class="empty">No episodes out yet.</p>'
@@ -272,11 +272,16 @@ async function markJapanese(m) {
   chip.hidden = false
 }
 
-// How many words you know of the episode Play starts, and its new ones (renderer/words.js). Only with Japanese audio, like
+// How many words you know of one episode, and its new ones (renderer/words.js): the one Play starts, or the one you pick. Only with Japanese audio, like
 // the chip above, and not on a phone: Anki Card Miner is on the PC.
 let pageWords = null
 const leaveWords = () => { pageWords?.stop(); pageWords = null }
-window.addEventListener('hashchange', leaveWords)
+window.addEventListener('hashchange', () => { pickedWords = null; leaveWords() })
+let pickedWords = null // the episode picked on this page
+export function pickWords(episode) {
+  pickedWords = Number(episode)
+  showWords()
+}
 export function showWords() {
   leaveWords()
   const m = current.anime
@@ -284,8 +289,30 @@ export function showWords() {
   if (!box || isPhone || !m?.episodeList.length || current.animeNext?.id !== m.id) return
   box.hidden = true
   if (wantsDub(m.id)) return
-  const { episode } = current.animeNext
-  pageWords = episodeWords(box, { id: m.id, episode, title: m.originalName || m.name, label: `Episode ${episode}`, folds: true })
+  const episode = pickedWords ?? current.animeNext.episode
+  const pick = picker(document.getElementById('words-part'), m.id, [{ parts: m.episodeList.map((e) => ({ part: e.episode, text: `Episode ${e.episode}` })) }], episode)
+  const left = new AbortController()
+  const words = episodeWords(box, { id: m.id, episode, title: m.originalName || m.name, folds: true, onChange: (there) => { if (there) countRest(m, episode, pick, left.signal) } })
+  pageWords = { stop: () => { left.abort(); words.stop() } }
+}
+
+// The other episodes with Japanese subtitles that haven't been counted yet, for the picker: quietly, one at a time with a
+// rest between, from the one shown onwards. Not while a video is open, and 24 at most each time the page is opened. The
+// first one that can't be counted because Anki Card Miner, Anki or Jimaku doesn't answer ends it.
+const REST = 24
+async function countRest(m, episode, pick, left) {
+  if (pick.counting) return
+  pick.counting = true
+  await pick.ready
+  const japanese = new Set((current.jpSubs?.id === m.id ? current.jpSubs : await api(`/api/anime/${m.id}/japanese`).catch(() => ({}))).episodes || [])
+  const all = m.episodeList.map((e) => e.episode).filter((n) => n !== episode && japanese.has(n) && !pick.has(n))
+  for (const n of [...all.filter((x) => x > episode), ...all.filter((x) => x < episode)].slice(0, REST)) {
+    do await new Promise((resolve) => setTimeout(resolve, 3000)); while (!left.aborted && (document.hidden || document.querySelector('.player')))
+    if (left.aborted) return
+    const reply = await api(`/api/words/${m.id}/${n}/fresh`, undefined, { wait: 120000, until: left }).catch(() => null)
+    if (left.aborted || !reply || ['closed', 'anki', 'old', 'site', 'error'].includes(reply.unavailable)) return
+    if (reply.count) pick.set(n, { total: reply.count.total, known: reply.count.known })
+  }
 }
 
 function animeEpisodeCard(m, e, watched) {

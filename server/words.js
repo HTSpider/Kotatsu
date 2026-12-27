@@ -48,6 +48,20 @@ function keep(key, count) {
 // The last count: { total, known, words } or null.
 export const last = (id, episode) => (on() ? read(keyOf(id, episode)) : null)
 
+// Every count kept for a show or manga: { 3: { total, known }, v1: ... }, for the picker beside the line.
+export function counts(id) {
+  const found = {}
+  if (!on()) return found
+  try {
+    for (const name of fs.readdirSync(FOLDER)) {
+      const [, show, part] = /^(\d+)-(v?\d+(?:\.\d+)?)\.json$/.exec(name) || []
+      const count = Number(show) === Number(id) && read(`${show}-${part}`)
+      if (count) found[part] = { total: count.total, known: count.known }
+    }
+  } catch { /* none */ }
+  return found
+}
+
 // How many words were added and marked from these lists, ever. Only the two numbers are kept.
 const made = loadFile('words-made.json', { added: 0, marked: 0 })
 function tally(what, by) {
