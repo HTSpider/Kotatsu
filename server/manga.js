@@ -315,6 +315,24 @@ export async function pages(source, chapterId) {
 }
 
 // Page pictures go through Kotatsu, which adds the "came from" header the sites want.
+// The covers of a manga's Japanese volumes on MangaDex. Only when it's surely the same manga there. Asked once a run.
+const coverSets = new Map()
+export function covers(media) {
+  if (!coverSets.has(media.id)) coverSets.set(media.id, findCovers(media).catch(() => { coverSets.delete(media.id); return {} }))
+  return coverSets.get(media.id)
+}
+async function findCovers(media) {
+  const same = (await SOURCES.mangadex.search(media.romaji || media.name)).find((r) => Number(r.anilist) === media.id)
+  if (!same) return {}
+  const out = {}
+  for (let offset = 0; offset < 400; offset += 100) {
+    const { data } = await fetchText(`https://api.mangadex.org/cover?manga[]=${same.id}&locales[]=ja&limit=100&offset=${offset}`, { json: true })
+    for (const c of data) if (/^\d+$/.test(c.attributes.volume || '')) out[c.attributes.volume] ??= `https://uploads.mangadex.org/covers/${same.id}/${c.attributes.fileName}.512.jpg`
+    if (data.length < 100) break
+  }
+  return out
+}
+
 export async function image(source, url) {
   if (!/^https:\/\//.test(url)) throw new Error('Bad picture address')
   const referer = SOURCES[source]?.referer

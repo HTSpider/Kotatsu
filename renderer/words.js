@@ -161,8 +161,9 @@ export function reasons(box, { why, draw, retry, switchedOff }) {
 // folds: the count is one slim line, and pressing it opens and closes the list under it.
 // For a counted manga chapter (mangawords.js) `episode` is the chapter's number ('v3' for a volume), and `name` what a line
 // calls it. goal: it can be set as the goal (goal.js), above its words.
-// Returns { refresh, has, stop }.
-export function episodeWords(box, { id, episode, title, name = `episode ${episode}`, label = '', folds = false, goal = false, onChange = () => {}, coming = () => false }) {
+// big: the pane on an anime's or a manga's page: large words with their reading on top, and `label` under the count.
+// onCount({ total, known }): each time there's a new count. Returns { refresh, has, stop }.
+export function episodeWords(box, { id, episode, title, name = `episode ${episode}`, label = '', folds = false, goal = false, big = false, onChange = () => {}, onCount = () => {}, coming = () => false }) {
   let count = null // { total, known, about }
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
@@ -185,7 +186,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
       ? `<span class="word-done">${icons.check}${state.what}</span>${state.what === 'Added' ? viewHtml(w.word) : ''}${state.undo && can.mark ? `<button class="btn small" data-w="undo" data-word="${esc(w.word)}" ${off}>Undo</button>` : ''}`
       : `${can.add ? `<button class="pbtn" data-w="add" data-word="${esc(w.word)}" aria-label="Add ${esc(w.word)} to Anki" ${off}>${icons.plus}</button>` : ''}
         ${can.mark ? `<button class="pbtn" data-w="known" data-word="${esc(w.word)}" aria-label="I know ${esc(w.word)}" ${off}>${icons.check}</button>` : ''}`
-    return `<div class="word-row ${state ? 'done' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div>
+    return `<div class="word-row ${state ? 'done' : ''}"><div class="word-what"><div lang="ja">${big && w.reading && w.reading !== w.word ? `<b><ruby>${esc(w.word)}<rt>${esc(w.reading)}</rt></ruby></b>` : `<b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}`}</div>
       <small>${esc(w.meaning)}</small></div>${buttons}</div>`
   }
 
@@ -206,7 +207,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
       const head = '<b></b>'
       const bar = '<div class="words-bar"><i style="width:0"></i></div>'
       const line = `${head}${bar}<span>${esc(label)}</span>`
-      box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}`
+      box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}${big && label ? `<span class="words-from">${esc(label)}</span>` : ''}`
         : list.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
         : `<div class="words-head">${line}</div>`}
         ${goal ? goals.rowHtml(id, episode, title) : ''}${list.length ? '<div class="words-list"></div>' : ''}`
@@ -215,9 +216,12 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
       grid()?.addEventListener('scroll', more)
       grid()?.addEventListener('focusin', more) // Tab can run ahead of the scrolling
     }
-    box.querySelector('.words-head b').textContent = `You know ${count.about ? 'about ' : ''}${count.known} of ${count.total} words`
+    const said = box.querySelector('.words-head b')
+    if (big) said.innerHTML = `<strong>${count.about ? 'About ' : ''}${count.known}</strong> of ${count.total} words known`
+    else said.textContent = `You know ${count.about ? 'about ' : ''}${count.known} of ${count.total} words`
     box.querySelector('.words-bar i').style.width = `${(count.known / count.total) * 100}%`
     if (list.length) drawRows()
+    onCount({ total: count.total, known: count.known })
   }
 
   function drawRows() {

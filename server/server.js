@@ -1524,10 +1524,11 @@ route('GET', '/api/manga/browse', async (req, res, q) => {
 // into chapters, so the page looks the same as any other.
 function volumesView(id) {
   const split = rawsplit.chaptersOf(id)
-  const onPC = Object.keys(raws.downloaded(id)).length
+  const volumeList = Object.keys(raws.downloaded(id)).map(Number)
+  const onPC = volumeList.length
   if (onPC && !rawsplit.busy(id) && rawsplit.needsSplit(id)) rawsplit.splitAll(id).catch(() => {})
   const chapterList = Object.keys(split).map(Number).sort((a, b) => a - b).map((n) => ({ id: `vol-${n}`, number: n, title: `Chapter ${n}`, volume: split[n].volume }))
-  return { chapterList, downloaded: chapterList.map((c) => c.number), volumesOnPC: onPC, nextVolume: raws.nextInBundle(id), splitting: rawsplit.busy(id) || raws.splitting.has(String(id)) }
+  return { chapterList, downloaded: chapterList.map((c) => c.number), volumesOnPC: onPC, volumeList, nextVolume: raws.nextInBundle(id), splitting: rawsplit.busy(id) || raws.splitting.has(String(id)) }
 }
 // Progress of splitting (and of unpacking an all-in-one download first), for the card on the manga page.
 route('GET', /^\/api\/raws\/(\d+)\/split$/, async (req, res, q, [id]) => {
@@ -1656,6 +1657,12 @@ route('POST', /^\/api\/manga\/(\d+)\/words$/, async (req, res, q, [id]) => {
 route('POST', /^\/api\/manga\/(\d+)\/words\/stop$/, async (req, res, q, [id]) => {
   mangawords.stopCount(id, (await readBody(req)).chapter)
   send(res, 200, { ok: true })
+})
+
+// Each volume's own cover, from MangaDex, for the row of volumes: { 1: address, ... }.
+route('GET', /^\/api\/manga\/(\d+)\/covers$/, async (req, res, q, [id]) => {
+  const found = await manga.covers(await anilist.mangaMedia(id))
+  send(res, 200, Object.fromEntries(Object.entries(found).map(([v, u]) => [v, `/api/manga/image?s=mangadex&u=${encodeURIComponent(u)}`])))
 })
 
 route('GET', '/api/manga/image', async (req, res, q) => {
@@ -2113,7 +2120,7 @@ if (settings.omdbKey && omdbKeyOf(settings.omdbKey) !== settings.omdbKey) {
 const settingsWatchers = []
 export const watchSettings = (fn) => settingsWatchers.push(fn)
 
-const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), switchMainScreen: settings.switchMainScreen !== false, folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), japaneseWords: words.on(), omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), subdlKey: Boolean(settings.subdlKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
+const safeSettings = () => ({ letterboxd: seen.status(), cloud: cloud.status(), phoneApp: pcsync.enabled, background: Boolean(settings.background), startWithWindows: Boolean(settings.startWithWindows), switchMainScreen: settings.switchMainScreen !== false, folders: settings.folders, keepSeeding: settings.keepSeeding, englishTitles: Boolean(settings.englishTitles), japaneseWords: words.on(), wordsSide: settings.wordsOpen?.side !== false, omdbKey: Boolean(settings.omdbKey), tmdbKey: Boolean(settings.tmdbKey), claudeKey: Boolean(settings.claudeKey), quality: settings.quality || '1080', jimakuKey: Boolean(settings.jimakuKey), subdlKey: Boolean(settings.subdlKey), trakt: trakt.status(), afterFinish: settings.afterFinish || 'keep',
   discord: { on: Boolean(settings.discord?.on), appId: settings.discord?.appId || '' } })
 route('GET', '/api/settings', async (req, res) => send(res, 200, safeSettings()))
 // Updates (installed copies): where it stands; look now, get the one that's out, put it in now, or automatic on/off.
@@ -2194,7 +2201,7 @@ route('POST', '/api/settings', async (req, res) => {
   }
   if (!req.fromPhone && b.wordsOpen && typeof b.wordsOpen === 'object') {
     settings.wordsOpen = { ...settings.wordsOpen }
-    for (const where of ['page', 'player']) if (typeof b.wordsOpen[where] === 'boolean') settings.wordsOpen[where] = b.wordsOpen[where]
+    for (const where of ['page', 'player', 'side']) if (typeof b.wordsOpen[where] === 'boolean') settings.wordsOpen[where] = b.wordsOpen[where]
   }
   if (!req.fromPhone && typeof b.switchMainScreen === 'boolean') settings.switchMainScreen = b.switchMainScreen
   if (!req.fromPhone && typeof b.startWithWindows === 'boolean') {

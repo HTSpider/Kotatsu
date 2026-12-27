@@ -2,6 +2,10 @@
 const svg = (body, extra = '') => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${body}</svg>`
 
 export const icons = {
+  more: svg('<circle cx="5" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="19" cy="12" r=".9"/>', 'stroke-width="2"'),
+  flag: svg('<path d="M6 21V4h11l-2 4 2 4H6"/>', 'stroke-width="2"'),
+  user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>'),
+  phone: svg('<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'),
   filter: svg('<path d="M4 6h16M7 12h10M10 18h4"/>'),
   home: svg('<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>'),
   // A clapperboard, a face with big anime eyes, an open book: easy to tell apart.

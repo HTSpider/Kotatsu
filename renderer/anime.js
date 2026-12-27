@@ -1,10 +1,11 @@
 // The Anime tab and anime pages: your AniList lists, the episodes on your PC, and everything else to stream or download.
-import { api, esc, trailerFrame, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills, pageKind, goingOfKind, kindRows, deleteButton } from './app.js'
+import { api, esc, toast, clock, bg, hero, current, showSources, resumeCard, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills, pageKind, goingOfKind, kindRows, deleteButton } from './app.js'
 import { openPlayer } from './player.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 import { isPhone } from './phone.js'
 import { episodeWords, picker } from './words.js'
+import { fact, loadKnown, menu, setKnown, showWordsButton, titleBody, titleHero, wordsHere } from './titlepage.js'
 
 const LISTS = [['CURRENT', 'Watching'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rewatching']]
 const FORMATS = { TV: 'TV', TV_SHORT: 'TV Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }
@@ -127,15 +128,10 @@ export async function animePage(params) {
 // ----- One anime -----
 
 export async function animeTitle(params, [id]) {
-  const [m, progress] = await Promise.all([api(`/api/anime/${id}`), api('/api/progress')])
+  const [m, progress, settings] = await Promise.all([api(`/api/anime/${id}`), api('/api/progress'), api('/api/settings').catch(() => null)])
   current.anime = m
   current.animeProgress = progress.find((p) => p.id === `al${id}`) || null
   const watched = watchedCount(m)
-  const chips = [
-    ...(score(m) ? [`<span class="chip score">★ ${score(m)}</span>`] : []),
-    ...[FORMATS[m.format] || m.format, m.episodes ? `${m.episodes} episodes` : '', STATUS[m.status], [m.season && m.season[0] + m.season.slice(1).toLowerCase(), m.year].filter(Boolean).join(' '), ...m.genres.slice(0, 3)]
-      .filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`),
-  ]
   // Play carries on from where you are in Kotatsu (on a rewatch, the episode you're rewatching), else after the last
   // episode AniList has; a show you've watched all of starts again from episode 1.
   const mine = ownPlace(m)
@@ -147,30 +143,27 @@ export async function animeTitle(params, [id]) {
     const ep = saved && !saved.finished ? saved.episode : next
     api('/api/warm', saved?.episode === ep && saved.stream ? { stream: saved.stream } : { anilistId: m.id, episode: ep }).catch(() => {})
   }
-  let html = hero([{ background: m.background || m.poster, title: m.name }], { short: true })
-  html += `<div class="content"><div class="title-top">
-    <div class="cover" ${bg(m.poster)}></div>
-    <div class="head">
-      <h1>${esc(m.name)}</h1>
-      ${m.english && m.english !== m.name ? `<div class="muted" style="font-size:16px">${esc(m.english)}${m.native ? ` · <span lang="ja">${esc(m.native)}</span>` : ''}</div>` : m.native ? `<div class="muted" lang="ja" style="font-size:16px">${esc(m.native)}</div>` : ''}
-      <div class="chips" style="display:flex;flex-wrap:wrap;gap:8px">${chips.join('')}<span class="chip jp-chip" id="jp-chip" hidden></span></div>
-    </div>
-    ${trailerFrame(m.trailer)}
-  </div>
-  <div class="title-head">
-    ${m.description ? `<p class="description" style="white-space:pre-line">${esc(m.description)}</p>` : ''}${(m.description || '').length > 240 ? '<button class="more-btn" data-action="more">More</button>' : ''}
-    ${m.studios.length ? `<div class="people">Studio ${esc(m.studios.join(', '))}</div>` : ''}
-  </div>
-  <div class="buttons">
-    ${m.episodeList.length ? `<button class="btn primary" data-action="anime-play" data-episode="${next}">${icons.play}${watched ? `Play episode ${next}` : 'Play'}</button>` : ''}
-    ${m.episodeList.length && m.kitsu ? `<button class="btn" data-action="anime-download-panel">${icons.download}Download</button>` : ''}
-    ${m.kitsu ? `<div class="audio-pick" role="group" aria-label="Audio"><span>Audio</span><button class="${wantsDub(m.id) ? '' : 'on'}" data-action="anime-audio" data-audio="ja" aria-pressed="${!wantsDub(m.id)}">Japanese</button><button class="${wantsDub(m.id) ? 'on' : ''}" data-action="anime-audio" data-audio="en" aria-pressed="${wantsDub(m.id)}">English</button></div>` : ''}
-    ${m.loggedIn && !['CURRENT', 'REPEATING'].includes(m.list?.status) ? `<button class="btn" data-action="anime-watching" data-id="${m.id}" data-status="${m.list?.status === 'COMPLETED' ? 'REPEATING' : 'CURRENT'}" title="Puts it on your AniList so it shows in Up next on Home">${m.list?.status === 'COMPLETED' ? 'Start rewatching' : 'Add to Watching'}</button>` : ''}
-    ${m.loggedIn && (!m.list || m.list.status === 'PLANNING') ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${m.list?.status === 'PLANNING'}" title="Saved to your AniList Planning list">${icons.plan}<span>${m.list?.status === 'PLANNING' ? 'In Planning' : 'Add to Planning'}</span></button>` : ''}
-    ${m.loggedIn && m.list ? `<span class="list-count">${(LISTS.find(([s]) => s === m.list.status) || [, ''])[1]}${m.list.status ? ' · ' : ''}${watched}${m.episodes ? ` of ${m.episodes}` : ''} watched</span>` : ''}
-  </div>`
+  const dub = wantsDub(m.id)
+  const seg = (name, list) => `<div class="seasons" role="group" aria-label="${name}">${list}</div>`
+  const planning = m.list?.status === 'PLANNING'
+  const extras = [
+    m.loggedIn && !['CURRENT', 'REPEATING'].includes(m.list?.status) ? `<button data-action="anime-watching" data-id="${m.id}" data-status="${m.list?.status === 'COMPLETED' ? 'REPEATING' : 'CURRENT'}">${m.list?.status === 'COMPLETED' ? 'Start rewatching' : 'Add to Watching'}</button>` : '',
+    /^[\w-]{11}$/.test(m.trailer || '') ? `<button data-action="trailer" data-id="${m.trailer}">Watch the trailer</button>` : '',
+  ].join('')
+  const names = [m.english !== m.name && m.english, m.native].filter(Boolean)
+  const head = titleHero({
+    name: m.name, poster: m.poster, background: m.background, description: m.description,
+    meta: [score(m) && fact(`★ ${score(m)}`), fact([m.season && m.season[0] + m.season.slice(1).toLowerCase(), m.year].filter(Boolean).join(' ')), fact(STATUS[m.status]),
+      m.format !== 'TV' && fact(FORMATS[m.format] || m.format), m.episodes && fact(`${m.episodes} episode${m.episodes === 1 ? '' : 's'}`), fact(m.genres.slice(0, 3).join(', ')), '<span id="jp-chip" hidden></span>'],
+    about: `${names.length ? `<div class="people">${names.map((n) => `<span ${n === m.native ? 'lang="ja"' : ''}>${esc(n)}</span>`).join('')}</div>` : ''}${m.studios.length ? `<div class="people">Studio ${esc(m.studios.join(', '))}</div>` : ''}`,
+    actions: `${m.episodeList.length ? `<button class="btn primary" data-action="anime-play" data-episode="${next}">${icons.play}${watched ? `Play episode ${next}` : 'Play'}</button>` : ''}
+      ${m.episodeList.length && m.kitsu ? `<button class="btn" data-action="anime-download-panel">${icons.download}Download</button>` : ''}
+      ${m.loggedIn && (!m.list || planning) ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${planning}">${icons.plan}<span>${planning ? 'In Planning' : 'Plan'}</span></button>` : ''}
+      ${menu('More', extras, 'btn icon', 'title-more')}`,
+    side: m.kitsu ? seg('Audio', [['ja', '日本語', 'Japanese audio'], ['en', 'English', 'English audio']].map(([l, t, n]) => `<button class="${(l === 'en') === dub ? 'on' : ''}" lang="${l}" data-action="anime-audio" data-audio="${l}" aria-label="${n}" aria-pressed="${(l === 'en') === dub}">${t}</button>`).join('')) : '',
+  })
+  let html = ''
   if (!m.kitsu && m.episodeList.length) html += '<p class="empty">No sources can be found for this one; only episodes on your PC will play.</p>'
-  html += `<div class="words-of"><section class="words-box" id="episode-words" hidden></section>${isPhone ? '' : '<select id="words-part" data-change="words-episode" aria-label="Episode"></select>'}</div>`
   html += m.episodeList.length
     ? `<section class="section" id="episode-section">${episodeSection(m, watched)}</section>`
     : '<p class="empty">No episodes out yet.</p>'
@@ -180,7 +173,10 @@ export async function animeTitle(params, [id]) {
   if (m.related.length) {
     html += `<section class="section"><div class="section-head"><h2>Related</h2></div><div class="posters">${m.related.map((r) => animeCard(r, { sub: r.relation.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) })).join('')}</div></section>`
   }
-  return html + '</div>'
+  const words = m.episodeList.length && !isPhone ? wordsHere(settings) : null
+  if (words) loadKnown(m.id)
+  const step = (by, name) => `<button class="pbtn" data-action="words-step" data-by="${by}" aria-label="${name}">${icons.back}</button>`
+  return head + titleBody(html, words, `<div class="stepper">${step(-1, 'The episode before')}<select id="words-part" data-change="words-episode" aria-label="Episode"></select>${step(1, 'The episode after')}</div>`)
 }
 
 // Where you are in this show in Kotatsu itself, when that's the latest word (see seenCount). null when AniList is the
@@ -200,8 +196,8 @@ const EP_RANGE = 100
 const pickedEpisodes = new Map()
 function episodeSection(m, watched) {
   const list = m.episodeList
-  const head = `<div class="section-head"><h2>Episodes <span class="count">${list.length}</span></h2></div>`
-  if (list.length <= 26) return head + `<div class="episodes">${list.map((e) => animeEpisodeCard(m, e, watched)).join('')}</div>`
+  const head = `<div class="section-head"><h2>Episodes</h2><span class="muted">${watched ? `${watched} of ${Math.max(m.episodes || 0, list.length)} watched` : list.length > 26 ? list.length : ''}</span>${showWordsButton}</div>`
+  if (list.length <= 26) return head + `<div class="eps">${list.map((e) => animeEpisodeCard(m, e, watched)).join('')}</div>`
   const p = current.animeProgress
   // The episode you're up to (on a rewatch, the one you're rewatching), so its tab of 100 is the one open.
   const nextEp = current.animeNext?.id === m.id ? current.animeNext.episode : list.find((e) => e.episode > watched)?.episode
@@ -227,7 +223,6 @@ export function showEpisodeRange(i) {
   pickedEpisodes.set(m.id, Number(i))
   const box = document.getElementById('episode-section')
   if (box) box.innerHTML = episodeSection(m, watchedCount(m))
-  markJapanese(m)
   markFiller(m)
 }
 
@@ -235,23 +230,22 @@ export function showEpisodeRange(i) {
 async function markFiller(m) {
   const is = await fillerOf(m.id)
   if (current.anime?.id !== m.id) return
-  // The Filler switch beside Audio, only for shows that have filler: Skip leaves filler out of Next episode and Home.
-  const buttons = document.querySelector('#page .buttons')
-  if (is.size && buttons && !buttons.querySelector('.filler-pick')) {
+  // The Filler switch in the … menu, only for shows that have filler: Skip leaves filler out of Next episode and Home.
+  const more = document.getElementById('title-more')
+  if (is.size && more && !more.querySelector('.filler-pick')) {
     const skip = skipsFiller(m.id)
-    const pick = `<div class="audio-pick filler-pick" role="group" aria-label="Filler"><span>Filler</span><button class="${skip ? '' : 'on'}" data-action="anime-filler" data-filler="watch" aria-pressed="${!skip}">Watch</button><button class="${skip ? 'on' : ''}" data-action="anime-filler" data-filler="skip" aria-pressed="${skip}">Skip</button></div>`
-    const audio = buttons.querySelector('.audio-pick')
-    audio ? audio.insertAdjacentHTML('afterend', pick) : buttons.insertAdjacentHTML('beforeend', pick)
+    more.hidden = false
+    more.querySelector('.pop').insertAdjacentHTML('beforeend', `<div class="pop-row filler-pick"><span>Filler</span><div class="seasons" role="group" aria-label="Filler"><button class="${skip ? '' : 'on'}" data-action="anime-filler" data-filler="watch" aria-pressed="${!skip}">Watch</button><button class="${skip ? 'on' : ''}" data-action="anime-filler" data-filler="skip" aria-pressed="${skip}">Skip</button></div></div>`)
   }
   for (const el of document.querySelectorAll('#episode-section [data-episode]')) {
-    const tile = el.closest('.ch-tile, .episode')
+    const tile = el.closest('.ch-tile, .ep')
     if (!tile || !is.has(Number(el.dataset.episode)) || tile.querySelector('.filler')) continue
-    ;(tile.querySelector('.num') || tile).insertAdjacentHTML('beforeend', '<i class="filler">Filler</i>')
+    ;(tile.querySelector('.ep-meta') || tile).insertAdjacentHTML('beforeend', '<i class="filler">Filler</i>')
     if (tile.title) tile.title += ' · Filler'
   }
 }
 
-// Which episodes have Japanese subtitles (from Jimaku): a chip at the top, and a small "JP" on those episodes.
+// Which episodes have Japanese subtitles (from Jimaku): said with the facts at the top.
 async function markJapanese(m) {
   const chip = document.getElementById('jp-chip')
   if (!chip) return
@@ -261,13 +255,12 @@ async function markJapanese(m) {
   current.jpSubs = r
   if (current.anime?.id !== m.id || !document.getElementById('jp-chip')) return
   if (r.needsKey) {
-    chip.innerHTML = '<a href="#/settings">Japanese subtitles: add a Jimaku key</a>'
+    chip.innerHTML = '<button data-action="settings-go" data-group="accounts" data-svc="jimaku">Japanese subtitles: add a Jimaku key</button>'
   } else if (r.problem) {
     chip.textContent = 'Japanese subtitles: Jimaku didn\'t answer'
   } else {
     const n = r.episodes?.length || 0
-    chip.textContent = !n ? 'No Japanese subtitles' : n >= m.episodeList.length ? 'Japanese subtitles' : `Japanese subtitles · ${n} of ${m.episodeList.length}`
-    chip.classList.toggle('on', n > 0)
+    chip.textContent = !n ? 'No Japanese subtitles' : n >= m.episodeList.length ? 'Japanese subtitles' : `Japanese subtitles on ${n} of ${m.episodeList.length}`
   }
   chip.hidden = false
 }
@@ -288,12 +281,22 @@ export function showWords() {
   const box = document.getElementById('episode-words')
   if (!box || isPhone || !m?.episodeList.length || current.animeNext?.id !== m.id) return
   box.hidden = true
+  box.innerHTML = ''
+  box.closest('.t-body').classList.toggle('no-words', wantsDub(m.id))
   if (wantsDub(m.id)) return
   const episode = pickedWords ?? current.animeNext.episode
-  const pick = picker(document.getElementById('words-part'), m.id, [{ parts: m.episodeList.map((e) => ({ part: e.episode, text: `Episode ${e.episode}` })) }], episode)
+  const all = m.episodeList.map((e) => e.episode)
+  const at = all.indexOf(episode)
+  for (const b of document.querySelectorAll('[data-action="words-step"]')) b.disabled = all[at + Number(b.dataset.by)] === undefined
+  const pick = picker(document.getElementById('words-part'), m.id, [{ parts: all.map((n) => ({ part: n, text: `Episode ${n}` })) }], episode)
   const left = new AbortController()
-  const words = episodeWords(box, { id: m.id, episode, title: m.originalName || m.name, folds: true, onChange: (there) => { if (there) countRest(m, episode, pick, left.signal) } })
+  const words = episodeWords(box, { id: m.id, episode, title: m.originalName || m.name, big: true, onCount: (count) => setKnown(m.id, episode, count), onChange: (there) => { if (there) countRest(m, episode, pick, left.signal) } })
   pageWords = { stop: () => { left.abort(); words.stop() } }
+}
+export function stepWords(by) {
+  const all = current.anime.episodeList.map((e) => e.episode)
+  const to = all[all.indexOf(pickedWords ?? current.animeNext.episode) + Number(by)]
+  if (to !== undefined) pickWords(to)
 }
 
 // The other episodes with Japanese subtitles that haven't been counted yet, for the picker: quietly, one at a time with a
@@ -311,29 +314,32 @@ async function countRest(m, episode, pick, left) {
     if (left.aborted) return
     const reply = await api(`/api/words/${m.id}/${n}/fresh`, undefined, { wait: 120000, until: left }).catch(() => null)
     if (left.aborted || !reply || ['closed', 'anki', 'old', 'site', 'error'].includes(reply.unavailable)) return
-    if (reply.count) pick.set(n, { total: reply.count.total, known: reply.count.known })
+    if (reply.count) {
+      const count = { total: reply.count.total, known: reply.count.known }
+      pick.set(n, count)
+      setKnown(m.id, n, count)
+    }
   }
 }
 
+// One episode: press the picture to play it; its … has the rest. The next one to watch has a ring round it.
 function animeEpisodeCard(m, e, watched) {
   const p = current.animeProgress
   const local = m.onDisk.includes(e.episode)
   const seen = e.episode <= watched
+  const next = e.episode === current.animeNext?.episode
   const watching = p && p.episode === e.episode && !p.finished && p.position > 30
-  return `<div class="episode ${seen ? 'seen' : ''}">
-    <button class="shot" ${bg(e.thumbnail || m.background)} data-action="anime-sources" data-episode="${e.episode}" aria-label="Choose a source for episode ${e.episode}">
-      <span class="num-badge">${e.episode}</span>
-      ${seen ? '<span class="watched">Watched</span>' : local ? '<span class="watched saved">On your PC</span>' : ''}
-      ${watching ? `<div class="bar"><i style="width:${Math.round((p.position / (p.duration || 1)) * 100)}%"></i></div>` : ''}
-    </button>
-    <div class="num">Episode ${e.episode} <span>- ${esc(e.name)}</span></div>
-    ${e.japanese ? `<div class="muted" lang="ja" style="font-size:13px;margin-top:-6px">${esc(e.japanese)}</div>` : ''}
-    ${e.overview ? `<p>${esc(e.overview)}</p>` : ''}
-    <div class="buttons">
-      <button class="btn small primary" data-action="anime-play" data-episode="${e.episode}">${icons.play}${watching ? `Resume ${clock(p.position)}` : 'Play'}</button>
-      ${local ? `<button class="btn small" data-action="anime-reveal" data-episode="${e.episode}" title="Show it in File Explorer">On your PC</button>` : `<button class="btn small" data-action="anime-download" data-episode="${e.episode}">${icons.download}Download</button>`}
-      <button class="btn small" data-action="anime-sources" data-episode="${e.episode}">Choose source</button>
-    </div>
+  const named = e.name && e.name !== `Episode ${e.episode}`
+  const inside = `${e.overview ? `<p>${esc(e.overview)}</p>` : ''}
+    ${local ? `<button data-action="anime-reveal" data-episode="${e.episode}">Show the file</button>` : `<button data-action="anime-download" data-episode="${e.episode}">Download</button>`}
+    <button data-action="anime-sources" data-episode="${e.episode}">Choose a source</button>
+    <button class="to-words" data-action="words-pick" data-episode="${e.episode}">See its words</button>`
+  return `<div class="ep ${seen ? 'seen' : ''} ${next ? 'next' : ''}">
+    <button class="shot" ${bg(e.thumbnail || m.background)} data-action="anime-play" data-episode="${e.episode}" aria-label="Play episode ${e.episode}${named ? `, ${esc(e.name)}` : ''}">
+      <i class="go">${icons.play}</i>${watching ? `<i class="bar"><i style="width:${Math.round((p.position / (p.duration || 1)) * 100)}%"></i></i>` : ''}</button>
+    <div class="ep-line"><div class="ep-text"><b title="${esc(e.japanese || '')}">${named ? `${e.episode}. ${esc(e.name)}` : `Episode ${e.episode}`}</b>
+      <div class="ep-meta"><span>${watching ? `At ${clock(p.position)}` : seen ? `${icons.check}Watched` : next ? 'Next' : e.runtime ? `${e.runtime} min` : ''}</span>${local ? '<span>On your PC</span>' : ''}<span class="known" data-known="${e.episode}"></span></div></div>
+      ${menu(`More for episode ${e.episode}`, inside, 'pbtn')}</div>
   </div>`
 }
 
