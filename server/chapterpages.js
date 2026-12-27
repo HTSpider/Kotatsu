@@ -7,6 +7,9 @@ import * as rawsplit from './rawsplit.js'
 
 export const usesVolumes = (id) => manga.savedMatch(manga.keyFor(id, true))?.source === 'volumes'
 
+// The chapters of a volume on this PC, in order.
+export const volumeChapters = (id, volume) => Object.entries(rawsplit.chaptersOf(id)).filter(([, c]) => c.volume === Number(volume)).map(([n]) => Number(n)).sort((a, b) => a - b)
+
 // { files, volume } for pages on this PC (volume: cut from a volume, not a downloaded chapter), { source, urls } for
 // pages on a site, or null when no site could open it.
 export async function chapterPages(id, number, ja) {

@@ -5,10 +5,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
 
-const fileOf = (id, chapter) => path.join(app.getPath('userData'), 'words', `${Number(id)}-${Number(chapter)}.text.json`)
+// A volume is counted like a chapter, and goes by 'v3' where a chapter or an episode has its number.
+export const isVolume = (part) => /^v\d+(\.\d+)?$/.test(part)
+export const partOf = (part) => (isVolume(part) ? String(part) : Number(part))
+
+const fileOf = (id, chapter) => path.join(app.getPath('userData'), 'words', `${Number(id)}-${partOf(chapter)}.text.json`)
 export function textOf(id, chapter) {
   try {
     const text = JSON.parse(fs.readFileSync(fileOf(id, chapter), 'utf8'))
+    if (isVolume(chapter)) return together(id, text.chapters)
     return Array.isArray(text.pages) ? text : null
   } catch {
     return null
@@ -20,6 +25,11 @@ export function keepText(id, chapter, text) {
     fs.writeFileSync(file + '.tmp', JSON.stringify(text))
     fs.renameSync(file + '.tmp', file)
   } catch { /* read again next time */ }
+}
+// A volume's file only says which chapters it has: { chapters }. Its text is theirs, one after another.
+function together(id, chapters) {
+  const texts = chapters.map((chapter) => textOf(id, chapter) || { of: 1, pages: [] }) // 1: not read yet, so the volume isn't complete
+  return { of: texts.reduce((sum, t) => sum + t.of, 0), pages: texts.flatMap((t) => t.pages), chapters }
 }
 export const bubblesOf = (text) => text.pages.flatMap((page) => page || [])
 export const missedIn = (text) => text.pages.filter((page) => !page).length

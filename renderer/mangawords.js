@@ -1,24 +1,25 @@
 // "You know about 33 of 93 words" for a Japanese manga chapter: on the manga's page and beside the pages in the reader.
 // Its pages are only read when you press Count words (server/mangawords.js). Once counted, it's the same line and list as
 // an anime episode's (words.js).
-import { api, esc } from './app.js'
+import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
 import { episodeWords, reasons, recall, steady } from './words.js'
 
 // Counts under way. The page and the reader share one for the same chapter, so it holds one of the window's six connections,
 // however many places show it. It ends when Stop is pressed, or once the chapter's pages have been left.
-const jobs = new Map() // chapter -> { id, chapter, quiet, page, of, waiting, loading, seen, left }
+const jobs = new Map() // chapter -> { id, chapter, quiet, page, of, waiting, loading, part, parts, seen, title, left }
 const views = new Set()
+const isVolume = (part) => String(part).startsWith('v')
 const showing = (key) => [...views].filter((v) => v.key === key)
 
 // quiet: looking whether Anki is open yet, which asks nothing of the pages: the line saying it's closed stays meanwhile.
-function start(key, id, chapter, quiet = false) {
+function start(key, id, chapter, title, quiet = false) {
   if (jobs.has(key)) {
     if (!quiet) jobs.get(key).quiet = false
     for (const v of showing(key)) v.draw()
     return
   }
-  const job = { id, chapter, quiet, page: 0, of: 0, waiting: false, loading: false, seen: '', left: new AbortController() }
+  const job = { id, chapter, title, quiet, page: 0, of: 0, waiting: false, loading: false, seen: '', left: new AbortController() }
   jobs.set(key, job)
   follow(key, job)
   for (const v of showing(key)) v.draw()
@@ -39,6 +40,8 @@ async function follow(key, job) {
     if (jobs.get(key) !== job) return
     if (now.reply) {
       jobs.delete(key)
+      const count = now.reply.count
+      if (isVolume(job.chapter) && count?.total && !showing(key).length) toast(`${job.title}, volume ${job.chapter.slice(1)}: you know about ${count.known} of ${count.total} words`)
       for (const v of showing(key)) v.done(now.reply)
       return
     }
@@ -59,16 +62,18 @@ function stop(key) {
 function dropped(key, since = Date.now()) {
   const job = jobs.get(key)
   if (!job || showing(key).length) return
+  if (isVolume(job.chapter)) return // many minutes: it goes on while you do something else, until Stop
   if (views.size || location.hash.split('?')[0] !== `#/manga/${job.id}` || Date.now() - since > 60000) return stop(key)
   setTimeout(dropped, 250, key, since)
 }
 
 // Draws into `box`. folds: the manga's page, with one slim line and its own Count words button (`button`). Otherwise the
-// reader's panel, which has the button in it. onChange(true) once it's known that Japanese words is on.
+// reader's panel, which has the button in it. chapter: its number, or 'v3' for a volume. now: counted without waiting for a
+// press, unless it was before. onChange(true) once it's known that Japanese words is on.
 // Returns { stop }.
-export function chapterWords(box, { id, chapter, title, label = '', folds = false, button = null, onChange = () => {} }) {
+export function chapterWords(box, { id, chapter, title, label = '', folds = false, button = null, now = false, onChange = () => {} }) {
   const key = `${id}:${chapter}`
-  const name = `chapter ${chapter}`
+  const name = isVolume(chapter) ? `volume ${chapter.slice(1)}` : `chapter ${chapter}`
   let on = false
   let why = null
   let list = null // the counted chapter's words, once there are any
@@ -91,12 +96,12 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     if (job) {
       why = null
       const page = Math.min(job.page + 1, job.of)
-      const text = `${job.waiting ? 'Waiting, something is full screen' : job.loading ? 'Anki Card Miner is getting ready' : 'Counting words'}${job.of ? `, page ${page} of ${job.of}` : ''}`
+      const text = `${job.waiting ? 'Waiting, something is full screen' : job.loading ? 'Anki Card Miner is getting ready' : 'Counting words'}${job.parts > 1 ? `, chapter ${job.part} of ${job.parts}` : ''}${job.of ? `, page ${page} of ${job.of}` : ''}`
       const bar = '<div class="words-bar"><i style="width:0"></i></div>'
       const end = '<button class="btn small" data-w="stop">Stop</button>'
       put(folds ? `<div class="words-head words-count"><b></b>${bar}${said}${end}</div>` : `<div class="words-head words-count"><b></b>${end}</div>${bar}`)
       box.querySelector('b').textContent = text
-      box.querySelector('.words-bar i').style.width = `${job.of ? (page / job.of) * 100 : 0}%`
+      box.querySelector('.words-bar i').style.width = `${job.of ? (((job.part || 1) - 1 + page / job.of) / (job.parts || 1)) * 100 : 0}%`
     } else {
       put(`${why ? reason.line(name, label) : ''}
         ${folds || why === 'none' ? '' : `<button class="btn count-btn" data-w="count">${icons.words}Count words</button>`}`)
@@ -106,7 +111,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     box.onclick = (e) => {
       const what = e.target.closest('[data-w]')?.dataset.w
       if (what === 'stop') stop(key)
-      else if (what === 'count') start(key, id, chapter)
+      else if (what === 'count') start(key, id, chapter, title)
       else if (what === 'open') reason.open()
     }
   }
@@ -117,7 +122,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     if (button) button.hidden = true
   }
   // This chapter's count was asked for, so once Anki Card Miner or Anki is open it goes on by itself.
-  const reason = reasons(box, { why: () => why, draw, retry: () => start(key, id, chapter, why === 'anki'), switchedOff })
+  const reason = reasons(box, { why: () => why, draw, retry: () => start(key, id, chapter, title, why === 'anki'), switchedOff })
 
   function showList({ missed = 0 }) {
     reason.stop() // the list looks by itself
@@ -129,7 +134,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     const line = box.hidden ? '' : box.querySelector('b')?.textContent
     box.innerHTML = line ? `<div class="words-head"><b>${esc(line)}</b>${label ? `<span>${esc(label)}</span>` : ''}</div>` : ''
     box.hidden = !line
-    list = episodeWords(box, { id, episode: chapter, title, name, label: [label, less].filter(Boolean).join(', '), folds })
+    list = episodeWords(box, { id, episode: chapter, title, name, label: [label, less].filter(Boolean).join(', '), folds, goal: true })
   }
   function done(reply) {
     if (stopped || list) return
@@ -143,7 +148,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
 
   const mine = { key, draw, done }
   views.add(mine)
-  if (button) button.onclick = () => start(key, id, chapter)
+  if (button) button.onclick = () => start(key, id, chapter, title)
   api(`/api/words/${id}/${chapter}`).then((reply) => {
     if (stopped) return
     recall(reply.open)
@@ -152,6 +157,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     if (reply.count?.total) showList(reply.count)
     else {
       if (reply.count) why = 'none'
+      if (now && !why && !jobs.has(key)) start(key, id, chapter, title)
       draw()
     }
     onChange(true)

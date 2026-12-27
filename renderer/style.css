@@ -1216,6 +1216,27 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .next-card .next-buttons { flex-wrap: wrap; }
 .player.words-open .next-card [data-p="words"] { display: none; }
 
+/* The goal (renderer/goal.js): under the count in an opened list, and on Home. */
+.goal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.goal-row b { font-size: 15px; }
+.folded .goal-row { display: none; }
+.goal-row [data-goal="stop"] { margin-left: auto; }
+.goal-step { display: inline-flex; align-items: center; gap: 2px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.goal-step .pbtn:disabled { opacity: .3; cursor: default; }
+.goal-do { display: inline-flex; align-items: center; gap: 4px; }
+.goal-home .words-head { align-items: center; gap: 20px; }
+.goal-home .words-head a { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: inherit; text-decoration: none; }
+.goal-home .words-head a b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-home .words-head a:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.goal-home .words-bar { flex: 1; min-width: 40px; }
+.goal-words { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 2px 28px; }
+.goal-words .word-row { box-shadow: none; }
+/* Which chapter or volume: at the start of the line, over the room its box leaves for it. */
+.words-of { position: relative; }
+#words-part { position: absolute; top: 9px; left: 10px; width: 136px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: #33333B; color: var(--text); font: inherit; font-size: 14px; }
+#episode-words[hidden] + #words-part { display: none; }
+.words-of #episode-words .words-head { padding-left: 162px; }
+
 /* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
 .words-count { align-items: center; }
 #episode-words .words-count .btn { flex: none; margin: -8px -6px -8px 0; }
