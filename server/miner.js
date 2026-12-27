@@ -46,6 +46,18 @@ export async function words(route, body, timeout, drop = null) {
   }
 }
 
+// Opens Anki's own window on one card, as View in Anki does in Anki Card Miner. (A test copy asks its made-up one.)
+const ANKI = process.env.KOTATSU_MINER ? `${MINER}/anki` : 'http://127.0.0.1:8765'
+export async function viewCard(note) {
+  try {
+    const response = await fetch(ANKI, { method: 'POST', body: JSON.stringify({ action: 'guiBrowse', version: 6, params: { query: `nid:${Number(note)}` } }), signal: AbortSignal.timeout(20000) })
+    const { error } = await response.json()
+    return error ? { error: `Anki couldn't show the card: ${error}` } : { ok: true }
+  } catch {
+    return { error: 'Open Anki to see the card.' }
+  }
+}
+
 // Whether something is listening on the miner's port, in a few ms when it is. Windows takes about 2 seconds to say
 // nobody is there, so no answer within 0.2 s counts as closed.
 export function isOpen() {

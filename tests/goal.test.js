@@ -39,7 +39,7 @@ const names = (list) => list.map((w) => w.word)
 test('a volume as a goal: counted as one, five a day, undo, one refused, and a restart', { timeout: 20000 }, async () => {
   settings.japaneseWords = true
   const seen = []
-  const options = { screen: () => ({ full: async () => false, stop() {} }), pause: 20, change: (s) => seen.push(`${s.part}/${s.parts}`) }
+  const options = { screen: () => ({ full: async () => false, stop() {} }), pause: 20, listOf: async () => null, change: (s) => seen.push(`${s.part}/${s.parts}`) }
   const { count, add } = await mangawords.count(7, 'v1', options)
   assert.deepEqual([add, count.total, count.known, count.about, names(count.words)], [true, 10, 3, true, NEW])
   assert.deepEqual([...new Set(seen)], ['1/3', '2/3', '3/3'])
@@ -52,6 +52,7 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
   let now = await goal.status()
   assert.deepEqual([names(now.added), now.next, now.known, now.undo], [NEW.slice(0, 5), [], 8, true])
   assert.deepEqual([cards[4].text, cards[4].source, cards[4].title], ['靴と屋根', 'manga', 'Made up'])
+  assert.equal(goal.noteOf(7, 'v1', NEW[4]), 5) // for View in Anki
   assert.deepEqual((await goal.add()).did, []) // done for today
 
   assert.equal((await goal.undo()).did.length, 5)

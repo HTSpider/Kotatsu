@@ -134,15 +134,15 @@ export async function mangaTitle(params, [id]) {
   html += `<div class="buttons">
     ${next ? `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-lang="${m.lang}" data-chapter="${next.number}">${icons.manga}${!read ? 'Read' : next.number > read ? `Read chapter ${next.number}` : 'Read from the start'}</button>` : ''}
     ${chapters.length || m.volumesMode ? `<button class="btn" data-action="manga-download-panel">${icons.download}Download</button>` : ''}
-    ${japanese ? `<button class="btn" id="count-words" hidden>${icons.words}Count words</button>` : ''}
+    ${isPhone ? '' : `<button class="btn" id="count-words" hidden>${icons.words}Count words</button>`}
     ${m.loggedIn && (!m.list || m.list.status === 'PLANNING') ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${m.list?.status === 'PLANNING'}" title="Saved to your AniList Planning list">${icons.plan}<span>${m.list?.status === 'PLANNING' ? 'In Planning' : 'Add to Planning'}</span></button>` : ''}
     ${m.loggedIn && m.list ? `<span class="list-count">${(LISTS.find(([s]) => s === m.list.status) || [, ''])[1]}${m.list.status ? ' · ' : ''}${read}${m.chapters ? ` of ${m.chapters}` : ''} read</span>` : ''}
     <label class="list-status"><span>Source</span><select data-change="manga-source" aria-label="Source">
       ${m.sources.map((s) => `<option value="${s.key}" ${m.source?.source === s.key ? 'selected' : ''}>${s.name}</option>`).join('')}
     </select></label>
   </div>`
-  if (japanese) {
-    html += `<div class="words-of"><section class="words-box" id="episode-words" hidden></section>${isPhone ? '' : '<select id="words-part" data-change="words-part" aria-label="Chapter or volume"></select>'}</div>`
+  if (!isPhone) {
+    html += '<div class="words-of"><section class="words-box" id="episode-words" hidden></section><select id="words-part" data-change="words-part" aria-label="Volume or chapter"></select></div>'
     setTimeout(showWords, 0)
   }
   if (m.volumesMode && m.splitting) {
@@ -165,9 +165,9 @@ export async function mangaTitle(params, [id]) {
   return html + relatedHtml(m) + '</div>'
 }
 
-// How many words you know in one chapter or volume (renderer/mangawords.js): the one you picked, else your goal, else the
-// chapter that's lit as next. Only in Japanese, and not on a phone:
-// Anki Card Miner is on the PC.
+// How many words you know in one volume or chapter (renderer/mangawords.js): the one you picked, else your goal, else the first
+// volume with a word list, else the chapter that's lit as next. Volumes with a word list show in either language and are
+// counted straight away; the others have to be read first, from the Japanese chapters. Not on a phone: Anki Card Miner is on the PC.
 let pageWords = null
 const leaveWords = () => { pageWords?.stop(); pageWords = null }
 window.addEventListener('hashchange', leaveWords)
@@ -176,25 +176,43 @@ export function pickWords(value) {
   pickedPart.set(current.manga.id, value.startsWith('v') ? value : Number(value))
   showWords(null, true)
 }
+const wordLists = new Map() // manga id -> { off, parts }
 async function showWords(event, now = false) {
-  const goal = current.manga?.lang === 'ja' && !isPhone ? await partFor(current.manga.id) : null
+  const id = current.manga?.id
+  if (!id || isPhone) return
+  if (!wordLists.get(id)?.parts.length) wordLists.set(id, await api(`/api/manga/${id}/wordlists`).catch(() => ({ off: false, parts: [] })))
+  const goal = await partFor(id)
   const m = current.manga
   const box = document.getElementById('episode-words')
   const button = document.getElementById('count-words')
-  const next = m?.lang === 'ja' && m.chapterList.find((c) => c.number > (m.list?.progress || 0))?.number
-  const volumes = m?.lang === 'ja' ? [...new Set(m.chapterList.map((c) => c.volume))].filter((v) => v > 0).sort((a, b) => a - b) : []
-  const has = (part) => (String(part).startsWith('v') ? volumes.includes(Number(part.slice(1))) : m.chapterList.some((c) => c.number === part))
-  const part = m?.lang === 'ja' ? [pickedPart.get(m.id), m.id && goal].find((p) => p != null && has(p)) ?? next : next
-  if (pageWords && pageWords.box === box && pageWords.key === `${m?.id}:${part}`) return
+  const select = document.getElementById('words-part')
+  if (m?.id !== id || !box || !button || !select) return
+  const { off, parts: listed } = wordLists.get(id)
+  const readable = m.lang === 'ja' ? m.chapterList : []
+  const next = readable.find((c) => c.number > (m.list?.progress || 0)) || readable[0]
+  const parts = [...new Set([...listed, ...readable.filter((c) => c.volume > 0).map((c) => `v${c.volume}`), ...readable.map((c) => String(c.number))])]
+  const numberOf = (part) => Number(part.replace('v', ''))
+  const named = (volumes) => parts.filter((p) => p.startsWith('v') === volumes).sort((a, b) => numberOf(a) - numberOf(b))
+  const volumes = named(true)
+  const firstListed = [`v${next?.volume}`, ...volumes, ...named(false)].find((p) => listed.includes(p))
+  const part = [pickedPart.get(id), goal, firstListed, next?.number].find((p) => p != null && parts.includes(String(p)))
+  if (pageWords && pageWords.box === box && pageWords.key === `${id}:${part}`) return
   leaveWords()
-  if (!box || !button || isPhone || !(next >= 0)) return
-  const chapters = { name: volumes.length ? 'Chapters' : '', parts: m.chapterList.map((c) => ({ part: c.number, text: chapterText(c.number) })) }
-  picker(document.getElementById('words-part'), m.id, volumes.length ? [{ name: 'Volumes', parts: volumes.map((v) => ({ part: `v${v}`, text: `Volume ${v}` })) }, chapters] : [chapters], part)
-  pageWords = { box, ...chapterWords(box, { id: m.id, chapter: part, title: m.originalName || m.name, folds: true, button, now }) }
+  select.hidden = part == null
+  if (part == null) {
+    // Nothing to count on this tab: say where it is, rather than nothing at all.
+    const hint = !off && m.lang !== 'ja'
+    box.hidden = !hint
+    box.innerHTML = hint ? `<div class="words-head words-why"><b>Japanese words are counted from the Japanese chapters</b><a class="btn small" href="#/manga/${id}?lang=ja">Open Japanese</a></div>` : ''
+    return
+  }
+  const chapters = { name: volumes.length ? 'Chapters' : '', parts: named(false).map((p) => ({ part: p, text: chapterText(Number(p)) })) }
+  picker(select, id, [...(volumes.length ? [{ name: 'Volumes', parts: volumes.map((p) => ({ part: p, text: `Volume ${numberOf(p)}` })) }] : []), ...(chapters.parts.length ? [chapters] : m.lang === 'ja' ? [] : [{ name: 'Chapters are on the Japanese tab', parts: [] }])], part)
+  pageWords = { box, ...chapterWords(box, { id, chapter: String(part).startsWith('v') ? part : Number(part), title: m.originalName || m.name, folds: true, button, now: now || listed.includes(String(part)) }) }
 }
 
 // Chapters as a grid of small tiles (not one long list): read ones dimmed, the next one lit, a green dot when it's on
-// your PC. Long manga come in tabs of 100; Japanese from volumes are grouped by volume.
+// your PC. Long manga come in tabs of 100, in either language.
 const RANGE = 100
 const pickedRange = new Map() // manga id + language -> which tab of 100 is open
 
@@ -212,13 +230,6 @@ function chapterSection(m, chapters, read) {
   const next = chapters.find((c) => c.number > read)?.number
   const head = `<div class="section-head"><h2>Chapters <span class="count">${chapters.length}</span></h2>
       <span class="muted">${esc(m.sources.find((s) => s.key === m.source.source)?.name)}: ${esc(m.source.title)}</span></div>`
-  // Japanese from your volumes: one small card per volume.
-  if (m.volumesMode) {
-    const volumes = new Map()
-    for (const c of chapters) (volumes.get(c.volume) || volumes.set(c.volume, []).get(c.volume)).push(c)
-    return `<section class="section">${head}<div class="volume-groups">${[...volumes].sort((a, b) => a[0] - b[0]).map(([v, list]) =>
-      `<div class="volume-group"><span class="volume-name">Volume ${v}</span><div class="chapter-grid">${list.map((c) => chapterTile(m, c, read, next)).join('')}</div></div>`).join('')}</div></section>`
-  }
   // Tabs of 100 for long manga, opening on the one with your next chapter.
   let shown = chapters
   let tabs = ''

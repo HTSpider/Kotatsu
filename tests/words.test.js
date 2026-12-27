@@ -237,7 +237,7 @@ test('+ with no video open sends the word and sentence only', async () => {
   await words.fresh(10, 1, { linesFor })
   const before = made().added
   const reply = await words.add(10, 1, '忘れる', 'Kakegurui', null)
-  assert.deepEqual(reply, { ok: true, pictured: false, count: { total: 11, known: 11 } })
+  assert.deepEqual(reply, { ok: true, note: 1, pictured: false, count: { total: 11, known: 11 } })
   assert.deepEqual(asked.at(-1), ['/word-card', { word: '忘れる', reading: 'わすれる', surface: '忘れない', text: '約束を忘れないで', title: 'Kakegurui', mediaId: 10 }])
   assert.equal(made().added, before + 1)
 })

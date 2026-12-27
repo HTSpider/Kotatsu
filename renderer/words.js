@@ -50,6 +50,7 @@ const WHY = {
   reader: () => 'Read one bubble in Anki Card Miner first, then count',
   windows: () => "Windows' Japanese text reader isn't working on this PC",
   missed: (name) => `Too many pages of ${name} couldn't be read`,
+  lists: () => "Jiten, which has the word list, didn't answer",
   pages: (name) => `Couldn't open the pages of ${name}`,
   screen: () => "Couldn't tell whether a game or video is full screen",
 }
@@ -83,6 +84,13 @@ export function picker(select, id, groups, picked) {
   const ready = api(`/api/words/${id}`).then((found) => { counts = { ...found, ...counts }; draw() }).catch(() => {})
   select.onblur = draw
   return { ready, has: (part) => Boolean(counts[part]), set: (part, count) => { counts[part] = count; draw() } }
+}
+
+// View in Anki, on a word that was added: Anki opens on its card.
+export const viewHtml = (word, more = 'data-w="view"') => `<button class="pbtn" ${more} data-word="${esc(word)}" title="View in Anki" aria-label="View ${esc(word)} in Anki">${icons.out}</button>`
+export async function viewCard(id, episode, word) {
+  const reply = await api('/api/words/view', { id, episode, word }).catch((error) => ({ error: error.message }))
+  if (reply.error) toast(reply.error, 'bad')
 }
 
 // The line saying why there's no count, with Open when Anki Card Miner is closed and was found on this PC. While that or
@@ -174,7 +182,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     const state = done.get(w.word)
     const off = busy.has(w.word) ? 'aria-disabled="true"' : ''
     const buttons = state
-      ? `<span class="word-done">${icons.check}${state.what}</span>${state.undo && can.mark ? `<button class="btn small" data-w="undo" data-word="${esc(w.word)}" ${off}>Undo</button>` : ''}`
+      ? `<span class="word-done">${icons.check}${state.what}</span>${state.what === 'Added' ? viewHtml(w.word) : ''}${state.undo && can.mark ? `<button class="btn small" data-w="undo" data-word="${esc(w.word)}" ${off}>Undo</button>` : ''}`
       : `${can.add ? `<button class="pbtn" data-w="add" data-word="${esc(w.word)}" aria-label="Add ${esc(w.word)} to Anki" ${off}>${icons.plus}</button>` : ''}
         ${can.mark ? `<button class="pbtn" data-w="known" data-word="${esc(w.word)}" aria-label="I know ${esc(w.word)}" ${off}>${icons.check}</button>` : ''}`
     return `<div class="word-row ${state ? 'done' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div>
@@ -300,6 +308,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     const b = e.target.closest('[data-w]')
     if (!b) return
     if (b.dataset.w === 'open') reason.open()
+    else if (b.dataset.w === 'view') viewCard(id, episode, b.dataset.word)
     else if (b.dataset.w === 'fold') {
       // Only shown or hidden, not drawn again: the line pressed stays put, and keeps the keyboard.
       setOpen('page', !isOpen('page'))

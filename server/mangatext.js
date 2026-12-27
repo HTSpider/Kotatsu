@@ -1,6 +1,6 @@
 // What Anki Card Miner read in a manga chapter (mangawords.js), kept beside its count (words.js) in the same folder:
 // { of, pages }, with a list of { box, text } for each page read so far, or null for one that couldn't be read. An anime
-// episode has none, and that's how the two are told apart.
+// episode has none, and that's how the two are told apart. One counted from a word list (wordlists.js) has { list } instead.
 import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
@@ -13,6 +13,7 @@ const fileOf = (id, chapter) => path.join(app.getPath('userData'), 'words', `${N
 export function textOf(id, chapter) {
   try {
     const text = JSON.parse(fs.readFileSync(fileOf(id, chapter), 'utf8'))
+    if (Array.isArray(text.list)) return { list: text.list, of: 1, pages: [[]] }
     if (isVolume(chapter)) return together(id, text.chapters)
     return Array.isArray(text.pages) ? text : null
   } catch {
@@ -33,10 +34,12 @@ function together(id, chapters) {
 }
 export const bubblesOf = (text) => text.pages.flatMap((page) => page || [])
 export const missedIn = (text) => text.pages.filter((page) => !page).length
-// A chapter's count is about right, not exact: some speech is misread. missed: pages it had to leave out.
+// A chapter's count is about right, not exact: some speech is misread. missed: pages it had to leave out. from: whose list
+// it was counted from instead.
 export function about(id, chapter) {
   const text = textOf(id, chapter)
   if (!text) return {}
+  if (text.list) return { from: 'Jiten' }
   const missed = missedIn(text)
   return { about: true, ...(missed ? { missed } : {}) }
 }
@@ -44,6 +47,7 @@ export function about(id, chapter) {
 export function forCard(id, chapter, found) {
   const text = textOf(id, chapter)
   if (!text) return {}
+  if (text.list) return { source: 'manga' }
   const said = bubblesOf(text)[found.start]?.text
   return { source: 'manga', ...(found.surface && said?.includes(found.surface) ? { text: said } : {}) }
 }
