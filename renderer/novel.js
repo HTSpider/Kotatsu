@@ -90,7 +90,7 @@ export async function webNovelLink(m) {
   const { novel } = await api(`/api/webnovels/of?${names.map((n) => `name=${encodeURIComponent(n)}`).join('&')}`).catch(() => ({}))
   const box = document.getElementById('webnovel-link')
   if (!novel || !box || current.manga?.id !== m.id) return
-  box.innerHTML = `<a class="btn" href="#/manga/wn-${esc(novel.id)}">${icons.manga}Read the novel</a><span class="list-count">${esc(novel.title)} · web novel from ${esc(novel.siteName)}</span>`
+  box.innerHTML = `<a class="btn" href="#/manga/wn-${esc(novel.id)}" title="${esc(novel.title)}, from ${esc(novel.siteName)}">${icons.manga}Read the novel</a>`
   box.hidden = false
 }
 

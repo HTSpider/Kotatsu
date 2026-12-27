@@ -1,6 +1,6 @@
 // The Manga tab, manga pages and the reader. Your AniList manga list, chapters from Mangapill / MangaBuddy / MangaDex,
 // and chapters you've downloaded to read offline.
-import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills as appKindPills, pageKind, goingOfKind, kindRows } from './app.js'
+import { api, esc, toast, bg, hero, current, unfinished, continueRow, recommended, recommendedRow, discoverRows, discoverHtml, kindPills as appKindPills, pageKind, goingOfKind, kindRows, makeCarousels } from './app.js'
 import { icons } from './icons.js'
 import { closeDrawer } from './motion.js'
 import { novelSection, webNovelPage, webNovelLink } from './novel.js'
@@ -8,6 +8,7 @@ import { isPhone } from './phone.js'
 import { isOpen, picker, setOpen } from './words.js'
 import { chapterWords } from './mangawords.js'
 import { partFor } from './goal.js'
+import { fact, loadKnown, menu, paintKnown, setKnown, showWordsButton, titleBody, titleHero, wordsHere } from './titlepage.js'
 
 const LISTS = [['CURRENT', 'Reading'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rereading']]
 const FORMATS = { MANGA: 'Manga', NOVEL: 'Light novel', ONE_SHOT: 'One shot' }
@@ -99,71 +100,140 @@ export async function mangaTitle(params, [id]) {
   // English or Japanese, remembered for each manga.
   if (params.get('lang')) localStorage.setItem(`mangaLang:${id}`, params.get('lang'))
   const japanese = (params.get('lang') || localStorage.getItem(`mangaLang:${id}`)) === 'ja'
-  const m = await api(`/api/manga/${id}?lang=${japanese ? 'ja' : 'en'}${source ? `&source=${source}` : ''}`)
+  const [m, settings] = await Promise.all([api(`/api/manga/${id}?lang=${japanese ? 'ja' : 'en'}${source ? `&source=${source}` : ''}`), api('/api/settings').catch(() => null)])
   current.manga = m
   const read = m.list?.progress || 0
-  const chips = [
-    ...(score(m) ? [`<span class="chip score">★ ${score(m)}</span>`] : []),
-    ...[(m.format === 'NOVEL' ? FORMATS.NOVEL : KIND[m.country]) || FORMATS[m.format] || 'Manga', m.chapters ? `${m.chapters} chapters` : '', m.volumes ? `${m.volumes} volumes` : '', STATUS[m.status], m.year, ...m.genres.slice(0, 3)]
-      .filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`),
-  ]
   const chapters = m.chapterList
-  const next = chapters.find((c) => c.number > read) || chapters[0]
-  let html = hero([{ background: m.background || m.poster, title: m.name }], { short: true })
-  html += `<div class="content"><div class="title-top">
-    <div class="cover" ${bg(m.poster)}></div>
-    <div class="head">
-      <h1>${esc(m.name)}</h1>
-      ${m.english && m.english !== m.name ? `<div class="muted" style="font-size:16px">${esc(m.english)}${m.native ? ` · <span lang="ja">${esc(m.native)}</span>` : ''}</div>` : m.native ? `<div class="muted" lang="ja" style="font-size:16px">${esc(m.native)}</div>` : ''}
-      <div class="chips" style="display:flex;flex-wrap:wrap;gap:8px">${chips.join('')}</div>
-    </div>
-  </div>
-  <div class="title-head">
-    ${m.description ? `<p class="description" style="white-space:pre-line">${esc(m.description)}</p>` : ''}${(m.description || '').length > 240 ? '<button class="more-btn" data-action="more">More</button>' : ''}
-    ${m.authors.length ? `<div class="people">By ${esc(m.authors.join(', '))}</div>` : ''}
-  </div>`
+  const names = [m.english !== m.name && m.english, m.native].filter(Boolean)
+  const head = titleHero({
+    name: m.name, poster: m.poster, background: m.background, description: m.description,
+    meta: [score(m) && fact(`★ ${score(m)}`), fact(m.year), fact(STATUS[m.status]), fact((m.format === 'NOVEL' ? FORMATS.NOVEL : KIND[m.country]) || FORMATS[m.format] || 'Manga'),
+      m.volumes ? fact(`${m.volumes} volume${m.volumes === 1 ? '' : 's'}`) : m.chapters && fact(`${m.chapters} chapters`), fact(m.genres.slice(0, 3).join(', '))],
+    about: `${names.length ? `<div class="people">${names.map((n) => `<span ${n === m.native ? 'lang="ja"' : ''}>${esc(n)}</span>`).join('')}</div>` : ''}${m.authors.length ? `<div class="people">By ${esc(m.authors.join(', '))}</div>` : ''}`,
+    actions: `<span id="title-acts">${m.novel ? planButton(m) : mangaActions(m)}</span><span id="webnovel-link" hidden></span>`,
+    side: m.novel ? '' : `<div class="seasons" role="group" aria-label="Language">
+      <a class="pill ${japanese ? '' : 'on'}" ${japanese ? '' : 'aria-current="true"'} href="#/manga/${m.id}?lang=en">English</a>
+      <a class="pill ${japanese ? 'on' : ''}" ${japanese ? 'aria-current="true"' : ''} href="#/manga/${m.id}?lang=ja" lang="ja" aria-label="Japanese">日本語</a></div>`,
+  })
   // The novel it came from, read chapter by chapter (filled in once the site answers).
-  html += '<div class="buttons" id="webnovel-link" hidden></div>'
   webNovelLink(m)
   // Light novels: EPUB volumes and their chapters, read in the text reader (novel.js).
-  if (m.novel) return html + await novelSection(m) + relatedHtml(m) + '</div>'
-  html += `<div class="seasons lang-switch" role="tablist" aria-label="Language">
-    <a role="tab" class="pill ${japanese ? '' : 'on'}" aria-selected="${!japanese}" href="#/manga/${m.id}?lang=en${source ? `&source=${source}` : ''}">English</a>
-    <a role="tab" class="pill ${japanese ? 'on' : ''}" aria-selected="${japanese}" href="#/manga/${m.id}?lang=ja" lang="ja">日本語 Japanese</a>
-  </div>`
-  html += `<div class="buttons">
-    ${next ? `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-lang="${m.lang}" data-chapter="${next.number}">${icons.manga}${!read ? 'Read' : next.number > read ? `Read chapter ${next.number}` : 'Read from the start'}</button>` : ''}
-    ${m.nextVolume != null && !m.splitting ? `<button class="btn" data-action="raw-next">${icons.plus}Add volume ${m.nextVolume}</button>` : ''}
-    ${chapters.length || m.volumesMode ? `<button class="btn" data-action="manga-download-panel">${icons.download}Download</button>` : ''}
-    ${isPhone ? '' : `<button class="btn" id="count-words" hidden>${icons.words}Count words</button>`}
-    ${m.loggedIn && (!m.list || m.list.status === 'PLANNING') ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${m.list?.status === 'PLANNING'}" title="Saved to your AniList Planning list">${icons.plan}<span>${m.list?.status === 'PLANNING' ? 'In Planning' : 'Add to Planning'}</span></button>` : ''}
-    ${m.loggedIn && m.list ? `<span class="list-count">${(LISTS.find(([s]) => s === m.list.status) || [, ''])[1]}${m.list.status ? ' · ' : ''}${read}${m.chapters ? ` of ${m.chapters}` : ''} read</span>` : ''}
-    <label class="list-status"><span>Source</span><select data-change="manga-source" aria-label="Source">
-      ${m.sources.map((s) => `<option value="${s.key}" ${m.source?.source === s.key ? 'selected' : ''}>${s.name}</option>`).join('')}
-    </select></label>
-  </div>`
-  if (!isPhone) {
-    html += '<div class="words-of"><section class="words-box" id="episode-words" hidden></section><div id="words-kind" role="group" aria-label="Count words in" hidden><button data-action="words-kind" data-kind="volumes">Volumes</button><button data-action="words-kind" data-kind="chapters">Chapters</button></div><select id="words-part" data-change="words-part" aria-label="Volume or chapter"></select></div>'
-    setTimeout(showWords, 0)
-  }
+  if (m.novel) return head + titleBody(await novelSection(m) + relatedHtml(m))
+  let html = ''
   if (m.volumesMode && m.splitting) {
     // Volumes being split into chapters: a progress card that updates by itself (the page isn't reloaded).
     html += splitCard(m)
     setTimeout(() => watchSplit(m), 0)
   }
-  if (m.volumesMode && !chapters.length) {
-    if (!m.splitting) html += `<p class="empty">${m.noChapterSite ? 'No site has this manga\'s Japanese chapters. ' : ''}${m.volumesOnPC ? 'Your volumes couldn\'t be split into chapters.' : 'Download its volumes and Kotatsu splits them into chapters.'}</p>`
-    html += '<div id="chapter-section"></div>'
-  } else if (!m.source) html += '<p class="empty">This manga wasn\'t found on this source. Try another source above.</p>'
-  else if (m.chaptersProblem) html += `<p class="empty">Couldn't load the chapters: ${esc(m.chaptersProblem)}</p>`
-  else if (!chapters.length) html += '<p class="empty">This source has no chapters for it. Try another source above.</p>'
+  if (m.volumesMode) {
+    if (!chapters.length && !m.splitting && !shelfOf(m).length) html += `<p class="empty">${m.noChapterSite ? 'No site has this manga\'s Japanese chapters. ' : ''}Download its volumes and Kotatsu splits them into chapters.</p>`
+    html += `<div id="chapter-section">${volumeSection(m)}</div>`
+    setTimeout(() => volumeCovers(m), 0)
+  } else if (!m.source) html += `<p class="empty">This manga wasn't found on this source. Try another:</p>${sourceLinks(m)}`
+  else if (m.chaptersProblem) html += `<p class="empty">Couldn't load the chapters: ${esc(m.chaptersProblem)}</p>${sourceLinks(m)}`
+  else if (!chapters.length) html += `<p class="empty">This source has no chapters for it. Try another:</p>${sourceLinks(m)}`
   else html += `<div id="chapter-section">${chapterSection(m, chapters, read)}</div>`
-  if (japanese && !(m.volumesMode && chapters.length)) {
+  if (japanese && !m.volumesMode) {
     // Japanese volumes on your PC that aren't shown as chapters, if there are any (nothing shows otherwise).
     setTimeout(() => showVolumes(m), 0)
     html += '<div id="raws"></div>'
   }
-  return html + relatedHtml(m) + '</div>'
+  const words = isPhone ? null : wordsHere(settings)
+  if (words) {
+    loadKnown(m.id)
+    setTimeout(showWords, 0)
+  }
+  return head + titleBody(html + relatedHtml(m), words, `<div class="seasons" id="words-kind" role="group" aria-label="Words in"><button data-action="words-kind" data-kind="volumes" hidden></button><button data-action="words-kind" data-kind="chapters" hidden></button><select id="words-part" data-change="words-part" aria-label="Volume or chapter"></select></div>`)
+}
+
+const sourceUrl = (m, key) => `#/manga/${m.id}?lang=${m.lang || 'en'}&source=${key}`
+const sourceLinks = (m) => (m.sources.length ? `<div class="seasons">${m.sources.map((s) => `<a class="pill ${m.source?.source === s.key ? 'on' : ''}" href="${sourceUrl(m, s.key)}">${esc(s.name)}</a>`).join('')}</div>` : '')
+const planButton = (m) => {
+  const planning = m.list?.status === 'PLANNING'
+  return m.loggedIn && (!m.list || planning) ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${planning}">${icons.plan}<span>${planning ? 'In Planning' : 'Plan'}</span></button>` : ''
+}
+// Read, Download, Plan and the … menu with where its chapters come from. Drawn again once volumes have been split.
+function mangaActions(m) {
+  const read = m.list?.progress || 0
+  const next = m.chapterList.find((c) => c.number > read) || m.chapterList[0]
+  return `${next ? `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-lang="${m.lang}" data-chapter="${next.number}">${icons.manga}${!read ? 'Read' : next.number > read ? `Read chapter ${next.number}` : 'Read from the start'}</button>` : ''}
+    ${m.chapterList.length || m.volumesMode ? `<button class="btn ${next ? '' : 'primary'}" data-action="manga-download-panel">${icons.download}Download</button>` : ''}
+    ${planButton(m)}
+    ${menu('More', m.sources.length ? `<span class="pop-label">Chapters from</span>${m.sources.map((s) => `<a class="${m.source?.source === s.key ? 'on' : ''}" href="${sourceUrl(m, s.key)}">${esc(s.name)}${m.source?.source === s.key ? icons.check : ''}</a>`).join('')}` : '')}`
+}
+
+// ----- Its Japanese volumes, and the chapters in the one you picked -----
+
+const pickedVolume = new Map() // manga id -> the volume whose chapters are shown
+const covers = new Map() // manga id -> { volume: picture }
+const shelfOf = (m) => [...new Set([...(m.volumeList || []), ...m.chapterList.map((c) => c.volume)])].filter((v) => v > 0).sort((a, b) => a - b)
+function volumeAt(m) {
+  const shelf = shelfOf(m)
+  const next = m.chapterList.find((c) => c.number > (m.list?.progress || 0))
+  return [pickedVolume.get(m.id), next?.volume, shelf[0]].find((v) => shelf.includes(v))
+}
+function volumeSection(m) {
+  const shelf = shelfOf(m)
+  const read = m.list?.progress || 0
+  const art = covers.get(m.id) || {}
+  const last = Math.max(m.volumes || 0, m.nextVolume || 0, ...shelf, ...Object.keys(art).map(Number))
+  const at = volumeAt(m)
+  const all = last > 0 ? Array.from({ length: Math.floor(last) }, (_, i) => i + 1) : []
+  for (const v of shelf) if (!all.includes(v)) all.push(v)
+  all.sort((a, b) => a - b)
+  const tile = (v) => {
+    const here = shelf.includes(v)
+    const inside = m.chapterList.filter((c) => c.volume === v)
+    const done = inside.length && inside.every((c) => c.number <= read)
+    const said = !here ? (v === m.nextVolume ? 'Add' : 'Not on PC') : done ? `${icons.check}Read` : inside.some((c) => c.number <= read) || (v === at && read) ? 'Reading' : 'On your PC'
+    const does = here ? 'volume-pick' : v === m.nextVolume && !m.splitting ? 'raw-next' : 'manga-download-panel'
+    return `<button class="vol ${here ? '' : 'off'}" data-action="${does}" data-volume="${v}" ${here ? `aria-pressed="${v === at}"` : ''} aria-label="Volume ${v}${here ? '' : ', not on your PC'}">
+      <i ${bg(art[v] || m.poster)}></i><b>Volume ${v}</b><span>${said}</span>${here ? `<span class="known" data-known="v${v}"></span>` : ''}</button>`
+  }
+  const chapters = m.chapterList.length
+  return `${all.length ? `<section class="section"><div class="section-head"><h2>Volumes</h2><span class="muted">${read ? `${read}${m.chapters ? ` of ${m.chapters}` : ''} chapters read` : ''}</span>${showWordsButton}</div><div class="vols">${all.map(tile).join('')}</div></section>` : ''}
+    <div id="volume-chapters">${at == null || (!chapters && m.splitting) ? '' : volumeChapters(m, at)}</div>`
+}
+function volumeChapters(m, v) {
+  const read = m.list?.progress || 0
+  const next = m.chapterList.find((c) => c.number > read)?.number
+  const inside = m.chapterList.filter((c) => c.volume === v)
+  return `<section class="section"><div class="section-head"><h2>Volume ${v}</h2></div>${inside.length ? `<div class="chaps">${inside.map((c) => `<button class="chap ${c.number <= read ? 'seen' : ''} ${c.number === next ? 'next' : ''}" data-action="manga-read" data-id="${m.id}" data-lang="ja" data-chapter="${c.number}">Chapter ${c.number}<small>${c.number <= read ? `${icons.check}Read` : c.number === next ? 'Next' : ''}</small></button>`).join('')}</div>`
+    : `<div class="buttons"><button class="btn" data-action="raw-read" data-volume="${v}">${icons.manga}Read volume ${v}</button></div>`}</section>`
+}
+export function pickVolume(v, withWords = true) {
+  const m = current.manga
+  v = Number(v)
+  pickedVolume.set(m.id, v)
+  for (const b of document.querySelectorAll('.vol[aria-pressed]')) b.setAttribute('aria-pressed', String(Number(b.dataset.volume) === v))
+  const box = document.getElementById('volume-chapters')
+  if (box) box.innerHTML = volumeChapters(m, v)
+  if (withWords) {
+    pickedKind.set(m.id, 'volumes')
+    pickedPart.set(m.id, `v${v}`)
+    showWords()
+  }
+}
+// The row of covers, drawn again (its arrows come with it), at the volume you're on.
+function drawVolumes(m) {
+  const box = document.getElementById('chapter-section')
+  if (!box) return
+  box.innerHTML = volumeSection(m)
+  makeCarousels(box)
+  paintKnown(m.id)
+  toVolume()
+}
+function toVolume() {
+  const on = document.querySelector('.vol[aria-pressed="true"]')
+  if (on) on.parentElement.scrollLeft = on.offsetLeft - on.parentElement.clientWidth / 2
+}
+async function volumeCovers(m) {
+  toVolume()
+  if (covers.has(m.id)) return
+  const found = await api(`/api/manga/${m.id}/covers`).catch(() => null)
+  if (!found) return
+  covers.set(m.id, found)
+  if (current.manga?.id === m.id && Object.keys(found).length) drawVolumes(current.manga)
 }
 
 // How many words you know in one volume or chapter (renderer/mangawords.js): the one you picked, else your goal, else the first
@@ -175,6 +245,7 @@ window.addEventListener('hashchange', leaveWords)
 const pickedPart = new Map() // manga id -> 12, or 'v3'
 export function pickWords(value) {
   pickedPart.set(current.manga.id, value.startsWith('v') ? value : Number(value))
+  if (value.startsWith('v') && shelfOf(current.manga).includes(Number(value.slice(1)))) pickVolume(value.slice(1), false)
   showWords(null, true)
 }
 const pickedKind = new Map() // manga id -> 'volumes' or 'chapters': one kind is listed at a time
@@ -190,9 +261,8 @@ async function showWords(event, now = false) {
   const goal = await partFor(id)
   const m = current.manga
   const box = document.getElementById('episode-words')
-  const button = document.getElementById('count-words')
   const select = document.getElementById('words-part')
-  if (m?.id !== id || !box || !button || !select) return
+  if (m?.id !== id || !box || !select) return
   const { off, parts: listed } = wordLists.get(id)
   const readable = m.lang === 'ja' ? m.chapterList : []
   const next = readable.find((c) => c.number > (m.list?.progress || 0)) || readable[0]
@@ -201,28 +271,30 @@ async function showWords(event, now = false) {
   const named = (volumes) => parts.filter((p) => p.startsWith('v') === volumes).sort((a, b) => numberOf(a) - numberOf(b))
   const volumes = named(true)
   const firstListed = [`v${next?.volume}`, ...volumes, ...named(false)].find((p) => listed.includes(p))
-  const usual = [pickedPart.get(id), goal, firstListed, next?.number].find((p) => p != null && parts.includes(String(p)))
-  // Volumes or chapters: only a choice when there are volumes. Chapters shows without any too, and says how to get them.
-  const kind = !volumes.length ? 'chapters' : pickedKind.get(id) || (String(usual).startsWith('v') ? 'volumes' : 'chapters')
-  const ofKind = named(kind === 'volumes')
-  const part = [usual, goal, kind === 'volumes' ? firstListed : next?.number, ofKind[0]].find((p) => p != null && ofKind.includes(String(p)))
-  const kinds = document.getElementById('words-kind')
-  kinds.hidden = off || !volumes.length
-  for (const b of kinds.children) b.setAttribute('aria-pressed', b.dataset.kind === kind)
+  const usual = [pickedPart.get(id), goal, `v${volumeAt(m)}`, firstListed, next?.number].find((p) => p != null && parts.includes(String(p)))
+  const kind = !volumes.length ? 'chapters' : !named(false).length ? 'volumes' : pickedKind.get(id) || (String(usual).startsWith('v') ? 'volumes' : 'chapters')
+  const partOf = (which) => {
+    const list = named(which === 'volumes')
+    return [usual, goal, ...(which === 'volumes' ? [`v${volumeAt(m)}`, firstListed] : [next?.number]), list[0]].find((p) => p != null && list.includes(String(p)))
+  }
+  const part = partOf(kind)
+  // Nothing to count here (its English chapters): no pane.
+  box.closest('.t-body').classList.toggle('no-words', off || part == null)
+  // The one that's shown is a list to pick from; the other kind is a button beside it.
+  const text = (p) => (String(p).startsWith('v') ? `Volume ${numberOf(String(p))}` : chapterText(Number(p)))
+  for (const b of document.querySelectorAll('#words-kind button')) {
+    const other = b.dataset.kind === kind ? null : partOf(b.dataset.kind)
+    b.hidden = other == null
+    if (other != null) b.textContent = text(other)
+  }
+  select.style.order = kind === 'volumes' ? -1 : 1
   if (pageWords && pageWords.box === box && pageWords.key === `${id}:${part}`) return
   leaveWords()
-  select.hidden = part == null
-  if (part == null) {
-    // Nothing to count on this tab: say where it is, rather than nothing at all.
-    const why = m.lang !== 'ja' ? (volumes.length ? 'Single chapters are counted from the Japanese pages' : 'Japanese words are counted from the Japanese chapters')
-      : volumes.length ? 'To count single chapters, download a Japanese volume' : ''
-    box.hidden = off || !why
-    box.innerHTML = box.hidden ? '' : `<div class="words-head words-why"><b>${why}</b>${m.lang !== 'ja' ? `<a class="btn small" href="#/manga/${id}?lang=ja">Open Japanese</a>` : ''}</div>`
-    button.hidden = true
-    return
-  }
-  picker(select, id, [{ parts: ofKind.map((p) => ({ part: p, text: kind === 'volumes' ? `Volume ${numberOf(p)}` : chapterText(Number(p)) })) }], part)
-  pageWords = { box, ...chapterWords(box, { id, chapter: String(part).startsWith('v') ? part : Number(part), title: m.originalName || m.name, folds: true, button, now: now || listed.includes(String(part)) }) }
+  box.hidden = true
+  box.innerHTML = ''
+  if (off || part == null) return
+  picker(select, id, [{ parts: named(kind === 'volumes').map((p) => ({ part: p, text: text(p) })) }], part)
+  pageWords = { box, ...chapterWords(box, { id, chapter: String(part).startsWith('v') ? part : Number(part), title: m.originalName || m.name, big: true, onCount: (count) => setKnown(id, String(part), count), now: now || listed.includes(String(part)) }) }
 }
 
 // Chapters as a grid of small tiles (not one long list): read ones dimmed, the next one lit, a green dot when it's on
@@ -242,8 +314,7 @@ function chapterTile(m, c, read, nextNumber) {
 function chapterSection(m, chapters, read) {
   // The next chapter to read is lit; nothing is lit once you've read them all.
   const next = chapters.find((c) => c.number > read)?.number
-  const head = `<div class="section-head"><h2>Chapters <span class="count">${chapters.length}</span></h2>
-      <span class="muted">${esc(m.sources.find((s) => s.key === m.source.source)?.name)}: ${esc(m.source.title)}</span></div>`
+  const head = `<div class="section-head"><h2>Chapters</h2><span class="muted">${read ? `${read} of ${m.chapters || chapters.length} read` : chapters.length}</span>${showWordsButton}</div>`
   // Tabs of 100 for long manga, opening on the one with your next chapter.
   let shown = chapters
   let tabs = ''
@@ -311,12 +382,13 @@ async function watchSplit(m) {
     const finished = !s.busy && !s.unpacking
     if (s.chapters !== shown || finished) {
       shown = s.chapters
-      // Just the chapter list is redrawn, in place.
+      // Just the volumes, their chapters and the buttons are redrawn, in place.
       const fresh = await api(`/api/manga/${m.id}?lang=ja`).catch(() => null)
       const box = document.getElementById('chapter-section')
       if (fresh && box && current.manga?.id === m.id) {
-        Object.assign(current.manga, { chapterList: fresh.chapterList, downloaded: fresh.downloaded, source: fresh.source })
-        box.innerHTML = fresh.chapterList.length ? chapterSection(current.manga, fresh.chapterList, current.manga.list?.progress || 0) : ''
+        Object.assign(current.manga, { chapterList: fresh.chapterList, downloaded: fresh.downloaded, source: fresh.source, volumeList: fresh.volumeList, nextVolume: fresh.nextVolume, splitting: fresh.splitting })
+        drawVolumes(current.manga)
+        document.getElementById('title-acts').innerHTML = mangaActions(current.manga)
         box.parentElement.querySelector(':scope > p.empty')?.remove()
         showWords()
       }
@@ -457,10 +529,6 @@ export async function setStatus(status) {
   if (!status) return toast('To take it off your list, use AniList itself.', 'bad')
   await api(`/api/anime/${m.id}/list`, { status, progress: m.list?.progress || 0 })
   toast(`Saved to your AniList: ${LISTS.find(([s]) => s === status)[1]}`, 'good')
-}
-
-export function setSource(source) {
-  location.hash = `#/manga/${current.manga.id}?lang=${current.manga.lang || 'en'}&source=${source}`
 }
 
 // ----- Downloading -----

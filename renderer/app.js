@@ -3,6 +3,8 @@ import { openPlayer } from './player.js'
 import * as anime from './anime.js'
 import * as manga from './manga.js'
 import * as novel from './novel.js'
+import { settingsChanged, settingsGo, settingsPage } from './settings.js'
+import { showTrailer, togglePop, toggleSide } from './titlepage.js'
 import { icons } from './icons.js'
 import * as goal from './goal.js'
 import { isPhone } from './phone.js'
@@ -883,7 +885,7 @@ async function drawUpdates(times = 0) {
 }
 
 // Settings › Trakt: add your Trakt app, sign in with a code, then it runs by itself.
-function traktSection(t) {
+export function traktSection(t) {
   let body
   if (!t.app) {
     body = `<div class="setting"><div class="label" style="flex:1 1 420px"><b>Send the movies and episodes you finish to Trakt</b>
@@ -1220,114 +1222,11 @@ const pages = {
       <div class="sources" id="download-list">${downloadList(jobs)}</div></div>`
   },
 
-  async settings() {
-    const s = await api('/api/settings')
-    // The phone app: its own Kotatsu, linked with the one on your PC. PC-only settings are left out.
-    const app = s.phoneApp
-    const [miner, al, phone, pc] = await Promise.all([app ? null : api('/api/miner'), api('/api/anilist/account'), app ? null : api('/api/phone').catch(() => null), app ? api('/api/pc').catch(() => null) : null])
-    const folder = (kind, label) => `<div class="setting"><div class="label"><b>${label}</b><span>${esc(s.folders[kind])}</span></div>
-      ${app ? '' : `<button class="btn small" data-action="folder" data-kind="${kind}">Change</button>`}</div>`
-    const anilistBox = al.loggedIn
-      ? `<div class="setting"><div class="label" style="flex-direction:row;align-items:center;gap:14px">
-          ${al.avatar ? `<img src="${esc(al.avatar)}" alt="" style="width:44px;height:44px;border-radius:50%">` : ''}<b>Logged in as ${esc(al.name)}</b></div>
-          <button class="btn small" data-action="anilist-logout">Log out</button></div>`
-      : `<div class="setting"><div class="label"><b>Not logged in</b></div>
-          <div class="buttons">${al.seanime ? '<button class="btn small primary" data-action="anilist-seanime">Use my Seanime login</button>' : ''}
-          <button class="btn small" data-action="anilist-login">Log in with AniList</button></div></div>
-        <div class="setting" id="anilist-client" hidden><div class="label" style="flex:1 1 420px">
-          <b>Kotatsu needs its own AniList app ID (once)</b>
-          <span>On AniList: Settings › Developer › Create New Client. Name it Kotatsu, set the Redirect URL to <b>https://anilist.co/api/v2/oauth/pin</b>, save, then paste the Client ID here.</span></div>
-          <div class="buttons"><button class="btn small" data-action="external" data-url="https://anilist.co/settings/developer">Open AniList</button>
-          <input class="field" name="client-id" inputmode="numeric" placeholder="Client ID" aria-label="AniList Client ID" value="${esc(al.clientId || '')}">
-          <button class="btn small primary" data-action="anilist-login-id">Log in</button></div></div>`
-    return `<div class="content"><h1 class="page-title">Settings</h1>
-      ${app ? `<section class="section" id="pc-section">${pcSection(pc)}</section>` : ''}
-      <section class="section"><div class="section-head"><h2>AniList</h2></div>${anilistBox}</section>
-      ${app ? '' : `<section class="section"><div class="section-head"><h2>Anime on your PC</h2></div>
-        <div class="setting"><div class="label"><b>${al.libraryEpisodes} episode${al.libraryEpisodes === 1 ? '' : 's'} on your PC</b></div>
-          ${al.seanime ? '<button class="btn small" data-action="seanime-import">Bring in episodes from Seanime</button>' : ''}</div></section>`}
-      <section class="section"><div class="section-head"><h2>Subtitles for movies and shows</h2></div>
-        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.subdlKey ? 'Subtitles come from OpenSubtitles and SubDL, using your key' : 'Subtitles come from OpenSubtitles'}</b>
-          <span>Kotatsu lines them up with the dialogue by itself, and picks the one that fits best. ${s.subdlKey ? '' : 'A free SubDL key adds many more to choose from: make an account at subdl.com, open API in your account, and paste the key here.'}</span></div>
-          <div class="buttons">${s.subdlKey ? '' : '<button class="btn small" data-action="external" data-url="https://subdl.com/panel/api">Open SubDL</button>'}
-          <input class="field" name="subdl-key" placeholder="${s.subdlKey ? 'Key saved' : 'SubDL key'}" aria-label="SubDL key">
-          <button class="btn small primary" data-action="subdl-save">Save</button></div></div></section>
-      <section class="section"><div class="section-head"><h2>Japanese subtitles for anime</h2></div>
-        <div class="setting"><div class="label" style="flex:1 1 420px"><b>Japanese subtitles come from Jimaku${s.jimakuKey ? ', using your key' : ''}</b>
-          <span>${s.jimakuKey ? 'Anime pages show which episodes have them; every episode gets them in the player.' : 'No key needed. A free Jimaku key is optional: make an account at jimaku.cc and paste the API key from your account page here.'}</span></div>
-          <div class="buttons">${s.jimakuKey ? '' : '<button class="btn small" data-action="external" data-url="https://jimaku.cc/login">Open Jimaku</button>'}
-          <input class="field" name="jimaku-key" placeholder="${s.jimakuKey ? 'Key saved' : 'Jimaku key'}" aria-label="Jimaku key">
-          <button class="btn small primary" data-action="jimaku-save">Save</button></div></div></section>
-      <section class="section"><div class="section-head"><h2>Letterboxd</h2></div>
-        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.letterboxd?.user ? `Movies you've seen come from ${esc(s.letterboxd.user)}'s Letterboxd` : 'Add your Letterboxd name to mark the movies you\'ve seen'}</b>
-          <span>${s.letterboxd?.problem ? esc(s.letterboxd.problem) : `${s.letterboxd?.films || 0} films`}</span></div>
-          <div class="buttons"><input class="field" name="letterboxd" placeholder="${s.letterboxd?.user ? 'Letterboxd name saved' : 'Letterboxd name'}" aria-label="Letterboxd name">
-          <button class="btn small primary" data-action="letterboxd-save">Save</button></div></div>
-        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.letterboxd?.exported ? 'Your Letterboxd export is in' : 'Bring in every film you\'ve logged'}</b>
-          <span>On Letterboxd: Settings › Data › Export your data. Kotatsu picks the file up from Downloads by itself, or add it here.</span></div>
-          <div class="buttons"><button class="btn small" data-action="external" data-url="https://letterboxd.com/settings/data/">Open Letterboxd</button>
-          <button class="btn small" data-action="letterboxd-file">Add export</button><input type="file" name="letterboxd-file" accept=".zip,.csv" hidden></div></div></section>
-      ${traktSection(s.trakt || {})}
-      <section class="section"><div class="section-head"><h2>Recommended movies and shows</h2></div>
-        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.tmdbKey ? 'Recommended movies and shows are on' : 'Add a free TMDB key for recommended movies and shows'}</b>
-          ${s.tmdbKey ? '' : '<span>Make an account at themoviedb.org, then Settings › API › create an API key, and paste it here. Recommended anime and manga come from your AniList and need nothing.</span>'}</div>
-          <div class="buttons">${s.tmdbKey ? '' : '<button class="btn small" data-action="external" data-url="https://www.themoviedb.org/settings/api">Get a key</button>'}
-          <input class="field" name="tmdb-key" placeholder="${s.tmdbKey ? 'Key saved' : 'TMDB key'}" aria-label="TMDB key">
-          <button class="btn small primary" data-action="tmdb-save">Save</button></div></div></section>
-      <section class="section"><div class="section-head"><h2>Metacritic scores</h2></div>
-        <div class="setting"><div class="label" style="flex:1 1 420px"><b>${s.omdbKey ? 'Metacritic scores are on' : 'Add a free OMDb key to show Metacritic scores'}</b>
-          ${s.omdbKey ? '' : '<span>Get one at omdbapi.com (free, sent by email), then paste it here.</span>'}</div>
-          <div class="buttons">${s.omdbKey ? '' : '<button class="btn small" data-action="external" data-url="https://www.omdbapi.com/apikey.aspx">Get a key</button>'}
-          <input class="field" name="omdb-key" placeholder="${s.omdbKey ? 'Key saved' : 'OMDb key'}" aria-label="OMDb key">
-          <button class="btn small primary" data-action="omdb-save">Save</button></div></div></section>
-      <section class="section"><div class="section-head"><h2>${app ? 'Downloads on this phone' : 'Download folders'}</h2></div>
-        ${folder('anime', 'Anime')}${folder('movies', 'Movies &amp; Shows')}${folder('manga', 'Manga')}</section>
-      <section class="section"><div class="section-head"><h2>Quality</h2></div>
-        <div class="setting"><div class="label"><b>What Play picks</b></div>
-          <div class="seasons" role="radiogroup" aria-label="What Play picks">${[['1080', '1080p'], ['4k', '4K'], ['720', '720p'], ['small', 'Smallest file']].map(([q, label]) =>
-            `<button role="radio" aria-checked="${s.quality === q}" class="${s.quality === q ? 'on' : ''}" data-action="quality" data-q="${q}">${label}</button>`).join('')}</div></div></section>
-      ${app ? '' : '<section class="section" id="update-section"><div class="section-head"><h2>Updates</h2></div></section>'}
-      <section class="section"><div class="section-head"><h2>Problems</h2></div>
-        <div class="setting"><div class="label"><b>Something not working?</b>
-          <span>Kotatsu keeps a log of what went wrong. Copy it and send it to whoever gave you Kotatsu, so they can fix it.</span></div>
-          <button class="btn small primary" data-action="log-copy">Copy the log</button>
-          ${app ? '' : '<button class="btn small" data-action="log-show">Show the file</button>'}</div></section>
-      <section class="section"><div class="section-head"><h2>Titles</h2></div>
-        <div class="setting"><div class="label"><b>Show titles in English</b>
-          <span>Anime and manga use their English name when they have one (Kimetsu no Yaiba shows as Demon Slayer).</span></div>
-          <button class="switch" role="switch" aria-label="Show titles in English" aria-checked="${Boolean(s.englishTitles)}" data-action="english-titles"></button></div></section>
-      <section class="section"><div class="section-head"><h2>Torrents</h2></div>
-        <div class="setting"><div class="label"><b>Keep sharing finished downloads</b></div>
-          <button class="switch" role="switch" aria-label="Keep sharing finished downloads" aria-checked="${s.keepSeeding}" data-action="seeding"></button></div></section>
-      ${app ? '' : `<section class="section"><div class="section-head"><h2>Discord</h2></div>
-        <div class="setting"><div class="label"><b>Show what you're watching or reading on Discord</b>
-          <span>${s.discord.appId ? (s.discord.on ? '<span id="discord-state">Checking Discord…</span>' : 'Off. Turn it on with the Discord button in the side bar.') : 'Set up once below, then use the Discord button in the side bar to turn it on or off.'}</span></div></div>
-        <div class="setting" id="discord-app"><div class="label" style="flex:1 1 420px">
-          <b>${s.discord.appId ? 'Application ID' : 'Discord needs an Application ID for Kotatsu (once)'}</b>
-          <span>On Discord's developer site: New Application, name it Kotatsu, then copy the Application ID from General Information and paste it here.</span></div>
-          <div class="buttons"><button class="btn small" data-action="external" data-url="https://discord.com/developers/applications">Open Discord developers</button>
-          <input class="field" name="discord-app" inputmode="numeric" placeholder="Application ID" aria-label="Discord Application ID" value="${esc(s.discord.appId)}">
-          <button class="btn small primary" data-action="discord-save">Save</button></div></div></section>`}
-      <section class="section"><div class="section-head"><h2>Storage</h2></div>
-        <div class="setting"><div class="label"><b>After you finish a download</b><span>${app ? 'Everything you finish on this phone is deleted: episodes and movies when you close the player, chapters when you move on to the next one, Japanese volumes after their last chapter.' : 'Everything you finish goes to the Recycle Bin, downloaded or from your own folders: episodes and movies when you close the player, chapters when you move on to the next one, Japanese volumes after their last chapter.'}</span></div>
-          <div class="seasons" role="radiogroup" aria-label="After you finish a download">${[['keep', 'Keep it'], ['delete', 'Delete it']].map(([v, label]) =>
-            `<button role="radio" aria-checked="${s.afterFinish === v}" class="${s.afterFinish === v ? 'on' : ''}" data-action="after-finish" data-v="${v}">${label}</button>`).join('')}</div></div>
-        <div class="setting"><div class="label"><b>Cache</b><span id="cache-size">Working it out…</span></div>
-          <button class="btn small" data-action="clear-cache">Clear cache</button></div></section>
-      ${app ? '' : `<section class="section"><div class="section-head"><h2>Anki Card Miner</h2></div>
-        <div class="setting"><div class="label"><b><span class="dot ${miner.connected ? 'on' : ''}"></span>${miner.connected ? 'Connected' : 'Not open'}</b></div></div>
-        ${isPhone ? '' : `<div class="setting"><div class="label"><b>Japanese words</b></div>
-          <button class="switch" role="switch" aria-label="Japanese words" aria-checked="${s.japaneseWords}" data-action="japanese-words"></button></div>`}</section>`}
-      ${isPhone ? '' : `<section class="section" id="running-section">${runningSection(s)}</section>`}
-      ${isPhone ? '' : `<section class="section" id="screen-section">${screenSection(s)}</section>`}
-      ${phone && !isPhone ? `<section class="section" id="phone-section">${phoneSection(phone)}</section>` : ''}
-      ${app ? '' : `<section class="section" id="cloud-section">${cloudSection(s.cloud)}</section>`}
-    </div>`
-  },
+  settings: settingsPage,
 }
 
 // Settings › Your PC (the phone app): link with Kotatsu on your PC, and how it's going.
-function pcSection(p) {
+export function pcSection(p) {
   if (!p) return ''
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return !t ? 'not yet' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago` }
   const waiting = p.lines + p.bubbles
@@ -1347,7 +1246,7 @@ function pcSection(p) {
 
 // Settings › Cloud sync (PC): the mailbox in your own Supabase that keeps the phone and this PC in step, even when only
 // one of them is on. Set up by itself when Kaizen's Supabase is found; otherwise from here.
-function cloudSection(c) {
+export function cloudSection(c) {
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return !t ? 'not yet' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago` }
   return `<div class="section-head"><h2>Cloud sync</h2></div>
     ${c?.on ? `<div class="setting"><div class="label"><b>On, through your Supabase</b><span>Encrypted, with a key only your devices have. Your phone and this PC stay in step even when only one of them is on · last ${ago(c.lastOk)}${c.problem ? ` · ${esc(c.problem)}` : ''}</span></div></div>`
@@ -1356,7 +1255,7 @@ function cloudSection(c) {
 }
 
 // Settings › When you close Kotatsu.
-function runningSection(s) {
+export function runningSection(s) {
   return `<div class="section-head"><h2>When you close Kotatsu</h2></div>
     <div class="setting"><div class="label"><b>Keep running in the tray</b></div>
       <button class="switch" role="switch" aria-label="Keep running in the tray" aria-checked="${s.background}" data-action="running" data-key="background"></button></div>
@@ -1365,7 +1264,7 @@ function runningSection(s) {
 }
 
 // Settings › Watching on a second screen (main-display.js).
-function screenSection(s) {
+export function screenSection(s) {
   return `<div class="section-head"><h2>Watching on a second screen</h2></div>
     <div class="setting"><div class="label"><b>Make it the main screen while watching</b>
       <span>Keeps video smooth on a TV or monitor with a different refresh rate. Turn it off if you play games on your other screen, as full-screen games follow the main screen.</span></div>
@@ -1373,7 +1272,7 @@ function screenSection(s) {
 }
 
 // Settings › Phone: the switch, and (when it's on) the code a phone scans to link itself.
-function phoneSection(p) {
+export function phoneSection(p) {
   return `<div class="section-head"><h2>Phone</h2></div>
     <div class="setting"><div class="label" style="flex:1 1 420px"><b>Link the Kotatsu phone app</b>
       <span>${p.problem ? esc(p.problem) : "The phone app works on its own, anywhere. When it's on your home Wi-Fi with Kotatsu open here, the two swap where you are in everything, the phone uses this PC's logins, lines and bubbles saved on the phone go to Anki Card Miner, and the app updates itself from here."}</span></div>
@@ -1642,7 +1541,8 @@ async function show() {
   page.innerHTML = html
   // Every page gets the soft colour glow: from its banner, else its first artwork, else what you watched last.
   const ambient = page.querySelector('#ambient')
-  if (ambient?.style.backgroundImage) { if (!extra?.ownArt) current.lastArt = ambient.style.backgroundImage } // an extra tab's art can stay its own
+  if (page.querySelector('.flat')) ambient?.remove() // plain behind, edge to edge
+  else if (ambient?.style.backgroundImage) { if (!extra?.ownArt) current.lastArt = ambient.style.backgroundImage } // an extra tab's art can stay its own
   else {
     const art = [...page.querySelectorAll('.poster .art, .resume .shot, .download .art, .episode .shot')].map((el) => el.style.backgroundImage).find(Boolean) || current.lastArt
     ambient?.remove()
@@ -1687,7 +1587,7 @@ async function show() {
 // Rows that slide sideways, like Seanime's: one line of cards, with arrows when there are more than fit.
 // Every row of cards (Continue watching, Your list, Popular…) slides sideways; only result grids (search, Planning) stay grids.
 export function makeCarousels(root) {
-  const rows = [...root.querySelectorAll('.resume-row, .section > .posters, .section > .carousel > .posters')].filter((row) => !row.closest('.grid-section'))
+  const rows = [...root.querySelectorAll('.resume-row, .vols, .section > .posters, .section > .carousel > .posters')].filter((row) => !row.closest('.grid-section'))
   for (const row of rows) {
     if (row.kotatsuCarousel) continue
     row.kotatsuCarousel = true
@@ -1986,6 +1886,13 @@ document.addEventListener('click', async (event) => {
       updateBadge()
     } else if (a.action === 'raw-next') await manga.addNextVolume()
     else if (a.action === 'words-kind') manga.pickKind(a.kind)
+    else if (a.action === 'settings-go') settingsGo(a.group, a.svc)
+    else if (a.action === 'volume-pick') manga.pickVolume(a.volume)
+    else if (a.action === 'words-step') anime.stepWords(a.by)
+    else if (a.action === 'words-pick') anime.pickWords(a.episode)
+    else if (a.action === 'words-side') toggleSide()
+    else if (a.action === 'pop') togglePop(el)
+    else if (a.action === 'trailer') showTrailer(a.id)
     else if (a.action === 'chapter-range') manga.showRange(a.range)
     else if (a.action === 'episode-range') anime.showEpisodeRange(a.range)
     else if (a.action === 'manga-download-panel') manga.downloadPanel()
@@ -2126,8 +2033,7 @@ document.addEventListener('click', async (event) => {
       const s = await api('/api/settings')
       // Not set up yet: the one-time Application ID in Settings first.
       if (!s.discord.appId) {
-        location.hash = '#/settings'
-        setTimeout(() => document.getElementById('discord-app')?.scrollIntoView({ block: 'center' }), 600)
+        settingsGo('accounts', 'discord')
         return toast('Discord needs an Application ID once. Paste it in Settings, then the button switches it on or off.')
       }
       const r = await api('/api/settings', { discord: { on: !s.discord.on } })
@@ -2197,9 +2103,11 @@ document.addEventListener('click', async (event) => {
       if (label) label.textContent = cacheText(r.bytes)
     } else if (a.action === 'after-finish') {
       await api('/api/settings', { afterFinish: a.v })
+      settingsChanged()
       el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-checked', String(b === el)) })
     } else if (a.action === 'quality') {
       await api('/api/settings', { quality: a.q })
+      settingsChanged()
       el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-checked', String(b === el)) })
     } else if (a.action === 'pc-scan') {
       window.kotatsuScan = async (code) => {
@@ -2260,6 +2168,7 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'english-titles') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { englishTitles: on })
+      settingsChanged()
       el.setAttribute('aria-checked', String(on))
       forgetSnapshots()
       searchCache.clear()
@@ -2270,6 +2179,7 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'japanese-words') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { japaneseWords: on })
+      settingsChanged()
       el.setAttribute('aria-checked', String(on))
       window.dispatchEvent(new Event('kotatsu-words')) // a video playing on in the mini player (player.js)
     } else if (a.action === 'seeding') {
@@ -2572,7 +2482,6 @@ document.addEventListener('change', async (event) => {
   try {
     if (el.dataset.change === 'anime-status') await anime.setStatus(el.value)
     if (el.dataset.change === 'manga-status') await manga.setStatus(el.value)
-    if (el.dataset.change === 'manga-source') manga.setSource(el.value)
     if (el.dataset.change === 'words-part') manga.pickWords(el.value)
     if (el.dataset.change === 'words-episode') anime.pickWords(el.value)
     if (el.dataset.change === 'raw-pack') manga.showPack(Number(el.value))

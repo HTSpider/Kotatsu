@@ -69,9 +69,9 @@ function dropped(key, since = Date.now()) {
 
 // Draws into `box`. folds: the manga's page, with one slim line and its own Count words button (`button`). Otherwise the
 // reader's panel, which has the button in it. chapter: its number, or 'v3' for a volume. now: counted without waiting for a
-// press, unless it was before. onChange(true) once it's known that Japanese words is on.
+// press, unless it was before. big, onCount: as in words.js. onChange(true) once it's known that Japanese words is on.
 // Returns { stop }.
-export function chapterWords(box, { id, chapter, title, label = '', folds = false, button = null, now = false, onChange = () => {} }) {
+export function chapterWords(box, { id, chapter, title, label = '', folds = false, button = null, now = false, big = false, onChange = () => {}, onCount = () => {} }) {
   const key = `${id}:${chapter}`
   const name = isVolume(chapter) ? `volume ${chapter.slice(1)}` : `chapter ${chapter}`
   let on = false
@@ -128,14 +128,14 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     reason.stop() // the list looks by itself
     if (button) button.hidden = true
     // Pages it had to leave out: beside the chapter on the page's line, and under the count in the panel (style.css).
-    const source = folds ? (from ? `Words from ${from}` : 'Read from its pages') : ''
+    const source = folds || big ? (from ? `Words from ${from}` : 'Read from its pages') : ''
     const less = missed ? `${missed} page${missed === 1 ? '' : 's'} couldn't be read` : ''
-    if (less && !folds) box.dataset.missed = less
+    if (less && !folds && !big) box.dataset.missed = less
     // Counted just now: its line stays until the count takes its place, so nothing under it jumps.
     const line = box.hidden ? '' : box.querySelector('b')?.textContent
     box.innerHTML = line ? `<div class="words-head"><b>${esc(line)}</b>${label ? `<span>${esc(label)}</span>` : ''}</div>` : ''
     box.hidden = !line
-    list = episodeWords(box, { id, episode: chapter, title, name, label: [label, source, less].filter(Boolean).join(', '), folds, goal: true })
+    list = episodeWords(box, { id, episode: chapter, title, name, label: [label, source, less].filter(Boolean).join(', '), folds, big, goal: true, onCount })
   }
   function done(reply) {
     if (stopped || list) return
