@@ -229,6 +229,7 @@ export async function shareJimaku(key) {
   }
 }
 
+export const shareGoal = (goal) => post('/goal', { goal })
 export async function manga(payload) {
   try {
     return await post('/manga', payload, 15000)
