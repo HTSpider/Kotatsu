@@ -1233,6 +1233,18 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 #words-part { position: absolute; top: 9px; left: 10px; width: 136px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: #33333B; color: var(--text); font: inherit; font-size: 14px; }
 #episode-words[hidden] + #words-part, #words-part[hidden] { display: none; }
 .words-of:not(:has(#words-part[hidden])) #episode-words .words-head { padding-left: 162px; }
+/* Volumes or chapters, before it. */
+#words-kind { position: absolute; top: 9px; left: 10px; display: flex; gap: 2px; padding: 2px; height: 34px; border-radius: 8px; background: #1B1B21; }
+#words-kind[hidden] { display: none; }
+#words-kind button { width: 80px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 14px; }
+#words-kind button[aria-pressed="true"] { background: #33333B; color: var(--text); }
+#episode-words[hidden] + #words-kind[hidden] + #words-part { display: none; }
+/* One that hasn't been counted: the line stays, so another can be picked. */
+.words-of:has(#episode-words[hidden] + #words-kind:not([hidden])) { margin: 0 0 28px; padding: 17px 18px 13px 328px; min-height: 52px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .02); color: var(--muted); font-size: 14px; }
+.words-of:has(#episode-words[hidden] + #words-kind:not([hidden]))::after { content: 'Not counted yet. Press Count words above.'; }
+#words-kind:not([hidden]) + #words-part { left: 186px; width: 124px; }
+.words-of:has(#words-kind:not([hidden])) #episode-words .words-head { padding-left: 194px; }
+.words-of:has(#words-kind:not([hidden])):not(:has(#words-part[hidden])) #episode-words .words-head { padding-left: 328px; }
 
 /* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
 .words-count { align-items: center; }

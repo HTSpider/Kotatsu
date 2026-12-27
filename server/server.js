@@ -1527,7 +1527,7 @@ function volumesView(id) {
   const onPC = Object.keys(raws.downloaded(id)).length
   if (onPC && !rawsplit.busy(id) && rawsplit.needsSplit(id)) rawsplit.splitAll(id).catch(() => {})
   const chapterList = Object.keys(split).map(Number).sort((a, b) => a - b).map((n) => ({ id: `vol-${n}`, number: n, title: `Chapter ${n}`, volume: split[n].volume }))
-  return { chapterList, downloaded: chapterList.map((c) => c.number), volumesOnPC: onPC, splitting: rawsplit.busy(id) || raws.splitting.has(String(id)) }
+  return { chapterList, downloaded: chapterList.map((c) => c.number), volumesOnPC: onPC, nextVolume: raws.nextInBundle(id), splitting: rawsplit.busy(id) || raws.splitting.has(String(id)) }
 }
 // Progress of splitting (and of unpacking an all-in-one download first), for the card on the manga page.
 route('GET', /^\/api\/raws\/(\d+)\/split$/, async (req, res, q, [id]) => {
@@ -1718,6 +1718,16 @@ route('POST', /^\/api\/raws\/(\d+)\/download$/, async (req, res, q, [id]) => {
   const queued = (b.volumes || []).filter((v) => valid(v) && !have[v.volume])
   for (const v of queued) raws.download(m, b.infoHash, { volume: Number(v.volume), idx: v.idx })
   send(res, 200, { queued: queued.map((v) => v.volume) })
+})
+
+// The next volume from an all-in-one download. The page's card shows how it's going.
+route('POST', /^\/api\/raws\/(\d+)\/next$/, async (req, res, q, [id]) => {
+  raws.addNext(id).catch((error) => note(`couldn't take a volume of manga ${id} out of its download: ${error.message}`))
+  send(res, 200, { ok: true })
+})
+// Your first volume of a manga: its Japanese tab shows your volumes from now on. Its other sources are still in the list there.
+raws.onRegistered((id) => {
+  if (Object.keys(raws.downloaded(id)).length === 1 && !usesVolumes(id)) manga.setMatch(manga.keyFor(id, true), 'volumes', 'volumes', 'Your volumes')
 })
 
 // Japanese volumes on your PC, and whether an all-in-one download is still being split up.
@@ -1983,7 +1993,7 @@ async function recycleVolume(id, volume) {
     if (j.meta?.type === 'manga-raw' && Number(j.meta.volume) === Number(volume)) await torrents.remove(j.key, false).catch(() => {})
     if (j.meta?.type === 'manga-raw-bundle' && j.filePath) {
       const root = raws.bundleRoot(j.filePath)
-      if (Object.values(raws.downloaded(id)).some((p) => p.startsWith(root + path.sep))) continue // volumes from it are left
+      if (raws.nextInBundle(id) !== null || Object.values(raws.downloaded(id)).some((p) => p.startsWith(root + path.sep))) continue // volumes from it are left
       await recycle(j.filePath)
       if (root !== j.filePath) await fs.promises.rm(root, { recursive: true, force: true }).catch(() => {}) // Kotatsu's unpacked copy
       await torrents.remove(j.key, false).catch(() => {})

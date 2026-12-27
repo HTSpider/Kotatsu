@@ -151,6 +151,10 @@ export async function split(anilistId, volume) {
       if (!last || (s.chapter > last.chapter && s.page > last.page)) clean.push(s)
     }
     if (!clean.length) throw new Error('no chapter starts matched')
+    // The volume's first chapter often isn't matched (its opening pages differ between editions). The pages before the
+    // second one are it, so it's kept, from the front of the volume.
+    const [first, second] = candidates.map((c) => c.number).sort((a, b) => a - b)
+    if (clean[0].chapter === second && clean[0].page > 10) clean.unshift({ chapter: first, page: 1 })
     const out = (saved[anilistId] ||= {})
     for (const [n, c] of Object.entries(out)) if (c.volume === volume) delete out[n]
     clean.forEach((s, i) => {

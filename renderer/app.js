@@ -1984,7 +1984,9 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'raw-download-all' || a.action === 'raw-download-bundle') {
       await manga.downloadRaw(a.action === 'raw-download-all' ? 'all' : 'bundle')
       updateBadge()
-    } else if (a.action === 'chapter-range') manga.showRange(a.range)
+    } else if (a.action === 'raw-next') await manga.addNextVolume()
+    else if (a.action === 'words-kind') manga.pickKind(a.kind)
+    else if (a.action === 'chapter-range') manga.showRange(a.range)
     else if (a.action === 'episode-range') anime.showEpisodeRange(a.range)
     else if (a.action === 'manga-download-panel') manga.downloadPanel()
     else if (a.action === 'manga-download') {
