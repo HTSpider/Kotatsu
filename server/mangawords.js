@@ -5,8 +5,9 @@ import * as words from './words.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
 import { chapterPages, howMany, pagePicture, volumeChapters } from './chapterpages.js'
+import * as wordlists from './wordlists.js'
 import { watchScreen } from './fullscreen.js'
-import { textOf, keepText, bubblesOf, missedIn, isVolume, partOf } from './mangatext.js'
+import { textOf, keepText, bubblesOf, forCard, missedIn, isVolume, partOf } from './mangatext.js'
 import { note } from './log.js'
 
 const { on } = words // Settings › Japanese words, the same check as an episode's
@@ -50,6 +51,7 @@ const ANY_PAGE = new Set(['reader', 'windows'])
 // back with each word.
 export function lines(id, chapter) {
   const text = textOf(id, chapter)
+  if (text?.list) return text.list.map((w, n) => ({ text: w.text, start: n, end: n, times: w.times }))
   if (!text || text.pages.length < text.of || tooMany(text)) return null
   return bubblesOf(text).map((b, n) => ({ text: plain(b.text), start: n, end: n })).filter((l) => l.text)
 }
@@ -143,11 +145,20 @@ async function readVolume(id, volume, wanted, { chaptersIn, change, ...options }
 // A chapter's (or a volume's) words, reading its pages first if need be: { count, add, mark }, as for an episode. `unavailable` says why
 // it couldn't be read or counted just now, beside the last count if there is one. Nothing is tried again by itself.
 // signal: aborted once whoever asked has left; the page being read is dropped, and the ones before it are kept.
-export async function count(id, chapter, { signal = null, findPages = chapterPages, picture = pagePicture, screen = watchScreen, pause = 2000, limit = 120000, getReady = 240000, chaptersIn = volumeChapters, change = () => {} } = {}) {
+export async function count(id, chapter, { signal = null, findPages = chapterPages, picture = pagePicture, screen = watchScreen, pause = 2000, limit = 120000, getReady = 240000, chaptersIn = volumeChapters, listOf = wordlists.wordsOf, change = () => {} } = {}) {
   if (!on()) return NOTHING
   const linesFor = async (wanted) => {
     await null // words.js notes who is asking just after it calls this; before that, everyone seems to have left
     const options = { findPages, picture, screen, pause, limit, getReady, change }
+    // A checked word list first, if there is one. Its pages are only read when there isn't.
+    if (!textOf(id, chapter)?.list) {
+      const list = await listOf(id, partOf(chapter)).catch(() => {
+        if (isVolume(chapter) && !chaptersIn(id, chapter.slice(1)).length) throw stop('lists') // no pages to read instead
+        return null
+      })
+      if (!on()) throw stop('off')
+      if (list) keepText(id, chapter, { list })
+    }
     if (!lines(id, chapter)) await (isVolume(chapter) ? readVolume(id, chapter, wanted, { ...options, chaptersIn }) : read(id, chapter, wanted, options))
     if (!on()) throw stop('off')
     return lines(id, chapter) || []
@@ -234,9 +245,19 @@ export function around([l, t, r, b]) {
 }
 
 // For words.add: something that cuts the bubble a word was said in, or null when this isn't a chapter that was read.
-export function still(id, chapter, word, { findPages = chapterPages, picture = pagePicture } = {}) {
+// A word list has no pages, so for a volume counted from one it's looked for in its chapters that have been read; `said` is
+// then the bubble it was found in.
+export function still(id, chapter, word, { findPages = chapterPages, picture = pagePicture, chaptersIn = volumeChapters } = {}) {
   const text = textOf(id, chapter)
   if (!text) return null
+  if (text.list) {
+    for (const each of isVolume(chapter) ? chaptersIn(id, chapter.slice(1)) : []) {
+      const found = !textOf(id, each)?.list && words.last(id, each)?.words.find((w) => w.word === word)
+      const cut = found && still(id, each, word, { findPages, picture })
+      if (cut) return { ...cut, said: { surface: found.surface, text: forCard(id, each, found).text || found.text } }
+    }
+    return null
+  }
   return {
     key: `manga-${nameOf(id, chapter)}`,
     still: async () => {

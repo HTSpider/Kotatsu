@@ -48,6 +48,20 @@ function keep(key, count) {
 // The last count: { total, known, words } or null.
 export const last = (id, episode) => (on() ? read(keyOf(id, episode)) : null)
 
+// Every count kept for a show or manga: { 3: { total, known }, v1: ... }, for the picker beside the line.
+export function counts(id) {
+  const found = {}
+  if (!on()) return found
+  try {
+    for (const name of fs.readdirSync(FOLDER)) {
+      const [, show, part] = /^(\d+)-(v?\d+(?:\.\d+)?)\.json$/.exec(name) || []
+      const count = Number(show) === Number(id) && read(`${show}-${part}`)
+      if (count) found[part] = { total: count.total, known: count.known }
+    }
+  } catch { /* none */ }
+  return found
+}
+
 // How many words were added and marked from these lists, ever. Only the two numbers are kept.
 const made = loadFile('words-made.json', { added: 0, marked: 0 })
 function tally(what, by) {
@@ -151,6 +165,8 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
   }
   const took = since(began)
   // Most used first, as Anki Card Miner sends them, with the ones that come back in later episodes in front.
+  // From a word list each word is there once, with how many times it's said.
+  if (lines[0]?.times) reply.words.sort((a, b) => (lines[b.start]?.times || 0) - (lines[a.start]?.times || 0))
   const inOrder = (list) => { const again = comingBack(id, episode, later.texts || []); return [...list.filter(again), ...list.filter((w) => !again(w))] }
   const count = { total: reply.total, known: reply.known, words: inOrder(reply.words), ...about(id, episode) }
   for (const change of changes.slice(from)) {
@@ -159,7 +175,7 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
     else if (change.back) putBack(count, change.back)
   }
   keep(key, count)
-  note(`words: ${count.about ? 'a chapter' : 'an episode'}'s ${reply.total} counted in ${since(start)} (${count.about ? 'pages' : 'subtitles'} ${subtitles}, waiting ${waited}, Anki Card Miner ${took}, later episodes ${later.took || 'still being read'})`)
+  note(`words: ${count.about || count.from ? 'a manga' : 'an episode'}'s ${reply.total} counted in ${since(start)} (${count.about || count.from ? 'its words' : 'subtitles'} ${subtitles}, waiting ${waited}, Anki Card Miner ${took}, later episodes ${later.took || 'still being read'})`)
   // Too late for this answer: the kept count is put in their order, for the next time the list is opened.
   if (!later.texts) {
     later.reading.then(() => {
@@ -231,6 +247,7 @@ async function addNow(id, episode, word, title, video) {
     ...(clip ? { picture: clip.picture } : {}),
     ...(clip?.audio ? { audio: clip.audio } : {}),
     ...forCard(id, episode, found),
+    ...video?.said, // from a word list, but said in a chapter that's been read
   }, 60000)
   if (reply.error) return reply
   const count = read(key)
@@ -240,9 +257,11 @@ async function addNow(id, episode, word, title, video) {
   cards.set(`${key} ${word}`, { note: reply.note, back: taken || { taken: found, at: 0 } })
   changes.push({ key, word, known: true })
   tally('added', 1)
-  return { ok: true, pictured: Boolean(clip), count: numbers(count) }
+  return { ok: true, note: reply.note, pictured: Boolean(clip), count: numbers(count) }
 }
 
+// The card + made for a word, for View in Anki. Only known since Kotatsu was opened; a goal keeps its own (goal.js).
+export const noteOf = (id, episode, word) => cards.get(`${keyOf(id, episode)} ${word}`)?.note
 // Whether that card can still be taken back: only since Kotatsu was opened.
 export const canUndo = (id, episode, word) => cards.has(`${keyOf(id, episode)} ${word}`)
 

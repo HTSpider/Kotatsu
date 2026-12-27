@@ -1,6 +1,6 @@
 // More to find on Film & TV, Anime and Manga, each tab from its own history only:
-//  - "Because you watched X" (or read, for manga): a row for each of the 3 titles you watched most recently on that tab
-//    (Kotatsu's own history, plus Letterboxd for films and your AniList list for anime and manga). When you watch
+//  - "Because you watched X" (or read, for manga): a row for each of the 3 titles you finished most recently on that tab
+//    (Kotatsu's own history, plus Letterboxd for films and your AniList list for anime and manga). When you finish
 //    something new the rows follow, since the newest title becomes a row of its own.
 //  - Genre rows for the genres you like most on that tab, and the genre chips (pages link to the search with that genre).
 //  - Film & TV also gets "New this year" (popular, well-rated, from TMDB).
@@ -15,7 +15,7 @@ import { note } from './log.js'
 
 const TABS = ['film', 'anime', 'manga']
 const EVERY = 12 * 3600000
-const VERSION = 4 // 4: rows of 50
+const VERSION = 5 // 4: rows of 50; 5: only from what you finished
 const saved = loadFile('discover.json', {}) // tab -> { at, key, v, because: [{ name, id, list }], genres: [{ genre, list }], extra: [...] }
 const store = () => { try { saveFile('discover.json', saved) } catch { /* next time */ } }
 const ROW = 50 // titles per row (rows slide sideways, so there's room for plenty)
@@ -24,21 +24,25 @@ const ROW = 50 // titles per row (rows slide sideways, so there's room for plent
 const time = (d) => (typeof d === 'number' ? d : Date.parse(d) || 0)
 const distinct = (list, key) => { const had = new Set(); return list.filter((x) => { const k = key(x); return k && !had.has(k) && had.add(k) }) }
 
+// Only what you got to the end of: the whole film, or the last episode or chapter that's out (`next` is null then). One you
+// left halfway says nothing about what you like.
+const ended = (p) => Boolean(p.finished) && (p.type === 'movie' || p.next === null)
+
 // Films and shows: watched in Kotatsu or logged on Letterboxd, newest first.
 function filmSeeds() {
-  const own = Object.values(progress).filter((p) => (p.type === 'movie' || p.type === 'series') && /^tt\d+$/.test(p.id))
+  const own = Object.values(progress).filter((p) => (p.type === 'movie' || p.type === 'series') && /^tt\d+$/.test(p.id) && ended(p))
     .map((p) => ({ name: p.name, imdb: p.id, at: time(p.updated) }))
   const letterboxd = seen.taste().recent.map((f) => ({ name: f.t, t: f.t, y: f.y, at: time(f.d) }))
   return distinct([...own, ...letterboxd].sort((a, b) => b.at - a.at), (s) => String(s.name || '').toLowerCase()).slice(0, 3)
 }
 
-// Anime or manga: Kotatsu's own history, then your AniList list (watching, finished, rewatching), newest first.
+// Anime or manga: Kotatsu's own history, then your AniList list (finished, rewatching), newest first.
 async function aniSeeds(type) {
   const kind = type === 'ANIME' ? 'anime' : 'manga'
-  const own = Object.values(progress).filter((p) => p.type === kind && p.anilistId)
+  const own = Object.values(progress).filter((p) => p.type === kind && p.anilistId && ended(p))
     .map((p) => ({ name: p.name, id: Number(p.anilistId), at: time(p.updated) }))
   const list = settings.anilist?.token ? ((type === 'ANIME' ? await anilist.myList() : await anilist.myMangaList()) || []) : []
-  const fromList = list.filter((m) => ['CURRENT', 'COMPLETED', 'REPEATING'].includes(m.list?.status))
+  const fromList = list.filter((m) => ['COMPLETED', 'REPEATING'].includes(m.list?.status))
     .map((m) => ({ name: m.name, english: m.english, id: m.id, at: (m.list.updated || 0) * 1000 }))
   return { seeds: distinct([...own, ...fromList].sort((a, b) => b.at - a.at), (s) => s.id).slice(0, 3), list }
 }
@@ -47,7 +51,7 @@ async function aniSeeds(type) {
 const quickKey = (tab) => {
   if (tab === 'film') return filmSeeds().map((s) => s.name).join('|')
   const kind = tab === 'anime' ? 'anime' : 'manga'
-  return Object.values(progress).filter((p) => p.type === kind && p.anilistId).sort((a, b) => time(b.updated) - time(a.updated)).slice(0, 3).map((p) => p.anilistId).join('|')
+  return Object.values(progress).filter((p) => p.type === kind && p.anilistId && ended(p)).sort((a, b) => time(b.updated) - time(a.updated)).slice(0, 3).map((p) => p.anilistId).join('|')
 }
 
 // ----- Working the rows out -----

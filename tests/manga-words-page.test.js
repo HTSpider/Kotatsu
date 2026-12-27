@@ -115,7 +115,7 @@ test('counted before: the count at once, with no button; pages left out are said
   const reader = chapterWords(panel, { id, chapter: 83.5, title: 'Made up' })
   await later()
   assert.equal(box.said('b'), 'You know about 33 of 93 words')
-  assert.match(box.innerHTML, /Chapter 83\.5, 1 page couldn't be read/)
+  assert.match(box.innerHTML, /Chapter 83\.5, Read from its pages, 1 page couldn't be read/)
   assert.equal(panel.dataset.missed, "1 page couldn't be read")
   assert.deepEqual([button.hidden, times('')], [true, 0])
   view.stop()

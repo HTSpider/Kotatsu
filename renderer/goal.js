@@ -2,7 +2,7 @@
 // words list (words.js), and is on Home with today's words. Everywhere it shows is drawn again from the one answer.
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
-import { settle } from './words.js'
+import { settle, viewCard, viewHtml } from './words.js'
 
 let now = null // the goal, as /api/goal has it
 let asked = null
@@ -41,10 +41,10 @@ function row({ id, part }) {
 // Home: which one it is, how far you are, and today's words.
 export const homeHtml = () => `<section class="section goal-home" data-goal-home ${now ? '' : 'hidden'}>${now ? home() : ''}</section>`
 function home() {
-  const word = (w, added) => `<div class="word-row ${added ? 'done' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div><small>${esc(w.meaning)}</small></div></div>`
+  const word = (w, added) => `<div class="word-row ${added ? 'done' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div><small>${esc(w.meaning)}</small></div>${added ? viewHtml(w.word, 'data-action="goal" data-goal="view"') : ''}</div>`
   const today = [...now.added.map((w) => word(w, true)), ...now.next.map((w) => word(w, false))]
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
-    <a href="#/manga/${now.id}?lang=ja"><b>${esc(now.title)}</b><span>${partName(now.part)}</span></a>
+    <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}</span></a>
     <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total} words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total, 1)) * 100}%"></i></div>
     <span class="goal-do">${addButton()}</span></div>${today.length ? `<div class="goal-words">${today.join('')}</div>` : ''}</div>`
 }
@@ -59,6 +59,7 @@ export function paint() {
 // Any of the buttons above, from app.js.
 export async function press(b) {
   const what = b.dataset.goal
+  if (what === 'view') return viewCard(now.id, now.part, b.dataset.word)
   if (busy || b.getAttribute('aria-disabled') === 'true') return
   const at = now
   const { id, part, title } = b.closest('[data-goal-row]')?.dataset || {} // before it's drawn again

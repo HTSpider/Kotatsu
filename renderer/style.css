@@ -604,9 +604,6 @@ html.phone body::after, body:has(.player:not(.mini))::after { display: none; } /
 .chapter-ranges { margin-bottom: 14px; }
 .chapter-ranges button { min-height: 34px; padding: 0 14px; font-size: 14px; }
 /* Japanese from volumes: one card per volume */
-.volume-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-.volume-group { padding: 12px; border-radius: 12px; background: rgba(20,20,24,.6); border: 1px solid rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 10px; }
-.volume-group .volume-name { font-size: 14px; font-weight: 700; color: #C9C9D1; }
 
 /* Downloads: a group (a season, a manga) is one row that opens to show its items */
 .download.group { flex-wrap: wrap; padding: 0; gap: 0; }
@@ -1234,8 +1231,8 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 /* Which chapter or volume: at the start of the line, over the room its box leaves for it. */
 .words-of { position: relative; }
 #words-part { position: absolute; top: 9px; left: 10px; width: 136px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: #33333B; color: var(--text); font: inherit; font-size: 14px; }
-#episode-words[hidden] + #words-part { display: none; }
-.words-of #episode-words .words-head { padding-left: 162px; }
+#episode-words[hidden] + #words-part, #words-part[hidden] { display: none; }
+.words-of:not(:has(#words-part[hidden])) #episode-words .words-head { padding-left: 162px; }
 
 /* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
 .words-count { align-items: center; }

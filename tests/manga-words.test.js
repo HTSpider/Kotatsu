@@ -66,6 +66,7 @@ const made = (more = {}) => ({
   picture: async (pages, at) => { looked.push(pages.files[at]); return Buffer.from(pages.files[at]) },
   screen: () => ({ full: async () => full, stop: () => { looked.push('stopped') } }),
   pause: 20,
+  listOf: async () => null,
   ...more,
 })
 const pageOf = (body) => Buffer.from(body.picture, 'base64').toString()

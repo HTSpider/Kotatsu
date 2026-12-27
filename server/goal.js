@@ -78,10 +78,11 @@ export const add = () => inTurn(async () => {
       continue
     }
     did.push(found.word)
-    if (same(goal)) save({ goal: { ...kept.goal, day: today(), added: [...addedToday(), brief(found)] } })
+    if (same(goal)) save({ goal: { ...kept.goal, day: today(), added: [...addedToday(), { ...brief(found), note: reply.note }] } })
   }
   return { did, ...(problem && (failed > 2 || !did.length || addedToday().length < kept.perDay) ? { error: problem.error } : {}) }
 })
+export const noteOf = (id, part, word) => (kept.goal?.id === Number(id) && kept.goal.part === partOf(part) ? addedToday().find((w) => w.word === word)?.note : undefined)
 export const undo = () => inTurn(async () => {
   const { goal } = kept
   const did = []

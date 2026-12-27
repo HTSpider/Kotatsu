@@ -14,6 +14,7 @@ import * as miner from './miner.js'
 import * as words from './words.js'
 import * as mangawords from './mangawords.js'
 import * as goal from './goal.js'
+import * as wordlists from './wordlists.js'
 import { textOf, isVolume, partOf } from './mangatext.js'
 import { chapterPages, usesVolumes } from './chapterpages.js'
 import { videoIs } from './fullscreen.js'
@@ -1032,6 +1033,7 @@ route('POST', '/api/words/open-miner', async (req, res) => {
   if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
   send(res, 200, await miner.openProgram())
 })
+route('GET', /^\/api\/words\/(\d+)$/, async (req, res, q, [id]) => send(res, 200, pcsync.enabled ? {} : words.counts(id)))
 route('GET', /^\/api\/words\/(\d+)\/(v?\d+(?:\.\d+)?)$/, async (req, res, q, [id, episode]) => {
   const count = pcsync.enabled ? null : words.last(id, episode)
   const open = settings.wordsOpen || {}
@@ -1087,6 +1089,13 @@ route('POST', '/api/words/add-undo', async (req, res) => {
   const b = await readBody(req)
   if (pcsync.enabled || !b.word) return send(res, 400, { error: 'No word came through.' })
   send(res, 200, await words.undoAdd(b.id, b.episode, String(b.word)))
+})
+// View in Anki, on a word that was added.
+route('POST', '/api/words/view', async (req, res) => {
+  const b = await readBody(req)
+  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
+  const note = words.noteOf(b.id, b.episode, String(b.word)) ?? goal.noteOf(b.id, b.episode, String(b.word))
+  send(res, 200, note ? await miner.viewCard(note) : { error: "That card isn't known any more. Look for the word in Anki." })
 })
 // The goal (goal.js): the manga chapter or volume whose words you're learning, and today's. Each answer has it as it is now.
 const goalNow = async (more = {}) => ({ goal: pcsync.enabled || !words.on() ? null : await goal.status(), ...more })
@@ -1624,6 +1633,12 @@ route('GET', /^\/api\/manga\/(\d+)\/pages$/, async (req, res, q, [id]) => {
   if (!found) return send(res, 404, { error: 'none of the manga sites could open it right now. Try again in a little while.' })
   if (found.files) return send(res, 200, { pages: found.files.map((f) => `/api/${found.volume ? 'raws' : 'manga'}/file?p=${encodeURIComponent(f)}`), local: true })
   send(res, 200, { pages: found.urls.map((u) => `/api/manga/image?s=${found.source.source}&u=${encodeURIComponent(u)}`), local: false, source: found.source })
+})
+
+// Which volumes can be counted from a word list, whatever language is open (wordlists.js): { off, parts: ['v1', ...] }.
+route('GET', /^\/api\/manga\/(\d+)\/wordlists$/, async (req, res, q, [id]) => {
+  if (pcsync.enabled || !words.on()) return send(res, 200, { off: true, parts: [] })
+  send(res, 200, { off: false, parts: Object.keys(await wordlists.parts(id).catch(() => ({}))) })
 })
 
 // The words of a Japanese chapter (mangawords.js), once Count words is pressed: asked again and again until it's counted, and

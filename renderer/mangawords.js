@@ -124,17 +124,18 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
   // This chapter's count was asked for, so once Anki Card Miner or Anki is open it goes on by itself.
   const reason = reasons(box, { why: () => why, draw, retry: () => start(key, id, chapter, title, why === 'anki'), switchedOff })
 
-  function showList({ missed = 0 }) {
+  function showList({ missed = 0, from = '' }) {
     reason.stop() // the list looks by itself
     if (button) button.hidden = true
     // Pages it had to leave out: beside the chapter on the page's line, and under the count in the panel (style.css).
+    const source = folds ? (from ? `Words from ${from}` : 'Read from its pages') : ''
     const less = missed ? `${missed} page${missed === 1 ? '' : 's'} couldn't be read` : ''
     if (less && !folds) box.dataset.missed = less
     // Counted just now: its line stays until the count takes its place, so nothing under it jumps.
     const line = box.hidden ? '' : box.querySelector('b')?.textContent
     box.innerHTML = line ? `<div class="words-head"><b>${esc(line)}</b>${label ? `<span>${esc(label)}</span>` : ''}</div>` : ''
     box.hidden = !line
-    list = episodeWords(box, { id, episode: chapter, title, name, label: [label, less].filter(Boolean).join(', '), folds, goal: true })
+    list = episodeWords(box, { id, episode: chapter, title, name, label: [label, source, less].filter(Boolean).join(', '), folds, goal: true })
   }
   function done(reply) {
     if (stopped || list) return
