@@ -1,5 +1,5 @@
 // Cinemeta for finding movies and shows, Torrentio for the streams.
-import { loadFile, saveFile, settings } from './store.js'
+import { loadFile, saveBig, saveFile, settings } from './store.js'
 import { bestGuess, wholeLikeness } from './lenient.js'
 const CINEMETA = 'https://v3-cinemeta.strem.io'
 // Leave out camera recordings and screeners; Torrentio's own order (best quality, then most seeders) is kept.
@@ -19,7 +19,7 @@ function keep(url, value) {
   const urls = Object.keys(saved)
   if (urls.length > 400) for (const u of urls.sort((a, b) => saved[a].at - saved[b].at).slice(0, urls.length - 400)) delete saved[u]
   clearTimeout(saveLater)
-  saveLater = setTimeout(() => { try { saveFile('cinemeta-last.json', saved) } catch { /* next time */ } }, 2000)
+  saveLater = setTimeout(() => saveBig('cinemeta-last.json', saved), 2000)
 }
 const refreshing = new Set()
 async function getSaved(url, keepFor = 10 * 60 * 1000) {

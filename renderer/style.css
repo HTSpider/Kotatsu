@@ -249,7 +249,7 @@ html.phone body::after, body:has(.player:not(.mini))::after { display: none; } /
 .hero-text { z-index: 2; }
 .hero-text .blurb { max-width: 620px; margin-top: 10px; font-size: 15px; line-height: 1.55; color: #D4D4D8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .hero-text .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.chip { padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.1); backdrop-filter: blur(8px); color: #E4E4E7; }
+.chip { padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.1); color: #E4E4E7; }
 .chip.score { background: rgba(124,108,242,.25); color: #D9D3FF; }
 .hero-text .buttons { margin-top: 16px; }
 .dots { display: flex; gap: 5px; padding-bottom: 8px; }
@@ -316,10 +316,10 @@ html.phone body::after, body:has(.player:not(.mini))::after { display: none; } /
 .resume .shot .play span { width: 54px; height: 54px; border-radius: 50%; background: rgba(91,75,219,.92); display: flex; align-items: center; justify-content: center; }
 .resume .shot .play svg { width: 20px; height: 20px; margin-left: 3px; color: #fff; }
 .resume:hover .shot .play { opacity: 1; }
-.resume .shot .ep { position: absolute; top: 10px; left: 10px; padding: 4px 9px; border-radius: 7px; font-size: 12px; font-weight: 700; background: rgba(12,12,14,.8); backdrop-filter: blur(6px); }
+.resume .shot .ep { position: absolute; top: 10px; left: 10px; padding: 4px 9px; border-radius: 7px; font-size: 12px; font-weight: 700; background: rgba(12,12,14,.84); }
 
 /* Episodes: number on the picture, watched ones step back */
-.episode { background: rgba(20,20,24,.75); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.04); }
+.episode { background: rgba(20,20,24,.75); border: 1px solid rgba(255,255,255,.04); }
 .episode .shot { display: block; width: 100%; border: 0; padding: 0; cursor: pointer; }
 .episode .shot .num-badge { position: absolute; left: 10px; bottom: 12px; font-size: 30px; font-weight: 800; line-height: 1; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,.8); }
 .episode .shot .watched { position: absolute; top: 10px; right: 10px; padding: 4px 9px; border-radius: 7px; font-size: 12px; font-weight: 700; background: rgba(70,167,88,.9); color: #fff; }
@@ -384,7 +384,7 @@ html.phone body::after, body:has(.player:not(.mini))::after { display: none; } /
 .removable { position: relative; min-width: 0; display: flex; flex-direction: column; }
 .removable > .resume, .removable > .poster { flex: 1; }
 .forget { position: absolute; top: 8px; right: 8px; z-index: 3; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
-  background: rgba(12,12,14,.8); backdrop-filter: blur(6px); color: #fff; display: flex; align-items: center; justify-content: center;
+  background: rgba(12,12,14,.84); color: #fff; display: flex; align-items: center; justify-content: center;
   opacity: 0; transition: opacity .15s, background .15s; }
 .forget svg { width: 15px; height: 15px; }
 .removable:hover .forget, .forget:focus-visible { opacity: 1; }
@@ -394,7 +394,7 @@ html.phone body::after, body:has(.player:not(.mini))::after { display: none; } /
 /* Seen movies: the eye on the poster (also the button that marks it, shown on hover), and a slightly dimmer poster,
    like watched episodes */
 .seen-toggle { position: absolute; top: 8px; left: 8px; z-index: 3; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;
-  background: rgba(12,12,14,.8); backdrop-filter: blur(6px); color: #fff; display: flex; align-items: center; justify-content: center;
+  background: rgba(12,12,14,.84); color: #fff; display: flex; align-items: center; justify-content: center;
   opacity: 0; transition: opacity .15s, background .15s; }
 .seen-toggle svg { width: 16px; height: 16px; }
 .seenable:has(.tag) .seen-toggle { top: 36px; }
@@ -407,7 +407,7 @@ html.phone body::after, body:has(.player:not(.mini))::after { display: none; } /
 
 /* Planning: the bookmark under the eye (shown on hover, and always once it's in Planning) */
 .plan-toggle { position: absolute; top: 44px; left: 8px; z-index: 3; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;
-  background: rgba(12,12,14,.8); backdrop-filter: blur(6px); color: #fff; display: flex; align-items: center; justify-content: center;
+  background: rgba(12,12,14,.84); color: #fff; display: flex; align-items: center; justify-content: center;
   opacity: 0; transition: opacity .15s, background .15s; }
 .plan-toggle svg { width: 15px; height: 15px; }
 .seenable:has(.tag) .plan-toggle { top: 72px; }
@@ -1113,7 +1113,8 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .poster .title { font-size: 14.5px; letter-spacing: -0.005em; transition: color .15s; }
 .poster:hover .title { color: #fff; }
 .poster .sub { font-size: 12.5px; color: var(--dim); }
-.poster .art .score { background: rgba(12,12,14,.55); backdrop-filter: blur(10px) saturate(1.4); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); font-weight: 650; }
+/* No blur behind anything there are many of: one per poster halved the frames while scrolling (60 instead of 120). */
+.poster .art .score { background: rgba(12,12,14,.74); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); font-weight: 650; }
 /* Buttons: glassy with a hairline; the main one plain purple. */
 .btn { border-radius: 11px; background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); letter-spacing: -0.005em; }
 .btn:hover { background: rgba(255,255,255,.11); }
