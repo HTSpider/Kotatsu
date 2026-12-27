@@ -11,6 +11,7 @@ export const icons = {
   // A clapperboard, a face with big anime eyes, an open book: easy to tell apart.
   movies: svg('<path d="M3 10.5h18v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="M2.6 6.6l16.3-3.9.9 3.7-16.3 3.9z"/><path d="M7.2 5.5l2.3 3M11.6 4.4l2.3 3M16 3.4l2.3 3"/><path d="M3 10.5l1.6-.4"/>'),
   anime: svg('<circle cx="12" cy="12" r="9"/><ellipse cx="8.7" cy="11.2" rx="1.5" ry="2.3" fill="currentColor"/><ellipse cx="15.3" cy="11.2" rx="1.5" ry="2.3" fill="currentColor"/><path d="M10.2 16c1.1.7 2.5.7 3.6 0"/>'),
+  library: svg('<path d="M5 4v16M10 4v16M14.5 5l4.5 15"/>'),
   manga: svg('<path d="M12 6.5C10 5 7 4.5 3.5 5v13.5c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5z"/><path d="M12 6.5V20"/>'),
   downloads: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
   // Ask: a speech bubble with a spark (ask Claude for something to watch or read).

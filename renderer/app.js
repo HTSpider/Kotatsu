@@ -6,6 +6,7 @@ import * as novel from './novel.js'
 import { settingsChanged, settingsGo, settingsPage } from './settings.js'
 import { showTrailer, togglePop, toggleSide } from './titlepage.js'
 import { icons } from './icons.js'
+import * as library from './library.js'
 import * as goal from './goal.js'
 import { isPhone } from './phone.js'
 import { closeDrawer, watchBanner } from './motion.js'
@@ -21,7 +22,7 @@ export function addTab(name, tab) {
   link.dataset.tab = name
   link.setAttribute('aria-label', tab.label)
   link.innerHTML = `${tab.icon || ''}<span class="rail-name">${tab.label}</span>`
-  document.querySelector('.rail a[data-tab="downloads"]')?.before(link)
+  document.querySelector('.rail a[data-tab="library"]')?.before(link)
   return link
 }
 const extraAction = (name) => Object.values(extraTabs).find((t) => t.actions?.[name])?.actions[name]
@@ -87,12 +88,11 @@ export function clock(seconds) {
 
 const minutesLeft = (p) => `${Math.max(1, Math.round((p.duration - p.position) / 60))}m left`
 const cacheText = (n) => (n > 1e6 ? `${bytes(n)} of pictures and streaming leftovers Kotatsu can make again. Your downloads are never touched.` : 'Empty. Your downloads are never touched.')
-const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${(n / 1e6).toFixed(0)} MB`)
-const episodeLabel = (season, episode) => `S${season} E${episode}`
+export const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${(n / 1e6).toFixed(0)} MB`)
+export const episodeLabel = (season, episode) => `S${season} E${episode}`
 
 // Side bar icons
-const RAIL_NAMES = { home: 'Home', movies: 'Film &amp; TV', anime: 'Anime', manga: 'Manga', planning: 'Planning', history: 'History', downloads: 'Downloads', settings: 'Settings' }
-icons.planning ||= icons.plan
+const RAIL_NAMES = { home: 'Home', movies: 'Film &amp; TV', anime: 'Anime', manga: 'Manga', library: 'Library', settings: 'Settings' }
 for (const link of document.querySelectorAll('.rail a[data-tab]')) link.insertAdjacentHTML('afterbegin', `${icons[link.dataset.tab]}<span class="rail-name">${RAIL_NAMES[link.dataset.tab]}</span>`)
 
 // ----- Pieces used on several pages -----
@@ -115,7 +115,7 @@ const seenButton = (item) => `<button class="seen-toggle" data-action="seen" dat
 
 // Planning: movies and shows you want to watch later. The bookmark on a poster (on hover, like the eye) or on a
 // title page adds one; it sits in the Planning row on Home and Film & TV until you start it or mark it seen.
-const planned = new Set()
+export const planned = new Set()
 let plannedReady = null
 export const loadPlanned = () => (plannedReady = api('/api/planning').then((list) => {
   planned.clear()
@@ -124,7 +124,7 @@ export const loadPlanned = () => (plannedReady = api('/api/planning').then((list
 }).catch(() => []))
 const isScreen = (item) => item.type === 'movie' || item.type === 'series'
 const planLabel = (on) => (on ? 'Remove from Planning' : 'Add to Planning')
-const planItem = (m) => esc(JSON.stringify({ id: m.id, type: m.type, name: m.name, poster: m.poster, background: m.background, logo: m.logo, year: m.year }))
+export const planItem = (m) => esc(JSON.stringify({ id: m.id, type: m.type, name: m.name, poster: m.poster, background: m.background, logo: m.logo, year: m.year }))
 const planButton = (item) => (isScreen(item) && !item.seen ? `<button class="plan-toggle" data-action="plan" data-id="${esc(item.id)}" data-item="${planItem(item)}" aria-pressed="${planned.has(item.id)}" aria-label="${planLabel(planned.has(item.id))}: ${esc(item.name)}" title="${planLabel(planned.has(item.id))}">${icons.plan}</button>` : '')
 export const planBig = (m) => `<button class="btn plan-btn" data-action="plan" data-id="${esc(m.id)}" data-item="${planItem(m)}" aria-pressed="${planned.has(m.id)}" title="${planLabel(planned.has(m.id))}">${icons.plan}<span>${planned.has(m.id) ? 'In Planning' : 'Add to Planning'}</span></button>`
 
@@ -135,7 +135,7 @@ const seenCard = (item, card, extra = '') => `<div class="removable seenable${it
 const planningRow = (items) => (items.length ? `<section class="section planning"><div class="section-head"><h2>Planning <span class="count">${items.length}</span></h2></div>
   <div class="posters">${items.map((m) => (m.type === 'anime' ? anime.animeCard(m, { sub: m.year }) : posterCard(m, { sub: m.year }))).join('')}</div></section>` : '')
 
-function posterCard(item, { tag, sub, pct, removable, plain, extra } = {}) {
+export function posterCard(item, { tag, sub, pct, removable, plain, extra } = {}) {
   const href = item.type === 'anime' ? `#/anime/${item.anilistId || String(item.id).replace(/^al/, '')}`
     : item.type === 'manga' ? `#/manga/${item.anilistId || String(item.id).replace(/^mg/, '')}` : item.type === 'webnovel' ? `#/manga/${item.id}` : `#/title/${item.type}/${item.id}`
   if (removable) return `<div class="removable">${posterCard(item, { tag, sub, pct })}${forgetButton(item)}</div>`
@@ -195,8 +195,7 @@ export const continueRow = (items) => (items.length ? `<div class="resume-row">$
 export function hero(slides, { short = false } = {}) {
   current.slides = slides
   current.slide = 0
-  return `<div class="ambient" id="ambient" ${bg(slides[0]?.background)}></div>
-  ${short ? '<button class="back" data-action="back" aria-label="Back">' + icons.back + '</button>' : ''}
+  return `${short ? '<button class="back" data-action="back" aria-label="Back">' + icons.back + '</button>' : ''}
   <section class="hero ${short ? 'short' : ''}" id="hero">
     ${slides.map((s, i) => `<div class="slide ${i === 0 ? 'on' : ''}" ${bg(s.background)}></div>`).join('')}
     ${short ? '' : `<div class="hero-text"><div class="hero-words">${heroWords(slides[0])}</div>
@@ -223,9 +222,6 @@ function showSlide(n, swiped = false) {
   current.slide = (n + current.slides.length) % current.slides.length
   el.querySelectorAll('.slide').forEach((s, i) => s.classList.toggle('on', i === current.slide))
   el.querySelectorAll('.dots button').forEach((d, i) => d.classList.toggle('on', i === current.slide))
-  const ambient = document.getElementById('ambient')
-  const art = current.slides[current.slide].background
-  if (ambient && art) ambient.style.backgroundImage = `url('${art.replace(/'/g, '%27')}')`
   const words = el.querySelector('.hero-words')
   if (words) {
     words.innerHTML = heroWords(current.slides[current.slide])
@@ -514,8 +510,8 @@ const searchBox = (tab, q = '', params = new URLSearchParams()) => {
 }
 
 // One search result's card, by kind (also for the ones loaded later as you scroll).
-const animeSub = (m) => [m.year, m.format === 'MOVIE' || !m.episodes ? '' : `${m.episodes} episode${m.episodes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
-const mangaSub = (m) => [m.year, m.chapters ? `${m.chapters} chapters` : ''].filter(Boolean).join(' · ')
+export const animeSub = (m) => [m.year, m.format === 'MOVIE' || !m.episodes ? '' : `${m.episodes} episode${m.episodes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
+export const mangaSub = (m) => [m.year, m.chapters ? `${m.chapters} chapters` : ''].filter(Boolean).join(' · ')
 const resultCard = (kind, m) => (kind === 'anime' ? (m.catalogue ? posterCard(m, { sub: String(m.year || '').slice(0, 4) }) : anime.animeCard(m, { sub: animeSub(m) }))
   : kind === 'manga' ? manga.mangaCard(m, { sub: mangaSub(m) })
   : kind === 'webnovel' ? manga.mangaCard({ id: `wn-${m.id}`, name: m.title, poster: m.cover }, { sub: m.chapters ? `${m.chapters} chapters${m.status ? ` · ${m.status}` : ''}` : 'Web novel' })
@@ -922,103 +918,6 @@ function waitForTrakt() {
   }, 3000)
 }
 
-// ----- History (the page is in pages.history) -----
-// How many days ago a time was (0 = today).
-function daysAgo(at) {
-  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
-  return Math.round((start(new Date()) - start(new Date(at))) / 86400000)
-}
-// The heading a time goes under: Today, Yesterday, This week, This month, then the month (and year when it isn't this one).
-// Wide groups, so each row fills up with cards instead of one card a day.
-function dayName(at) {
-  const d = new Date(at)
-  const now = new Date()
-  const days = daysAgo(at)
-  if (days <= 0) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 7) return 'This week'
-  if (d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) return 'Earlier this month'
-  return d.toLocaleDateString(undefined, { month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })
-}
-// When on a card: the time for today and yesterday, the weekday this week, else the date.
-function whenLabel(at) {
-  const d = new Date(at)
-  const days = daysAgo(at)
-  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  if (days <= 1) return time
-  if (days < 7) return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-}
-// Where a line takes you: the title's own page.
-const historyHref = (h) => (h.type === 'movie' || h.type === 'series' ? `#/title/${h.type}/${h.id}`
-  : h.type === 'anime' && h.anilistId ? `#/anime/${h.anilistId}`
-  : h.type === 'manga-webnovel' ? `#/manga/${h.id}`
-  : String(h.type).startsWith('manga') && h.anilistId ? `#/manga/${h.anilistId}` : '')
-function historyWhat(h) {
-  if (h.type === 'movie') return 'Film'
-  if (h.type === 'series') return `${episodeLabel(h.season, h.episode)}${h.episodeName ? ` · ${h.episodeName}` : ''}`
-  if (h.type === 'anime') return `Episode ${h.episode}${h.episodeName ? ` · ${h.episodeName}` : ''}`
-  if (h.type === 'manga') return `Chapter ${h.episode}`
-  if (h.type === 'manga-raw') return `Volume ${h.episode} · Japanese`
-  if (h.type === 'manga-novel') return `Volume ${h.episode}${h.episodeName ? ` · ${h.episodeName}` : ''}`
-  if (h.type === 'manga-webnovel') return h.episodeName || `Chapter ${h.episode}`
-  return h.episodeName || (h.episode != null ? `Part ${h.episode}` : '')
-}
-// One History row: small picture, the title and episode to read down, when and how far on the right.
-// Where you are in that title now plays on click; older rows open its page.
-function historyLine(h, now) {
-  const reading = String(h.type).startsWith('manga')
-  const novel = h.type === 'manga-novel' || h.type === 'manga-webnovel'
-  const pct = novel ? h.position / 100 : h.position / (h.duration || 1)
-  const left = reading ? (novel ? `${Math.round(h.position)}% read` : `Page ${h.position} of ${h.duration}`) : `${Math.max(1, Math.round((h.duration - h.position) / 60))}m left`
-  const p = now.get(h.id)
-  const resumable = p && p.videoId === h.videoId && !p.finished
-  const href = historyHref(h)
-  const open = resumable ? `href="#" data-action="resume" data-id="${esc(h.id)}"` : `href="${href || '#'}"`
-  return `<div class="history-line" data-name="${esc(`${h.name} ${h.english || ''}`.toLowerCase())}"><a class="history-open" ${open}>
-    <div class="thumb" ${bg(h.background || h.poster)}>${resumable ? `<span class="go">${icons.play}</span>` : ''}${h.finished ? '' : `<i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i>`}</div>
-    <div class="words"><b>${esc(h.name)}</b><span>${esc(historyWhat(h))}</span></div>
-    <div class="when"><time>${whenLabel(h.at)}</time>${h.finished ? `<span class="done">${icons.check}${reading ? 'Read' : 'Watched'}</span>` : `<span class="${resumable ? 'going' : ''}">${left}</span>`}</div>
-  </a><button class="history-x" data-action="history-remove" data-key="${esc(h.key)}" aria-label="Remove ${esc(h.name)} from History" title="Remove from History">${icons.close}</button></div>`
-}
-// The next lines of History (150 at a time), under their day headings.
-const HISTORY_STEP = 150
-function moreHistory() {
-  const h = current.history
-  const box = document.getElementById('history-days')
-  if (!h || !box) return
-  const next = h.lines.slice(h.drawn, h.drawn + HISTORY_STEP)
-  let html = ''
-  let carry = '' // lines of the day already on the page (Show more carrying on with it)
-  let open = false
-  let day = h.drawn ? dayName(h.lines[h.drawn - 1].at) : null
-  for (const line of next) {
-    const name = dayName(line.at)
-    if (name !== day) {
-      if (open) html += '</div></section>'
-      html += `<section class="section history-day"><div class="section-head"><h2>${esc(name)}</h2></div><div class="history-lines">`
-      open = true
-      day = name
-    }
-    if (open) html += historyLine(line, h.now)
-    else carry += historyLine(line, h.now)
-  }
-  if (open) html += '</div></section>'
-  if (carry) box.querySelector('.history-day:last-of-type .history-lines')?.insertAdjacentHTML('beforeend', carry)
-  if (html) box.insertAdjacentHTML('beforeend', html)
-  h.drawn += next.length
-  const more = document.querySelector('.history-more')
-  if (more) more.innerHTML = h.drawn < h.lines.length ? `<button class="btn" data-action="history-more">Show more</button>` : ''
-  filterHistory()
-}
-// The search box: lines whose title has the words; days left empty are hidden.
-function filterHistory() {
-  const words = (document.getElementById('history-search')?.value || '').trim().toLowerCase()
-  for (const line of document.querySelectorAll('.history-line')) line.hidden = Boolean(words) && !line.dataset.name.includes(words)
-  for (const day of document.querySelectorAll('.history-day')) day.hidden = ![...day.querySelectorAll('.history-line')].some((l) => !l.hidden)
-}
-document.addEventListener('input', (event) => { if (event.target.id === 'history-search') filterHistory() })
-
 const pages = {
   async home() {
     const [progress, movies, shows, popularAnime, animeHome, forYou, plan] = await Promise.all([
@@ -1032,13 +931,10 @@ const pages = {
     // The banner: what you're watching first, then what's popular.
     let html = hero([...continueSlides(going), ...popularSlides(movies, shows)].slice(0, 6))
     html += '<div class="content">'
-    // Home has everything, so it's split up: what you're watching, then what you're reading.
-    const watching = going.filter((p) => !String(p.type).startsWith('manga'))
-    const reading = going.filter((p) => String(p.type).startsWith('manga'))
-    if (watching.length) html += `<section class="section"><div class="section-head"><h2>Continue watching</h2></div>${continueRow(watching)}</section>`
-    if (reading.length) html += `<section class="section"><div class="section-head"><h2>Continue reading</h2></div>${continueRow(reading)}</section>`
+    // One row for all of it, newest first, then the shows with a new episode waiting.
+    const next = upNext.slice(0, 6).map((m) => anime.upNextCard(m, animeHome.onDisk))
+    if (going.length || next.length) html += `<section class="section"><div class="section-head"><h2>Continue</h2></div><div class="resume-row">${[...going.slice(0, CONTINUE_MAX).map(resumeCard), ...next].join('')}</div></section>`
     if (!isPhone) html += goal.homeHtml()
-    if (upNext.length) html += `<section class="section"><div class="section-head"><h2>Up next</h2></div><div class="resume-row">${upNext.slice(0, 6).map((m) => anime.upNextCard(m, animeHome.onDisk)).join('')}</div></section>`
     const animePlan = (animeHome?.list || []).filter((m) => m.list?.status === 'PLANNING').map((m) => ({ ...m, type: 'anime', at: (m.list.updated || 0) * 1000 }))
     html += planningRow([...plan, ...animePlan].sort((a, b) => b.at - a.at))
     // Recommended for you: anime, movies and shows taking turns.
@@ -1158,69 +1054,10 @@ const pages = {
   },
 
 
-  // Planning, one click from anywhere: every movie and show you bookmarked, and your AniList Planning lists of anime
-  // and manga, newest first, each kind in its own row (or grid, when one kind is picked).
-  async planning(params) {
-    const [plan, animeHome, mangaHome] = await Promise.all([
-      loadPlanned(), api('/api/anime/home').catch(() => null), api('/api/manga/home').catch(() => null),
-    ])
-    const at = (m) => (m.list?.updated || 0) * 1000
-    const animePlan = (animeHome?.list || []).filter((m) => m.list?.status === 'PLANNING').sort((a, b) => at(b) - at(a))
-    const mangaPlan = (mangaHome?.list || []).filter((m) => m.list?.status === 'PLANNING').sort((a, b) => at(b) - at(a))
-    // One section for each kind you have something planned in: Movies, Shows, Anime, then the Manga tab's kinds
-    // (manga, manhwa, manhua, webtoons, light novels, web novels). Web novels are on your PC's Planning, not AniList.
-    const unplan = (card, m, kind) => `<div class="removable">${card}<button class="forget" data-action="unplan" data-kind="${kind}" data-id="${esc(m.id)}" data-name="${esc(m.name)}"${kind === 'screen' ? ` data-item="${planItem(m)}"` : ''}
-      aria-label="Remove ${esc(m.name)} from Planning" title="${kind === 'screen' ? 'Remove from Planning' : 'Remove from Planning and your AniList'}">${icons.close}</button></div>`
-    const screenCard = (m) => unplan(posterCard(m, { sub: m.year }), m, 'screen')
-    const mangaPlanCard = (m) => (m.type === 'webnovel' ? unplan(manga.mangaCard(m, { sub: 'Web novel' }), m, 'screen') : unplan(manga.mangaCard(m, { sub: mangaSub(m) }), m, 'anilist'))
-    const allManga = [...plan.filter((m) => m.type === 'webnovel'), ...mangaPlan]
-    const sections = [
-      ['movies', 'Movies', plan.filter((m) => m.type === 'movie'), screenCard],
-      ['shows', 'Shows', plan.filter((m) => m.type === 'series'), screenCard],
-      ['anime', 'Anime', animePlan, (m) => unplan(anime.animeCard(m, { sub: animeSub(m) }), m, 'anilist')],
-      ...['Manga', 'Manhwa', 'Manhua', 'Webtoons', 'Light novels', 'Web novels'].map((name) => [name.toLowerCase().replace(' ', '-'), name, allManga.filter((m) => mangaKindOf(m) === name), mangaPlanCard]),
-    ].filter(([, , items]) => items.length)
-    const show = sections.some(([k]) => k === params.get('kind')) ? params.get('kind') : 'all'
-    const total = plan.length + animePlan.length + mangaPlan.length
-    let html = `<div class="content planning-page"><h1 class="page-title">Planning</h1>
-      <div class="seasons" role="tablist">${[['all', 'Everything', total], ...sections.map(([k, label, items]) => [k, label, items.length])].map(([k, label, n]) => `<a role="tab" aria-selected="${k === show}" class="pill ${k === show ? 'on' : ''}" href="#/planning${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${n}</small></a>`).join('')}</div>`
-    // Everything: a sliding row for each kind, like the rest of the app. One kind picked: all of it as a grid.
-    // An × on each card takes it off Planning (anime and manga: off your AniList list too).
-    for (const [k, title, items, card] of sections) {
-      if (show !== 'all' && show !== k) continue
-      html += `<section class="section${show === 'all' ? '' : ' grid-section'}"><div class="section-head"><h2>${title} <span class="count">${items.length}</span></h2></div><div class="posters">${items.map(card).join('')}</div></section>`
-    }
-    if (!plan.length && !animePlan.length && !mangaPlan.length) html += '<p class="empty">Nothing planned yet. The bookmark on a poster, or on a title’s page, adds it here (anime and manga come from your AniList Planning list).</p>'
-    return html + '</div>'
-  },
-
-  // Everything you've watched and read lately, one line per episode, film or chapter, by day (server/history.js).
-  async history(params) {
-    const [lines, progress] = await Promise.all([api('/api/history'), api('/api/progress').catch(() => [])])
-    const kinds = [['all', 'Everything', () => true], ['movies', 'Movies', (h) => h.type === 'movie'], ['shows', 'Shows', (h) => h.type === 'series'],
-      ['anime', 'Anime', (h) => h.type === 'anime'], ['manga', 'Manga', (h) => h.type === 'manga' || h.type === 'manga-raw'],
-      ['light-novels', 'Light novels', (h) => h.type === 'manga-novel'], ['web-novels', 'Web novels', (h) => h.type === 'manga-webnovel']]
-    const present = kinds.filter(([k, , fits]) => k === 'all' || lines.some(fits))
-    const show = present.find(([k]) => k === params.get('kind')) || present[0]
-    const shown = lines.filter(show[2])
-    // Where you are in each title now: its newest line gets Resume (older ones open the title's page).
-    const now = new Map(progress.map((p) => [p.id, p]))
-    current.history = { lines: shown, now, drawn: 0 }
-    let html = `<div class="content history-page"><div class="page-head"><h1 class="page-title">History</h1>
-      ${lines.length ? '<button class="btn small" data-action="history-clear">Clear history</button>' : ''}</div>`
-    if (!lines.length) return `${html}<p class="empty">Nothing yet. Every episode, film and chapter you watch or read shows up here, newest first.</p></div>`
-    html += `<div class="history-bar"><div class="seasons" role="tablist">${present.map(([k, label, fits]) => `<a role="tab" aria-selected="${k === show[0]}" class="pill ${k === show[0] ? 'on' : ''}" href="#/history${k === 'all' ? '' : `?kind=${k}`}">${label} <small>${lines.filter(fits).length}</small></a>`).join('')}</div>
-      <label class="history-search">${icons.search}<input id="history-search" placeholder="Search your history" aria-label="Search your history" autocomplete="off" spellcheck="false"></label></div>
-      <div id="history-days" class="history-days"></div><div class="history-more"></div></div>`
-    setTimeout(() => moreHistory(), 0)
-    return html
-  },
-
-  async downloads() {
-    const jobs = (await api('/api/jobs')).filter((j) => j.mode === 'download')
-    return `<div class="content"><h1 class="page-title">Downloads</h1>
-      <div class="sources" id="download-list">${downloadList(jobs)}</div></div>`
-  },
+  // The Library's three tabs (library.js).
+  planning: library.plannedPage,
+  downloads: library.onPcPage,
+  history: library.historyPage,
 
   settings: settingsPage,
 }
@@ -1324,112 +1161,9 @@ function episodeCard(e, p) {
   </div>`
 }
 
-// ----- Downloads, grouped: a season's episodes, a manga's chapters or a manga's Japanese volumes are one row -----
-const openGroups = new Set() // groups you've opened stay open while the list updates
-
-function groupOf(j) {
-  const m = j.meta || {}
-  if (m.japanese && m.type?.startsWith('manga-raw')) return { key: `raw:${m.anilistId}`, name: `${m.name} · Japanese volumes`, unit: 'volume' }
-  if (m.type === 'manga-novel') return { key: `novel:${m.anilistId}`, name: `${m.name} · Light novel`, unit: 'volume' }
-  if (j.kind === 'manga') return { key: `manga:${m.libraryKey || m.anilistId}`, name: `${m.name}${m.japanese ? ' · Japanese' : ''}`, unit: 'chapter' }
-  if (m.season != null && m.id) return { key: `series:${m.id}:${m.season}`, name: `${m.name} · Season ${m.season}`, unit: 'episode' }
-  if (j.kind === 'anime' && m.anilistId && m.episode != null) return { key: `anime:${m.anilistId}`, name: m.name, unit: 'episode' }
-  return null
-}
-
-function downloadList(jobs) {
-  if (!jobs.length) return '<p class="empty">Nothing downloaded yet.</p>'
-  const order = (a, b) => Number(a.done) - Number(b.done) || b.added - a.added
-  const groups = new Map()
-  const singles = []
-  for (const j of jobs) {
-    const g = groupOf(j)
-    if (!g) { singles.push(j); continue }
-    if (!groups.has(g.key)) groups.set(g.key, { ...g, jobs: [] })
-    groups.get(g.key).jobs.push(j)
-  }
-  const items = [...singles.map((j) => ({ one: j, done: j.done, added: j.added }))]
-  for (const g of groups.values()) {
-    if (g.jobs.length === 1) items.push({ one: g.jobs[0], done: g.jobs[0].done, added: g.jobs[0].added })
-    else items.push({ group: g, done: g.jobs.every((j) => j.done), added: Math.max(...g.jobs.map((j) => j.added)) })
-  }
-  return items.sort(order).map((it) => (it.one ? downloadRow(it.one) : groupRow(it.group))).join('')
-}
-
-function groupRow(g) {
-  const jobs = [...g.jobs].sort((a, b) => (a.meta?.episode ?? a.meta?.chapter ?? a.meta?.volume ?? 0) - (b.meta?.episode ?? b.meta?.chapter ?? b.meta?.volume ?? 0))
-  const done = jobs.filter((j) => j.done).length
-  const all = jobs.length
-  const allDone = done === all
-  const problems = jobs.filter((j) => j.error).length
-  const paused = jobs.filter((j) => !j.done && j.paused).length
-  const size = jobs.reduce((n, j) => n + (j.size || 0), 0)
-  const got = jobs.reduce((n, j) => n + (j.done ? j.size || 0 : j.downloaded || 0), 0)
-  const progress = size ? got / size : done / all
-  // Episodes from one season pack share a torrent (and its speed): count each torrent once.
-  const speeds = new Map()
-  for (const j of jobs) if (!j.done) speeds.set(j.infoHash || j.key, Math.max(speeds.get(j.infoHash || j.key) || 0, j.speed || 0))
-  const speed = [...speeds.values()].reduce((n, v) => n + v, 0)
-  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
-  const stats = allDone ? `Finished · ${plural(all, g.unit)}${size ? ` · ${bytes(size)}` : ''}`
-    : [`${done} of ${plural(all, g.unit)} done`, `${Math.floor(progress * 100)}%`, speed ? `${(speed / 1e6).toFixed(1)} MB/s` : '',
-       paused ? `${paused} paused` : '', problems ? `${problems} with a problem` : ''].filter(Boolean).join(' · ')
-  const keys = jobs.map((j) => j.key).join(',')
-  const open = openGroups.has(g.key)
-  const poster = jobs[0].meta?.poster
-  return `<div class="download group ${allDone ? 'done' : ''} ${open ? 'open' : ''}">
-    <button class="group-head" data-action="download-group" data-group="${esc(g.key)}" aria-expanded="${open}">
-      <div class="art" ${bg(poster)}></div>
-      <div class="info"><b>${esc(g.name)}</b>
-        <div class="meter"><i style="width:${(progress * 100).toFixed(1)}%"></i></div><span class="stats">${stats}</span></div>
-      <span class="chev" aria-hidden="true">${icons.back}</span>
-    </button>
-    <div class="actions">
-      ${allDone ? '' : paused || problems ? `<button class="btn small" data-action="group-job" data-do="resume" data-keys="${esc(keys)}">${problems ? 'Try again' : 'Resume all'}</button>`
-        : `<button class="btn small" data-action="group-job" data-do="pause" data-keys="${esc(keys)}">Pause all</button>`}
-      <button class="btn small" data-action="group-remove" data-keys="${esc(keys)}" data-done="${allDone}">${allDone ? 'Delete all' : 'Cancel all'}</button>
-    </div>
-    ${open ? `<div class="group-items">${jobs.map((j) => downloadRow(j, true)).join('')}</div>` : ''}
-  </div>`
-}
-
-function downloadRow(j, inGroup = false) {
-  const isNovel = j.meta?.type === 'manga-novel'
-  const isManga = j.kind === 'manga' && !j.meta?.japanese && !isNovel
-  const isRaw = Boolean(j.meta?.japanese)
-  // Inside a group the show's name is already above, so just the episode / chapter / volume.
-  const name = inGroup ? (j.meta?.chapter != null ? `Chapter ${j.meta.chapter}` : j.meta?.volume ? `Volume ${j.meta.volume}`
-      : `Episode ${j.meta?.episode}${j.meta?.episodeName ? ` · ${j.meta.episodeName}` : ''}`)
-    : j.meta?.season ? `${j.meta.name} · ${episodeLabel(j.meta.season, j.meta.episode)}`
-    : isManga ? `${j.meta.name} · Chapter ${j.meta.chapter}`
-    : isRaw ? `${j.meta.name} · ${j.meta.volume ? `Volume ${j.meta.volume}` : 'Every volume'} (Japanese)`
-    : isNovel ? `${j.meta.name} · Volume ${j.meta.volume} (light novel)`
-    : j.kind === 'anime' && j.meta?.episode ? `${j.meta.name} · Episode ${j.meta.episode}` : (j.meta?.name || j.title)
-  let stats
-  if (j.error) stats = `Problem: ${esc(j.error)}`
-  else if (isManga) stats = j.done ? `Finished · ${j.pages} pages` : j.pages ? `${j.downloaded} of ${j.pages} pages` : 'Waiting…'
-  else if (j.done) stats = `Finished · ${bytes(j.size)}`
-  else if (j.paused) stats = `Paused · ${Math.floor(j.progress * 100)}%`
-  else if (!j.ready) stats = 'Finding people to download from…'
-  else stats = `${Math.floor(j.progress * 100)}% · ${bytes(j.downloaded)} of ${bytes(j.size)} · ${(j.speed / 1e6).toFixed(1)} MB/s · ${j.peers} people${j.timeLeft ? ` · ${clock(j.timeLeft)} left` : ''}`
-  return `<div class="download ${j.done ? 'done' : ''}" data-key="${esc(j.key)}">
-    <div class="art" ${bg(j.meta?.poster)}></div>
-    <div class="info"><b>${esc(name)}</b><span class="file">${esc(j.fileName || '')}</span>
-      <div class="meter"><i style="width:${(j.progress * 100).toFixed(1)}%"></i></div><span class="stats">${stats}</span></div>
-    <div class="actions">
-      ${j.done ? `<button class="btn small primary" data-action="play-download" data-key="${esc(j.key)}">${isManga || isRaw ? `${icons.manga}Read` : `${icons.play}Play`}</button>
-        ${isPhone ? '' : `<button class="btn small" data-action="show-file" data-path="${esc(j.filePath)}">Show in folder</button>`}`
-        : isManga ? ''
-        : j.error ? `<button class="btn small" data-action="job" data-do="resume" data-key="${esc(j.key)}">Try again</button>`
-        : j.paused ?`<button class="btn small" data-action="job" data-do="resume" data-key="${esc(j.key)}">Resume</button>`
-        : `<button class="btn small" data-action="job" data-do="pause" data-key="${esc(j.key)}">Pause</button>`}
-      <button class="btn small" data-action="remove" data-key="${esc(j.key)}" data-done="${j.done}">${j.done ? 'Delete' : 'Cancel'}</button>
-    </div></div>`
-}
-
 // ----- Moving between pages -----
 
-export const current = { meta: null, progress: null, season: null, ticket: 0, lastArt: null }
+export const current = { meta: null, progress: null, season: null, ticket: 0 }
 
 // Coming back to a search (Back, or its tab in the side bar) shows the same results at the same spot, at once.
 // Kept while Kotatsu is open.
@@ -1498,7 +1232,7 @@ async function show() {
   const [name, ...rest] = (pathPart || 'home').split('/')
   const params = new URLSearchParams(query)
   for (const link of document.querySelectorAll('.rail a[data-tab]')) {
-    const on = link.dataset.tab === name || (name === 'title' && link.dataset.tab === 'movies')
+    const on = link.dataset.tab === name || (name === 'title' && link.dataset.tab === 'movies') || (link.dataset.tab === 'library' && library.TABS.has(name))
     link.classList.toggle('active', on)
     if (on) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
@@ -1526,7 +1260,7 @@ async function show() {
   const ticket = ++current.ticket
   if (!keepScroll) {
     current.slides = null
-    page.innerHTML = skeleton
+    if (!library.TABS.has(name) || !page.querySelector('.lib')) page.innerHTML = skeleton // from one Library tab to another: it stays until the next is ready
   }
   let html
   try {
@@ -1539,15 +1273,6 @@ async function show() {
   }
   if (ticket !== current.ticket) return
   page.innerHTML = html
-  // Every page gets the soft colour glow: from its banner, else its first artwork, else what you watched last.
-  const ambient = page.querySelector('#ambient')
-  if (page.querySelector('.flat')) ambient?.remove() // plain behind, edge to edge
-  else if (ambient?.style.backgroundImage) { if (!extra?.ownArt) current.lastArt = ambient.style.backgroundImage } // an extra tab's art can stay its own
-  else {
-    const art = [...page.querySelectorAll('.poster .art, .resume .shot, .download .art, .episode .shot')].map((el) => el.style.backgroundImage).find(Boolean) || current.lastArt
-    ambient?.remove()
-    if (art) page.insertAdjacentHTML('afterbegin', `<div class="ambient" id="ambient" style="background-image:${art.replace(/"/g, "'")}"></div>`)
-  }
   current.drawn = pathPart
   current.drawnTicket = ticket
   if (kept && name === 'home' && !isPhone) goal.load() // today's words may have been added since
@@ -1980,28 +1705,26 @@ document.addEventListener('click', async (event) => {
       current.meta = await api(`/api/meta?type=${p.type}&id=${p.id}`)
       current.progress = p
       await start(p.videoId, 'stream')
-    } else if (a.action === 'download-group') {
-      if (openGroups.has(a.group)) openGroups.delete(a.group)
-      else openGroups.add(a.group)
-      refreshDownloads()
-    } else if (a.action === 'group-job') {
+    } else if (a.action === 'download-group') library.toggleGroup(a.group)
+    else if (a.action === 'pc-files') library.showFiles(a.key)
+    else if (a.action === 'group-job') {
       await Promise.all(a.keys.split(',').map((key) => api(`/api/jobs/${key}/${a.do}`, {}).catch(() => {})))
-      refreshDownloads()
+      library.refresh()
     } else if (a.action === 'group-remove') {
       const done = a.done === 'true'
       const n = a.keys.split(',').length
       if (!confirm(done ? `Delete these ${n} downloads from your PC?` : `Cancel these ${n} downloads and delete what was downloaded?`)) return
       for (const key of a.keys.split(',')) await api(`/api/jobs/${key}/remove`, { deleteFile: true }).catch(() => {})
-      refreshDownloads()
+      library.refresh()
       updateBadge()
     } else if (a.action === 'job') {
       await api(`/api/jobs/${a.key}/${a.do}`, {})
-      refreshDownloads()
+      library.refresh()
     } else if (a.action === 'remove') {
       const done = a.done === 'true'
       if (!confirm(done ? 'Delete this download from your PC?' : 'Cancel this download and delete what was downloaded?')) return
       await api(`/api/jobs/${a.key}/remove`, { deleteFile: true })
-      refreshDownloads()
+      library.refresh()
     } else if (a.action === 'show-file') window.kotatsu.showInFolder(a.path)
     else if (a.action === 'anime-reveal') {
       // "On your PC" under an episode: File Explorer opens with that episode's file picked out.
@@ -2226,7 +1949,7 @@ document.addEventListener('click', async (event) => {
       searchCache.clear()
       toast(on ? `Added ${a.name} to Planning (and your AniList)` : `Removed ${a.name} from Planning and your AniList`, 'good')
     } else if (a.action === 'history-more') {
-      moreHistory()
+      library.moreHistory()
     } else if (a.action === 'history-remove') {
       el.disabled = true
       try { await api('/api/history/remove', { key: a.key }) } catch (error) { el.disabled = false; return toast(error.message, 'bad') }
@@ -2419,16 +2142,8 @@ async function updateBadge() {
   }
 }
 
-async function refreshDownloads() {
-  const list = document.getElementById('download-list')
-  if (!list) return
-  const jobs = (await api('/api/jobs')).filter((j) => j.mode === 'download')
-  list.innerHTML = downloadList(jobs)
-}
-
 setInterval(() => {
-  updateBadge()
-  refreshDownloads().catch(() => {})
+  updateBadge().then((jobs) => library.refresh(jobs))
 }, 2000)
 updateBadge()
 

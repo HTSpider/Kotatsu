@@ -392,7 +392,7 @@ test('+ on a chapter: sent as manga with the bubble as written and its picture; 
   await mangawords.count(10, 83.5, made())
   const real = made({ picture: async () => fs.readFileSync(white) })
   const added = await words.add(10, 83.5, '忘れる', 'Made up manga', mangawords.still(10, 83.5, '忘れる', real))
-  assert.deepEqual(added, { ok: true, pictured: true, count: { total: 3, known: 2, about: true } })
+  assert.deepEqual(added, { ok: true, note: 1, pictured: true, count: { total: 3, known: 2, about: true } })
   const { picture, ...sent } = asked.at(-1)[1]
   assert.deepEqual(sent, { word: '忘れる', reading: '忘れる', surface: '忘れない', text: '約束を…忘れないで！？', title: 'Made up manga', mediaId: 10, source: 'manga' })
   assert.equal(Buffer.from(picture, 'base64').subarray(0, 3).toString('hex'), 'ffd8ff')

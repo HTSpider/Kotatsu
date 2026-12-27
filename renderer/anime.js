@@ -596,7 +596,7 @@ export async function downloadSeason(n) {
   const m = current.anime
   const pack = current.packs[n]
   closeDrawer()
-  toast(`Adding ${m.name} to Downloads…`)
+  toast(`Downloading ${m.name}…`)
   const { queued, elsewhere, missing } = await api(`/api/anime/${m.id}/download-season`, { infoHash: pack.infoHash, trackers: pack.trackers, english: wantsDub(m.id) }, { wait: 300000 })
   if (queued.length) {
     let text = `Downloading ${queued.length} episode${queued.length === 1 ? '' : 's'} of ${m.name}`

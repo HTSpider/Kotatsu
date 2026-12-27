@@ -1105,7 +1105,15 @@ route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo)$/, async (req, res, q, 
   const b = await readBody(req)
   const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop() : what === 'per-day' ? goal.setPerDay(b.count) : await goal[what]()
   send(res, 200, await goalNow(did || {}))
+  shareGoal().catch(() => {})
 })
+// Anki Card Miner shows the goal on top of its Library, and its button adds today's words through `add`, this same Kotatsu.
+async function shareGoal() {
+  if (!(await miner.isOpen())) return
+  const { goal: now } = await goalNow()
+  const cover = now && (await anilist.mangaMedia(now.id).catch(() => null))?.cover
+  await miner.shareGoal(now && { ...now, cover, add: `http://127.0.0.1:${port}/api/goal/add` })
+}
 route('GET', /^\/api\/miner-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)
   send(res, 200, { japanese: found.cues?.ja || [], english: found.cues?.en || [] })
@@ -2485,6 +2493,7 @@ export function startServer() {
       // Test copies stay off the network.
       if (!TESTING || process.env.KOTATSU_PHONE_PORT) phone.start(handle)
       recheckNext().catch(() => {}) // before Home first asks, where it can
+      setInterval(() => shareGoal().catch(() => {}), 20000).unref()
       resolve(port)
     })
   })
