@@ -7,6 +7,7 @@ import { novelSection, webNovelPage, webNovelLink } from './novel.js'
 import { isPhone } from './phone.js'
 import { isOpen, setOpen } from './words.js'
 import { chapterWords } from './mangawords.js'
+import { partFor } from './goal.js'
 
 const LISTS = [['CURRENT', 'Reading'], ['PLANNING', 'Planning'], ['COMPLETED', 'Completed'], ['PAUSED', 'Paused'], ['DROPPED', 'Dropped'], ['REPEATING', 'Rereading']]
 const FORMATS = { MANGA: 'Manga', NOVEL: 'Light novel', ONE_SHOT: 'One shot' }
@@ -141,7 +142,7 @@ export async function mangaTitle(params, [id]) {
     </select></label>
   </div>`
   if (japanese) {
-    html += '<section class="words-box" id="episode-words" hidden></section>'
+    html += `<div class="words-of"><section class="words-box" id="episode-words" hidden></section>${isPhone ? '' : '<select id="words-part" data-change="words-part" aria-label="Chapter or volume"></select>'}</div>`
     setTimeout(showWords, 0)
   }
   if (m.volumesMode && m.splitting) {
@@ -164,20 +165,33 @@ export async function mangaTitle(params, [id]) {
   return html + relatedHtml(m) + '</div>'
 }
 
-// How many words you know in the chapter that's lit as next (renderer/mangawords.js). Only in Japanese, and not on a phone:
+// How many words you know in one chapter or volume (renderer/mangawords.js): the one you picked, else your goal, else the
+// chapter that's lit as next. Only in Japanese, and not on a phone:
 // Anki Card Miner is on the PC.
 let pageWords = null
 const leaveWords = () => { pageWords?.stop(); pageWords = null }
 window.addEventListener('hashchange', leaveWords)
-function showWords() {
+const pickedPart = new Map() // manga id -> 12, or 'v3'
+export function pickWords(value) {
+  pickedPart.set(current.manga.id, value.startsWith('v') ? value : Number(value))
+  showWords(null, true)
+}
+async function showWords(event, now = false) {
+  const goal = current.manga?.lang === 'ja' && !isPhone ? await partFor(current.manga.id) : null
   const m = current.manga
   const box = document.getElementById('episode-words')
   const button = document.getElementById('count-words')
   const next = m?.lang === 'ja' && m.chapterList.find((c) => c.number > (m.list?.progress || 0))?.number
-  if (pageWords && pageWords.box === box && pageWords.key === `${m?.id}:${next}`) return
+  const volumes = m?.lang === 'ja' ? [...new Set(m.chapterList.map((c) => c.volume))].filter((v) => v > 0).sort((a, b) => a - b) : []
+  const has = (part) => (String(part).startsWith('v') ? volumes.includes(Number(part.slice(1))) : m.chapterList.some((c) => c.number === part))
+  const part = m?.lang === 'ja' ? [pickedPart.get(m.id), m.id && goal].find((p) => p != null && has(p)) ?? next : next
+  if (pageWords && pageWords.box === box && pageWords.key === `${m?.id}:${part}`) return
   leaveWords()
   if (!box || !button || isPhone || !(next >= 0)) return
-  pageWords = { box, ...chapterWords(box, { id: m.id, chapter: next, title: m.originalName || m.name, label: chapterText(next), folds: true, button }) }
+  const option = (value, text) => `<option value="${value}" ${value === part ? 'selected' : ''}>${text}</option>`
+  const chapters = m.chapterList.map((c) => option(c.number, chapterText(c.number))).join('')
+  document.getElementById('words-part').innerHTML = volumes.length ? `<optgroup label="Volumes">${volumes.map((v) => option(`v${v}`, `Volume ${v}`)).join('')}</optgroup><optgroup label="Chapters">${chapters}</optgroup>` : chapters
+  pageWords = { box, ...chapterWords(box, { id: m.id, chapter: part, title: m.originalName || m.name, folds: true, button, now }) }
 }
 
 // Chapters as a grid of small tiles (not one long list): read ones dimmed, the next one lit, a green dot when it's on

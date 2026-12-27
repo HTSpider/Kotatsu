@@ -2,6 +2,7 @@
 // page and beside the picture in the player. The last count shows at once and is counted again behind it (server/words.js).
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
+import * as goals from './goal.js'
 
 const CHUNK = 60 // words drawn at a time; the next ones long before you've scrolled to them
 // + and ticks go three at a time. Ones pressed meanwhile wait their turn, and are still done after the page is left.
@@ -13,6 +14,15 @@ async function inTurn(job) {
   try { return await job() } finally { running--; waiting.shift()?.() }
 }
 const lists = new Set() // the ones on screen: with the mini player, the page and the player can both show an episode's
+// Words the goal added or took back (goal.js), in whichever lists show them. next: today's words now. Ones taken back that a
+// list doesn't have, because it was opened after they were added, go back on top.
+export function settle(id, part, what, words, count, next) {
+  for (const each of lists) {
+    if (each.key !== `${id}:${part}`) continue
+    if (what === 'undo') each.back(next)
+    for (const word of words) each.settled(what, word, { count })
+  }
+}
 // Which lists you last left open: page (the anime's) and player. Kept with the settings, because this window's own storage
 // doesn't outlive Kotatsu being closed (its address changes).
 const open = {}
@@ -124,9 +134,10 @@ export function reasons(box, { why, draw, retry, switchedOff }) {
 // Draws into `box`: the count, or the line saying why there isn't one. Hidden while Japanese words is off. onChange(there)
 // is told when that changes. coming(): whether Japanese subtitles are still being read from the video.
 // folds: the count is one slim line, and pressing it opens and closes the list under it.
-// For a counted manga chapter (mangawords.js) `episode` is the chapter's number, and `name` what a line calls it.
+// For a counted manga chapter (mangawords.js) `episode` is the chapter's number ('v3' for a volume), and `name` what a line
+// calls it. goal: it can be set as the goal (goal.js), above its words.
 // Returns { refresh, has, stop }.
-export function episodeWords(box, { id, episode, title, name = `episode ${episode}`, label = '', folds = false, onChange = () => {}, coming = () => false }) {
+export function episodeWords(box, { id, episode, title, name = `episode ${episode}`, label = '', folds = false, goal = false, onChange = () => {}, coming = () => false }) {
   let count = null // { total, known, about }
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
@@ -173,8 +184,9 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
       box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}`
         : list.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
         : `<div class="words-head">${line}</div>`}
-        ${list.length ? '<div class="words-list"></div>' : ''}`
+        ${goal ? goals.rowHtml(id, episode, title) : ''}${list.length ? '<div class="words-list"></div>' : ''}`
       rows = []
+      if (goal) goals.paint()
       grid()?.addEventListener('scroll', more)
       grid()?.addEventListener('focusin', more) // Tab can run ahead of the scrolling
     }
@@ -286,7 +298,8 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     return api(`${from}/fresh`, undefined, { wait: 120000, until: left.signal }).then(use).catch(() => { if (!stopped) { why = 'error'; draw() } })
   }
   api(from).then((reply) => { off = Boolean(reply.off); tells = reply.off === false; recall(reply.open); if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
-  const mine = { key, settled }
+  const back = (words) => { const have = new Set(list.map((w) => w.word)); list = [...words.filter((w) => !have.has(w.word)), ...list] }
+  const mine = { key, settled, back }
   lists.add(mine)
   return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; reason.stop(); left.abort(); lists.delete(mine) } }
 }

@@ -8,7 +8,7 @@ import { settings, loadFile, saveFile } from './store.js'
 import { note } from './log.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
-import { about, forCard } from './mangatext.js'
+import { about, forCard, partOf } from './mangatext.js'
 
 // Settings › Japanese words. Off for everyone until it's switched on: then nothing is shown, counted or asked of Anki Card
 // Miner. Everything about words, on any kind of page, goes by this one check, each time, so switching it works at once.
@@ -29,7 +29,7 @@ try {
   for (const { file, key } of files) if (Date.now() - newest.get(key) > 180 * 86400000) fs.rmSync(file, { force: true })
 } catch { /* next time */ }
 
-const keyOf = (id, episode) => `${Number(id)}-${Number(episode)}`
+const keyOf = (id, episode) => `${Number(id)}-${partOf(episode)}`
 const fileOf = (key) => path.join(FOLDER, `${key}.json`)
 function read(key) {
   try {
@@ -139,7 +139,7 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
     began = Date.now()
     // Read alongside the count, never waited for: a show with many episodes here can take longer than the count itself.
     later = { reading: laterTexts().catch(() => []).then((texts) => { later.texts = texts; later.took = since(began) }) }
-    return ask('/words', { lines }, 60000)
+    return ask('/words', { lines }, 180000) // a manga volume is several episodes' worth
   })
   if (!on()) return NOTHING // switched off meanwhile
   if (!reply) return null
@@ -242,6 +242,9 @@ async function addNow(id, episode, word, title, video) {
   tally('added', 1)
   return { ok: true, pictured: Boolean(clip), count: numbers(count) }
 }
+
+// Whether that card can still be taken back: only since Kotatsu was opened.
+export const canUndo = (id, episode, word) => cards.has(`${keyOf(id, episode)} ${word}`)
 
 // Takes the card + made out of Anki again. Pressed on the page and in the player at once, it's asked for once.
 const undoing = new Map()

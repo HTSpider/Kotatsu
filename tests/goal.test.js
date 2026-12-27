@@ -1,0 +1,78 @@
+// A goal (server/goal.js) on a volume: its chapters counted as one, today's words added, undone, and still there after a
+// restart. Against a made-up Anki Card Miner and made-up pages.
+import { test, mock, after } from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { scratch } from './helpers.js'
+
+const cards = []
+let refuse = null
+const NEW = ['傘', '海', '鍵', '靴', '屋根', '荷物', '宿題']
+const server = http.createServer(async (req, res) => {
+  let text = ''
+  for await (const chunk of req) text += chunk
+  const b = JSON.parse(text || '{}')
+  const known = new Set(cards.filter((c) => !c.gone).map((c) => c.word))
+  const reply = {
+    '/manga-read': () => ({ bubbles: [{ box: [0.1, 0.1, 0.2, 0.2], text: Buffer.from(b.picture, 'base64').toString() }] }),
+    '/words': () => ({ total: 10, known: 10 - NEW.filter((w) => !known.has(w)).length, words: NEW.filter((w) => !known.has(w)).flatMap((w) => { const l = b.lines.find((x) => x.text.includes(w)); return l ? [{ word: w, reading: w, meaning: 'm', count: 1, surface: w, ...l }] : [] }) }),
+    '/word-card': () => (b.word === refuse ? { error: 'Already in Anki.' } : { note: cards.push(b), word: b.word }),
+    '/word-card-undo': () => { cards[b.note - 1].gone = true; return { removed: true } },
+  }[req.url]?.() || {}
+  res.end(JSON.stringify(reply))
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+process.env.KOTATSU_MINER = `http://127.0.0.1:${server.address().port}`
+const PAGES = { 1: ['傘と海', '鍵'], 2: ['靴と屋根'], 3: ['荷物と宿題'] }
+mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: {
+  chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, volumeChapters: () => [1, 2, 3],
+} })
+const { settings } = await import('../server/store.js')
+const words = await import('../server/words.js')
+const mangawords = await import('../server/mangawords.js')
+const goal = await import('../server/goal.js')
+after(() => { server.close(); server.closeAllConnections() })
+const names = (list) => list.map((w) => w.word)
+
+test('a volume as a goal: counted as one, five a day, undo, one refused, and a restart', { timeout: 20000 }, async () => {
+  settings.japaneseWords = true
+  const seen = []
+  const options = { screen: () => ({ full: async () => false, stop() {} }), pause: 20, change: (s) => seen.push(`${s.part}/${s.parts}`) }
+  const { count, add } = await mangawords.count(7, 'v1', options)
+  assert.deepEqual([add, count.total, count.known, count.about, names(count.words)], [true, 10, 3, true, NEW])
+  assert.deepEqual([...new Set(seen)], ['1/3', '2/3', '3/3'])
+  assert.equal(words.last(7, 1), null) // the volume's own count
+
+  assert.equal(await goal.status(), null)
+  goal.set(7, 'v1', 'Made up')
+  assert.deepEqual(names((await goal.status()).next), NEW.slice(0, 5))
+  assert.deepEqual((await goal.add()).did, NEW.slice(0, 5))
+  let now = await goal.status()
+  assert.deepEqual([names(now.added), now.next, now.known, now.undo], [NEW.slice(0, 5), [], 8, true])
+  assert.deepEqual([cards[4].text, cards[4].source, cards[4].title], ['靴と屋根', 'manga', 'Made up'])
+  assert.deepEqual((await goal.add()).did, []) // done for today
+
+  assert.equal((await goal.undo()).did.length, 5)
+  now = await goal.status()
+  assert.deepEqual([now.added, names(now.next), now.known], [[], NEW.slice(0, 5), 3])
+
+  refuse = '海' // passed over, and the next one instead
+  goal.setPerDay(3)
+  assert.deepEqual(await goal.add(), { did: ['傘', '鍵', '靴'] })
+
+  const again = await import('../server/goal.js?again') // as after a restart
+  now = await again.status()
+  assert.deepEqual([now.id, now.part, now.perDay, names(now.added), now.next], [7, 'v1', 3, ['傘', '鍵', '靴'], []])
+  again.stop()
+  assert.equal(await again.status(), null)
+  assert.equal(cards.filter((c) => !c.gone).length, 3) // stopping keeps the cards
+  assert.ok(fs.existsSync(path.join(scratch, 'goal.json')))
+})
+
+test('a word in a later chapter is cut from that chapter', async () => {
+  const made = []
+  await mangawords.still(7, 'v1', '荷物', { findPages: async (id, chapter) => { made.push(chapter); return { files: PAGES[chapter] } }, picture: async () => { throw new Error('far enough') } }).still().catch(() => {})
+  assert.deepEqual(made, [3])
+})

@@ -4,6 +4,7 @@ import * as anime from './anime.js'
 import * as manga from './manga.js'
 import * as novel from './novel.js'
 import { icons } from './icons.js'
+import * as goal from './goal.js'
 import { isPhone } from './phone.js'
 import { closeDrawer, watchBanner } from './motion.js'
 
@@ -1021,6 +1022,7 @@ const pages = {
     const [progress, movies, shows, popularAnime, animeHome, forYou, plan] = await Promise.all([
       api('/api/progress'), api('/api/catalog?type=movie'), api('/api/catalog?type=series'), api('/api/anime/browse').catch(() => []),
       api('/api/anime/home').catch(() => null), recommended(['anime', 'movies', 'shows']), loadPlanned(),
+      isPhone ? null : goal.load(),
     ])
     const going = unfinished(progress)
     // AniList shows with a new episode waiting, except ones already in Continue watching.
@@ -1033,6 +1035,7 @@ const pages = {
     const reading = going.filter((p) => String(p.type).startsWith('manga'))
     if (watching.length) html += `<section class="section"><div class="section-head"><h2>Continue watching</h2></div>${continueRow(watching)}</section>`
     if (reading.length) html += `<section class="section"><div class="section-head"><h2>Continue reading</h2></div>${continueRow(reading)}</section>`
+    if (!isPhone) html += goal.homeHtml()
     if (upNext.length) html += `<section class="section"><div class="section-head"><h2>Up next</h2></div><div class="resume-row">${upNext.slice(0, 6).map((m) => anime.upNextCard(m, animeHome.onDisk)).join('')}</div></section>`
     const animePlan = (animeHome?.list || []).filter((m) => m.list?.status === 'PLANNING').map((m) => ({ ...m, type: 'anime', at: (m.list.updated || 0) * 1000 }))
     html += planningRow([...plan, ...animePlan].sort((a, b) => b.at - a.at))
@@ -1647,6 +1650,7 @@ async function show() {
   }
   current.drawn = pathPart
   current.drawnTicket = ticket
+  if (kept && name === 'home' && !isPhone) goal.load() // today's words may have been added since
   dropNoSources(ticket)
   fillStills(page)
   moreResults()
@@ -2259,6 +2263,8 @@ document.addEventListener('click', async (event) => {
       searchCache.clear()
       current.manga = null
       toast(on ? 'Titles are in English now' : 'Titles are in their own language again', 'good')
+    } else if (a.action === 'goal') {
+      await goal.press(el)
     } else if (a.action === 'japanese-words') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { japaneseWords: on })
@@ -2565,6 +2571,7 @@ document.addEventListener('change', async (event) => {
     if (el.dataset.change === 'anime-status') await anime.setStatus(el.value)
     if (el.dataset.change === 'manga-status') await manga.setStatus(el.value)
     if (el.dataset.change === 'manga-source') manga.setSource(el.value)
+    if (el.dataset.change === 'words-part') manga.pickWords(el.value)
     if (el.dataset.change === 'raw-pack') manga.showPack(Number(el.value))
     if (el.dataset.change === 'novel-pack') novel.showNovelPack(Number(el.value))
   } catch (error) {

@@ -40,7 +40,7 @@ const { port } = server.address()
 process.env.KOTATSU_MINER = `http://127.0.0.1:${port}`
 // Finding real pages needs the sites and the torrent engine: manga-pages.test.js covers that.
 const real = () => { throw new Error('No real pages here.') }
-mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: { chapterPages: real, pagePicture: real, howMany: (pages) => pages.files.length } })
+mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: { chapterPages: real, pagePicture: real, howMany: (pages) => pages.files.length, volumeChapters: () => [] } })
 const { settings } = await import('../server/store.js')
 const words = await import('../server/words.js')
 const player = await import('../server/player.js')

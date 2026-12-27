@@ -13,7 +13,8 @@ import * as player from './player.js'
 import * as miner from './miner.js'
 import * as words from './words.js'
 import * as mangawords from './mangawords.js'
-import { textOf } from './mangatext.js'
+import * as goal from './goal.js'
+import { textOf, isVolume, partOf } from './mangatext.js'
 import { chapterPages, usesVolumes } from './chapterpages.js'
 import { videoIs } from './fullscreen.js'
 import * as anilist from './anilist.js'
@@ -1031,18 +1032,18 @@ route('POST', '/api/words/open-miner', async (req, res) => {
   if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
   send(res, 200, await miner.openProgram())
 })
-route('GET', /^\/api\/words\/(\d+)\/(\d+(?:\.\d+)?)$/, async (req, res, q, [id, episode]) => {
+route('GET', /^\/api\/words\/(\d+)\/(v?\d+(?:\.\d+)?)$/, async (req, res, q, [id, episode]) => {
   const count = pcsync.enabled ? null : words.last(id, episode)
   const open = settings.wordsOpen || {}
   if (!count) return send(res, 200, { ...NO_WORDS, open, off: pcsync.enabled || !words.on() })
   const ready = await miner.isOpen()
   send(res, 200, { count, add: ready, mark: ready, open, off: false })
 })
-route('GET', /^\/api\/words\/(\d+)\/(\d+(?:\.\d+)?)\/fresh$/, async (req, res, q, [id, episode]) => {
+route('GET', /^\/api\/words\/(\d+)\/(v?\d+(?:\.\d+)?)\/fresh$/, async (req, res, q, [id, episode]) => {
   if (pcsync.enabled) return send(res, 200, NO_WORDS)
   const linesFor = async () => {
-    // A manga chapter: only what's been read already.
-    if (textOf(id, episode) || words.last(id, episode)?.about) return mangawords.lines(id, episode) || []
+    // A manga chapter or volume: only what's been read already.
+    if (isVolume(episode) || textOf(id, episode) || words.last(id, episode)?.about) return mangawords.lines(id, episode) || []
     const cues = await jimaku.cuesFor(Number(id), Number(episode))
     if (cues.length) return cues
     const playing = playingEpisode(Number(id), Number(episode))
@@ -1086,6 +1087,15 @@ route('POST', '/api/words/add-undo', async (req, res) => {
   const b = await readBody(req)
   if (pcsync.enabled || !b.word) return send(res, 400, { error: 'No word came through.' })
   send(res, 200, await words.undoAdd(b.id, b.episode, String(b.word)))
+})
+// The goal (goal.js): the manga chapter or volume whose words you're learning, and today's. Each answer has it as it is now.
+const goalNow = async (more = {}) => ({ goal: pcsync.enabled || !words.on() ? null : await goal.status(), ...more })
+route('GET', '/api/goal', async (req, res) => send(res, 200, await goalNow()))
+route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo)$/, async (req, res, q, [what]) => {
+  if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
+  const b = await readBody(req)
+  const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop() : what === 'per-day' ? goal.setPerDay(b.count) : await goal[what]()
+  send(res, 200, await goalNow(did || {}))
 })
 route('GET', /^\/api\/miner-subs\/([\w-]+)$/, async (req, res, q, [key]) => {
   const found = job(key)
@@ -1620,8 +1630,8 @@ route('GET', /^\/api\/manga\/(\d+)\/pages$/, async (req, res, q, [id]) => {
 // each ask says how far it has got. Once counted, the /api/words requests work for it as they do for an episode.
 route('POST', /^\/api\/manga\/(\d+)\/words$/, async (req, res, q, [id]) => {
   const b = await readBody(req)
-  const chapter = Number(b.chapter ?? NaN)
-  if (!(chapter >= 0) || b.lang !== 'ja') return send(res, 400, { error: 'Only Japanese chapters can be counted.' })
+  const chapter = partOf(b.chapter ?? NaN)
+  if (!(chapter >= 0 || isVolume(chapter)) || b.lang !== 'ja') return send(res, 400, { error: 'Only Japanese chapters can be counted.' })
   if (pcsync.enabled) return send(res, 200, { reply: { ...NO_WORDS, off: true } })
   const gone = new AbortController()
   res.on('close', () => gone.abort())

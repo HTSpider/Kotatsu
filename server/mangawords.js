@@ -4,16 +4,16 @@
 import * as words from './words.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
-import { chapterPages, howMany, pagePicture } from './chapterpages.js'
+import { chapterPages, howMany, pagePicture, volumeChapters } from './chapterpages.js'
 import { watchScreen } from './fullscreen.js'
-import { textOf, keepText, bubblesOf, missedIn } from './mangatext.js'
+import { textOf, keepText, bubblesOf, missedIn, isVolume, partOf } from './mangatext.js'
 import { note } from './log.js'
 
 const { on } = words // Settings › Japanese words, the same check as an episode's
 const NOTHING = { count: null, add: false, mark: false }
 
 const reading = new Map() // chapter -> { page, of, waiting } while it's being read
-const nameOf = (id, chapter) => `${Number(id)}-${Number(chapter)}`
+const nameOf = (id, chapter) => `${Number(id)}-${partOf(chapter)}`
 // How far reading a chapter has got: { page, of, waiting }, or null when it isn't being read. waiting: something is full screen.
 export const progress = (id, chapter) => reading.get(nameOf(id, chapter)) || null
 
@@ -127,14 +127,28 @@ async function read(id, chapter, wanted, { findPages, picture, screen, pause, li
   }
 }
 
-// A chapter's words, reading its pages first if need be: { count, add, mark }, as for an episode. `unavailable` says why
+// A volume is its chapters, read one after another. One with too many pages that can't be read doesn't stop the rest: the
+// volume is judged as a whole (lines).
+async function readVolume(id, volume, wanted, { chaptersIn, change, ...options }) {
+  const chapters = chaptersIn(id, volume.slice(1))
+  if (!chapters.length) throw stop('pages')
+  keepText(id, volume, { chapters })
+  for (const [n, chapter] of chapters.entries()) {
+    if (lines(id, chapter)) continue
+    await read(id, chapter, wanted, { ...options, change: (state) => change({ ...state, part: n + 1, parts: chapters.length }) })
+      .catch((error) => { if (error.why !== 'missed') throw error })
+  }
+}
+
+// A chapter's (or a volume's) words, reading its pages first if need be: { count, add, mark }, as for an episode. `unavailable` says why
 // it couldn't be read or counted just now, beside the last count if there is one. Nothing is tried again by itself.
 // signal: aborted once whoever asked has left; the page being read is dropped, and the ones before it are kept.
-export async function count(id, chapter, { signal = null, findPages = chapterPages, picture = pagePicture, screen = watchScreen, pause = 2000, limit = 120000, getReady = 240000, change = () => {} } = {}) {
+export async function count(id, chapter, { signal = null, findPages = chapterPages, picture = pagePicture, screen = watchScreen, pause = 2000, limit = 120000, getReady = 240000, chaptersIn = volumeChapters, change = () => {} } = {}) {
   if (!on()) return NOTHING
   const linesFor = async (wanted) => {
     await null // words.js notes who is asking just after it calls this; before that, everyone seems to have left
-    if (!lines(id, chapter)) await read(id, chapter, wanted, { findPages, picture, screen, pause, limit, getReady, change })
+    const options = { findPages, picture, screen, pause, limit, getReady, change }
+    if (!lines(id, chapter)) await (isVolume(chapter) ? readVolume(id, chapter, wanted, { ...options, chaptersIn }) : read(id, chapter, wanted, options))
     if (!on()) throw stop('off')
     return lines(id, chapter) || []
   }
@@ -154,7 +168,7 @@ export async function count(id, chapter, { signal = null, findPages = chapterPag
         if (again) return NOTHING
         continue // it was stopping for someone who left, just as this page asked: once more, never round and round
       }
-      note(`words: a manga chapter couldn't be read (${error.why})`)
+      note(`words: a manga ${isVolume(chapter) ? 'volume' : 'chapter'} couldn't be read (${error.why})`)
       return { count: words.last(id, chapter), add: false, mark: false, unavailable: error.why }
     }
   }
@@ -166,7 +180,7 @@ export async function count(id, chapter, { signal = null, findPages = chapterPag
 // page's asks starts the count or joins it, and is answered as soon as something changes, or after 20 seconds with nothing
 // new. Once no ask has come for 5 seconds the page has gone, and the count stops.
 const runs = new Map() // chapter -> { left, now, reply, asks, waiting, timer }
-const placeOf = (now) => `${now.page}/${now.of}/${now.waiting}/${now.loading}`
+const placeOf = (now) => `${now.part || ''}:${now.page}/${now.of}/${now.waiting}/${now.loading}`
 const wake = (run) => { for (const go of run.waiting) go(); run.waiting.clear() }
 
 // { reply } once it's counted, or how far it has got: { page, of, waiting, loading, seen }. seen: the `seen` of the last
@@ -227,12 +241,16 @@ export function still(id, chapter, word, { findPages = chapterPages, picture = p
     key: `manga-${nameOf(id, chapter)}`,
     still: async () => {
       let n = words.last(id, chapter)?.words.find((w) => w.word === word)?.start
-      const at = text.pages.findIndex((page) => n < (page || []).length || ((n -= (page || []).length), false))
-      if (at < 0) return null
-      const pages = await findPages(id, chapter, true)
-      if (!pages || howMany(pages) !== text.of) return null // not the pages that were read
-      const cut = await player.cropPicture(await picture(pages, at), around(text.pages[at][n].box))
-      return cut && { picture: cut }
+      for (const each of text.chapters || [chapter]) {
+        const part = textOf(id, each)
+        const at = part ? part.pages.findIndex((page) => n < (page || []).length || ((n -= (page || []).length), false)) : -1
+        if (at < 0) continue // in a later chapter
+        const pages = await findPages(id, each, true)
+        if (!pages || howMany(pages) !== part.of) return null // not the pages that were read
+        const cut = await player.cropPicture(await picture(pages, at), around(part.pages[at][n].box))
+        return cut && { picture: cut }
+      }
+      return null
     },
   }
 }
