@@ -20,6 +20,31 @@ function save(name, value) {
   fs.renameSync(file + '.tmp', file)
 }
 
+// The big saved copies (AniList's and Cinemeta's answers, 10 to 20 MB): turned into text a few milliseconds at a time and
+// written in the background. All at once, scrolling and everything else stood still for a moment each time.
+const writing = new Map() // name -> whether it changed again while it was being written
+export async function saveBig(name, value) {
+  if (writing.has(name)) { writing.set(name, true); return }
+  writing.set(name, false)
+  const file = path.join(folder, name)
+  try {
+    const parts = ['{']
+    let from = performance.now()
+    for (const key of Object.keys(value)) {
+      const text = JSON.stringify(value[key])
+      if (text === undefined) continue // dropped meanwhile
+      parts.push(`${parts.length > 1 ? ',\n' : ''}${JSON.stringify(key)}:${text}`)
+      if (performance.now() - from > 4) { await new Promise((r) => setImmediate(r)); from = performance.now() }
+    }
+    parts.push('}')
+    await fs.promises.writeFile(file + '.tmp', parts)
+    await fs.promises.rename(file + '.tmp', file)
+  } catch { /* next time */ }
+  const again = writing.get(name)
+  writing.delete(name)
+  if (again) return saveBig(name, value)
+}
+
 const DEFAULT_SETTINGS = {
   folders: {
     anime: path.join(app.getPath('videos'), 'Kotatsu', 'Anime'),

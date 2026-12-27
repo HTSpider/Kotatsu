@@ -1,5 +1,5 @@
 // AniList: your anime list and progress, plus browsing and search. https://anilist.gitbook.io/anilist-apiv2-docs
-import { settings, saveSettings, loadFile, saveFile } from './store.js'
+import { settings, saveSettings, loadFile, saveBig } from './store.js'
 import { looseSearch } from './lenient.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
@@ -17,7 +17,7 @@ function remember(key, value) {
   const keys = Object.keys(lastGood)
   if (keys.length > 300) for (const k of keys.sort((a, b) => lastGood[a].at - lastGood[b].at).slice(0, keys.length - 300)) delete lastGood[k]
   clearTimeout(saveLater)
-  saveLater = setTimeout(() => { try { saveFile('anilist-last.json', lastGood) } catch { /* next time */ } }, 2000)
+  saveLater = setTimeout(() => saveBig('anilist-last.json', lastGood), 2000)
 }
 
 // Pages never wait on AniList when Kotatsu already has an answer: the saved one is shown at once and a fresh
