@@ -70,4 +70,6 @@ test('hidden until its next episode is out, then back with its real name', async
   assert.equal(l.tt1.updated, start - DAY, 'its place in the row and the sync stay the same')
 })
 
-after(() => setImmediate(() => process.exit(0))) // the server's timers would hold this file open
+// The server's timers would hold this file open. Not at once: Node can crash on Windows when it stops while a connection
+// is still closing (UV_HANDLE_CLOSING).
+after(() => { setTimeout(() => process.exit(0), 100) })
