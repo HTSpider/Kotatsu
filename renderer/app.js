@@ -1121,13 +1121,20 @@ export function phoneSection(p) {
       <button class="btn small" data-action="phone-unlink">Unlink every phone</button></div>` : ''}`
 }
 
+// An episode's name, or the day it comes out while it's only "TBA" (one with no date yet stays TBA).
+function episodeName(e) {
+  const out = new Date(e.released || NaN)
+  if (!/^\s*(tba|tbd)\s*$/i.test(e.name) || !(out > Date.now())) return e.name
+  return out.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(out.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
+}
+
 // A long season: small numbered tiles (click to play), like anime and manga chapters.
 function episodeTile(e, p) {
   const watching = p && p.season === e.season && p.episode === e.episode && !p.finished
   const done = p && (p.season > e.season || (p.season === e.season && (p.episode > e.episode || (p.episode === e.episode && p.finished))))
   const next = p ? (p.finished ? p.next?.videoId === e.id : watching) : e.episode === 1
   const local = current.meta?.onPC?.includes(e.id)
-  return `<button class="ch-tile ${done ? 'seen' : ''} ${next ? 'next' : ''}" data-action="play" data-video="${esc(e.id)}" title="Episode ${e.episode}${e.name ? ` · ${esc(e.name)}` : ''}${done ? ' · Watched' : ''}"><b>${e.episode}</b>${local ? '<i class="on-pc" aria-hidden="true"></i>' : ''}</button>`
+  return `<button class="ch-tile ${done ? 'seen' : ''} ${next ? 'next' : ''}" data-action="play" data-video="${esc(e.id)}" title="Episode ${e.episode}${e.name ? ` · ${esc(episodeName(e))}` : ''}${done ? ' · Watched' : ''}"><b>${e.episode}</b>${local ? '<i class="on-pc" aria-hidden="true"></i>' : ''}</button>`
 }
 
 // Episodes whose picture isn't there (new shows, ones not out yet) get another one: /api/still.
@@ -1151,7 +1158,7 @@ function episodeCard(e, p) {
       ${done ? '<span class="watched">Watched</span>' : local ? '<span class="watched saved">On your PC</span>' : ''}
       ${watching ? `<div class="bar"><i style="width:${Math.round((p.position / (p.duration || 1)) * 100)}%"></i></div>` : ''}
     </button>
-    <div class="num">Episode ${e.episode} <span>- ${esc(e.name)}</span></div>
+    <div class="num">Episode ${e.episode} <span>- ${esc(episodeName(e))}</span></div>
     ${e.overview ? `<p>${esc(e.overview)}</p>` : ''}
     <div class="buttons">
       <button class="btn small primary" data-action="play" data-video="${esc(e.id)}">${icons.play}${watching ? `Resume ${clock(p.position)}` : 'Play'}</button>
@@ -1489,7 +1496,7 @@ function videoSources(videoId) {
   const meta = current.meta
   return {
     name: meta.name, poster: meta.poster, background: meta.background,
-    sub: info.episode ? `${episodeLabel(info.season, info.episode)} - ${info.episodeName}` : meta.year,
+    sub: info.episode ? `${episodeLabel(info.season, info.episode)} - ${episodeName(meta.episodes.find((e) => e.id === videoId))}` : meta.year,
     load: () => api(`/api/streams?type=${meta.type}&id=${encodeURIComponent(videoId)}`),
     start: (stream, mode) => start(videoId, mode, stream),
   }
