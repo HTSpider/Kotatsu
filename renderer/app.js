@@ -1121,11 +1121,12 @@ export function phoneSection(p) {
       <button class="btn small" data-action="phone-unlink">Unlink every phone</button></div>` : ''}`
 }
 
-// An episode's name, or the day it comes out while it's only "TBA" (one with no date yet stays TBA).
+// An episode's name, with the day it comes out while it isn't out yet (in place of the name while that's only "TBA").
 function episodeName(e) {
   const out = new Date(e.released || NaN)
-  if (!/^\s*(tba|tbd)\s*$/i.test(e.name) || !(out > Date.now())) return e.name
-  return out.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(out.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
+  if (!(out > Date.now())) return e.name
+  const day = out.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(out.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
+  return /^\s*(tba|tbd|episode \d+)?\s*$/i.test(e.name) ? day : `${e.name} · ${day}`
 }
 
 // A long season: small numbered tiles (click to play), like anime and manga chapters.
