@@ -51,9 +51,18 @@ const ANY_PAGE = new Set(['reader', 'windows'])
 // back with each word.
 export function lines(id, chapter) {
   const text = textOf(id, chapter)
-  if (text?.list) return text.list.map((w, n) => ({ text: w.text, start: n, end: n, times: w.times }))
+  if (text?.list) return text.list.map((w, n) => ({ text: w.text, entry: w.entry, start: n, end: n, times: w.times }))
   if (!text || text.pages.length < text.of || tooMany(text)) return null
   return bubblesOf(text).map((b, n) => ({ text: plain(b.text), start: n, end: n })).filter((l) => l.text)
+}
+
+// The same, for a count nobody pressed: a kept list without dictionary numbers is asked for again first.
+export async function newest(id, part) {
+  if (textOf(id, part)?.list && !textOf(id, part).list[0]?.entry) {
+    const list = await wordlists.wordsOf(id, partOf(part)).catch(() => null)
+    if (list) keepText(id, part, { list })
+  }
+  return lines(id, part) || []
 }
 
 // Reads the pages that haven't been read yet, and tries ones left out before again. Each one is kept as it's done, so coming
@@ -151,8 +160,11 @@ export async function count(id, chapter, { signal = null, findPages = chapterPag
     await null // words.js notes who is asking just after it calls this; before that, everyone seems to have left
     const options = { findPages, picture, screen, pause, limit, getReady, change }
     // A checked word list first, if there is one. Its pages are only read when there isn't.
-    if (!textOf(id, chapter)?.list) {
+    // One kept from before its words had their dictionary numbers is asked for again.
+    const before = textOf(id, chapter)?.list
+    if (!before?.[0]?.entry) {
       const list = await listOf(id, partOf(chapter)).catch(() => {
+        if (before) return null
         if (isVolume(chapter) && !chaptersIn(id, chapter.slice(1)).length) throw stop('lists') // no pages to read instead
         return null
       })

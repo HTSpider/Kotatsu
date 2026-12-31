@@ -9,6 +9,7 @@ import { note } from './log.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
 import { about, forCard, partOf } from './mangatext.js'
+import * as wordcheck from './wordcheck.js'
 
 // Settings › Japanese words. Off for everyone until it's switched on: then nothing is shown, counted or asked of Anki Card
 // Miner. Everything about words, on any kind of page, goes by this one check, each time, so switching it works at once.
@@ -47,6 +48,9 @@ function keep(key, count) {
 }
 // The last count: { total, known, words } or null.
 export const last = (id, episode) => (on() ? read(keyOf(id, episode)) : null)
+
+// A count as it's shown: with each word's own reading and meaning in this manga.
+export const shown = (id, count) => count && { ...count, words: wordcheck.right(id, count.words) }
 
 // Every count kept for a show or manga: { 3: { total, known }, v1: ... }, for the picker beside the line.
 export function counts(id) {
@@ -247,6 +251,7 @@ async function addNow(id, episode, word, title, video) {
     ...(clip ? { picture: clip.picture } : {}),
     ...(clip?.audio ? { audio: clip.audio } : {}),
     ...forCard(id, episode, found),
+    ...wordcheck.own(id, word), // its reading and meaning in this manga, when the dictionary's are wrong
     ...video?.said, // from a word list, but said in a chapter that's been read
   }, 60000)
   if (reply.error) return reply

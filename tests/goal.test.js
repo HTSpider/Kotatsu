@@ -9,6 +9,8 @@ import { scratch } from './helpers.js'
 
 const cards = []
 let refuse = null
+const looks = []
+const knows = new Set()
 const NEW = ['傘', '海', '鍵', '靴', '屋根', '荷物', '宿題']
 const server = http.createServer(async (req, res) => {
   let text = ''
@@ -18,6 +20,8 @@ const server = http.createServer(async (req, res) => {
   const reply = {
     '/manga-read': () => ({ bubbles: [{ box: [0.1, 0.1, 0.2, 0.2], text: Buffer.from(b.picture, 'base64').toString() }] }),
     '/words': () => ({ total: 10, known: 10 - NEW.filter((w) => !known.has(w)).length, words: NEW.filter((w) => !known.has(w)).flatMap((w) => { const l = b.lines.find((x) => x.text.includes(w)); return l ? [{ word: w, reading: w, meaning: 'm', count: 1, surface: w, ...l }] : [] }) }),
+    '/words-check': () => { looks.push(b); return { words: Object.fromEntries(b.words.map((w) => [w.word, w.word === '海' ? { skip: 'name' } : { reading: 'よみ', meaning: `its own ${w.word}` }])) } },
+    '/word-known': () => { knows[b.known ? 'add' : 'delete'](b.word); return { word: b.word, known: b.known, changed: true } },
     '/word-card': () => (b.word === refuse ? { error: 'Already in Anki.' } : { note: cards.push(b), word: b.word }),
     '/word-card-undo': () => { cards[b.note - 1].gone = true; return { removed: true } },
   }[req.url]?.() || {}
@@ -76,4 +80,26 @@ test('a word in a later chapter is cut from that chapter', async () => {
   const made = []
   await mangawords.still(7, 'v1', '荷物', { findPages: async (id, chapter) => { made.push(chapter); return { files: PAGES[chapter] } }, picture: async () => { throw new Error('far enough') } }).still().catch(() => {})
   assert.deepEqual(made, [3])
+})
+
+test("Claude's look at the words: names left out of the day but not the list, a word's own meaning on its card, and ticking one brings the next", { timeout: 20000 }, async () => {
+  const wordcheck = await import('../server/wordcheck.js')
+  goal.set(7, 'v1', 'Made up')
+  goal.setPerDay(2)
+  await wordcheck.look(7, 'Made up', words.last(7, 'v1').words)
+  assert.equal(looks.length, 1)
+  let now = await goal.status()
+  const names = now.next.map((w) => w.word)
+  assert.ok(names.length === 2 && !names.includes('海'), String(names)) // 海 is somebody's name there
+  assert.ok(words.shown(7, words.last(7, 'v1')).words.some((w) => w.word === '海'))
+  await goal.know(names[0], true)
+  now = await goal.status()
+  assert.ok(now.next.length === 2 && !now.next.some((w) => w.word === names[0]))
+  await goal.know(names[0], false)
+  assert.deepEqual((await goal.status()).next.map((w) => w.word), names)
+  refuse = null
+  const before = cards.length
+  await goal.add()
+  assert.deepEqual(cards.slice(before).map((c) => [c.word, c.reading, c.meaning]), names.map((w) => [w, 'よみ', `its own ${w}`]))
+  assert.equal(looks.length, 1) // never asked twice
 })

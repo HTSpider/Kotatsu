@@ -1039,7 +1039,7 @@ route('GET', /^\/api\/words\/(\d+)\/(v?\d+(?:\.\d+)?)$/, async (req, res, q, [id
   const open = settings.wordsOpen || {}
   if (!count) return send(res, 200, { ...NO_WORDS, open, off: pcsync.enabled || !words.on() })
   const ready = await miner.isOpen()
-  send(res, 200, { count, add: ready, mark: ready, open, off: false })
+  send(res, 200, { count: words.shown(id, count), add: ready, mark: ready, open, off: false })
 })
 route('GET', /^\/api\/words\/(\d+)\/(v?\d+(?:\.\d+)?)\/fresh$/, async (req, res, q, [id, episode]) => {
   if (pcsync.enabled) return send(res, 200, NO_WORDS)
@@ -1071,7 +1071,7 @@ route('GET', /^\/api\/words\/(\d+)\/(v?\d+(?:\.\d+)?)\/fresh$/, async (req, res,
     const ready = Boolean(words.last(id, episode)) && await miner.isOpen()
     return { count: words.last(id, episode), add: ready, mark: ready, unavailable: error.why }
   })
-  if (!left.signal.aborted) send(res, 200, withOpen(reply))
+  if (!left.signal.aborted) send(res, 200, withOpen({ ...reply, count: words.shown(id, reply?.count) }))
 })
 route('POST', '/api/words/known', async (req, res) => {
   const b = await readBody(req)
@@ -1100,10 +1100,11 @@ route('POST', '/api/words/view', async (req, res) => {
 // The goal (goal.js): the manga chapter or volume whose words you're learning, and today's. Each answer has it as it is now.
 const goalNow = async (more = {}) => ({ goal: pcsync.enabled || !words.on() ? null : await goal.status(), ...more })
 route('GET', '/api/goal', async (req, res) => send(res, 200, await goalNow()))
-route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo)$/, async (req, res, q, [what]) => {
+route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo|know)$/, async (req, res, q, [what]) => {
   if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
   const b = await readBody(req)
-  const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop() : what === 'per-day' ? goal.setPerDay(b.count) : await goal[what]()
+  const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop() : what === 'per-day' ? goal.setPerDay(b.count)
+    : what === 'know' ? await goal.know(String(b.word), b.known === true) : await goal[what]()
   send(res, 200, await goalNow(did || {}))
   shareGoal().catch(() => {})
 })
@@ -1660,7 +1661,7 @@ route('POST', /^\/api\/manga\/(\d+)\/words$/, async (req, res, q, [id]) => {
   const gone = new AbortController()
   res.on('close', () => gone.abort())
   const answer = await mangawords.ask(id, chapter, { seen: String(b.seen || ''), gone: gone.signal })
-  if (!gone.signal.aborted) send(res, 200, answer.reply ? { reply: withOpen(answer.reply) } : answer)
+  if (!gone.signal.aborted) send(res, 200, answer.reply ? { reply: withOpen({ ...answer.reply, count: words.shown(id, answer.reply.count) }) } : answer)
 })
 route('POST', /^\/api\/manga\/(\d+)\/words\/stop$/, async (req, res, q, [id]) => {
   mangawords.stopCount(id, (await readBody(req)).chapter)

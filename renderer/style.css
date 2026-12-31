@@ -1186,6 +1186,11 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .goal-home .words-bar { flex: 1; min-width: 40px; }
 .goal-words { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 2px 28px; }
 .goal-words .word-row { box-shadow: none; }
+/* Today's words, before they're added, in place of the list. */
+.goal-check { max-height: 364px; margin-right: -14px; padding-right: 4px; overflow-y: auto; scrollbar-gutter: stable; display: grid; align-content: start; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
+.goal-note { grid-column: 1 / -1; margin: 18px 0; font-size: 15px; color: var(--muted); }
+.goal-check:empty, .goal-check:not(:empty) ~ .words-list { display: none; }
+.words-panel .goal-check { flex: 1; min-height: 0; max-height: none; margin-right: -18px; padding: 0 8px 16px 0; }
 /* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
 .words-count { align-items: center; }
 .count-btn { align-self: flex-start; }
@@ -1247,6 +1252,7 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .words-from { margin-top: -6px; font-size: 13.5px; color: var(--muted); }
 #episode-words .words-why .btn { flex: none; }
 #episode-words .words-list { flex: 1; min-height: 0; max-height: none; margin-right: -14px; padding: 0 6px 20px 0; border-top: 1px solid #1E1E24; }
+#episode-words .goal-check { flex: 1; min-height: 0; max-height: none; margin-right: -14px; padding: 0 6px 20px 0; border-top: 1px solid #1E1E24; }
 #episode-words .word-row { min-height: 84px; gap: 0; }
 #episode-words .word-what { display: flex; align-items: flex-end; gap: 18px; }
 #episode-words .word-what b { flex: none; margin: 0; font-size: 27px; font-weight: 600; line-height: 1.75; }
