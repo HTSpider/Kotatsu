@@ -112,8 +112,8 @@ export async function mangaTitle(params, [id]) {
     about: `${names.length ? `<div class="people">${names.map((n) => `<span ${n === m.native ? 'lang="ja"' : ''}>${esc(n)}</span>`).join('')}</div>` : ''}${m.authors.length ? `<div class="people">By ${esc(m.authors.join(', '))}</div>` : ''}`,
     actions: `<span id="title-acts">${m.novel ? planButton(m) : mangaActions(m)}</span><span id="webnovel-link" hidden></span>`,
     side: m.novel ? '' : `<div class="seasons" role="group" aria-label="Language">
-      <a class="pill ${japanese ? '' : 'on'}" ${japanese ? '' : 'aria-current="true"'} href="#/manga/${m.id}?lang=en">English</a>
-      <a class="pill ${japanese ? 'on' : ''}" ${japanese ? 'aria-current="true"' : ''} href="#/manga/${m.id}?lang=ja" lang="ja" aria-label="Japanese">日本語</a></div>`,
+      <a class="pill ${japanese ? '' : 'on'}" ${japanese ? '' : 'aria-current="true"'} data-action="swap" href="#/manga/${m.id}?lang=en">English</a>
+      <a class="pill ${japanese ? 'on' : ''}" ${japanese ? 'aria-current="true"' : ''} data-action="swap" href="#/manga/${m.id}?lang=ja" lang="ja" aria-label="Japanese">日本語</a></div>`,
   })
   // The novel it came from, read chapter by chapter (filled in once the site answers).
   webNovelLink(m)
@@ -147,7 +147,7 @@ export async function mangaTitle(params, [id]) {
 }
 
 const sourceUrl = (m, key) => `#/manga/${m.id}?lang=${m.lang || 'en'}&source=${key}`
-const sourceLinks = (m) => (m.sources.length ? `<div class="seasons">${m.sources.map((s) => `<a class="pill ${m.source?.source === s.key ? 'on' : ''}" href="${sourceUrl(m, s.key)}">${esc(s.name)}</a>`).join('')}</div>` : '')
+const sourceLinks = (m) => (m.sources.length ? `<div class="seasons">${m.sources.map((s) => `<a class="pill ${m.source?.source === s.key ? 'on' : ''}" data-action="swap" href="${sourceUrl(m, s.key)}">${esc(s.name)}</a>`).join('')}</div>` : '')
 const planButton = (m) => {
   const planning = m.list?.status === 'PLANNING'
   return m.loggedIn && (!m.list || planning) ? `<button class="btn plan-btn" data-action="anilist-plan" data-id="${m.id}" data-name="${esc(m.name)}" aria-pressed="${planning}">${icons.plan}<span>${planning ? 'In Planning' : 'Plan'}</span></button>` : ''
@@ -159,7 +159,7 @@ function mangaActions(m) {
   return `${next ? `<button class="btn primary" data-action="manga-read" data-id="${m.id}" data-lang="${m.lang}" data-chapter="${next.number}">${icons.manga}${!read ? 'Read' : next.number > read ? `Read chapter ${next.number}` : 'Read from the start'}</button>` : ''}
     ${m.chapterList.length || m.volumesMode ? `<button class="btn ${next ? '' : 'primary'}" data-action="manga-download-panel">${icons.download}Download</button>` : ''}
     ${planButton(m)}
-    ${menu('More', m.sources.length ? `<span class="pop-label">Chapters from</span>${m.sources.map((s) => `<a class="${m.source?.source === s.key ? 'on' : ''}" href="${sourceUrl(m, s.key)}">${esc(s.name)}${m.source?.source === s.key ? icons.check : ''}</a>`).join('')}` : '')}`
+    ${menu('More', m.sources.length ? `<span class="pop-label">Chapters from</span>${m.sources.map((s) => `<a class="${m.source?.source === s.key ? 'on' : ''}" data-action="swap" href="${sourceUrl(m, s.key)}">${esc(s.name)}${m.source?.source === s.key ? icons.check : ''}</a>`).join('')}` : '')}`
 }
 
 // ----- Its Japanese volumes, and the chapters in the one you picked -----

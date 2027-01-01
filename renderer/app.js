@@ -1692,7 +1692,9 @@ document.addEventListener('click', async (event) => {
       current.sourceFilter = a.filter
       drawSources()
     } else if (a.action === 'back') history.back()
-    else if (a.action === 'season') location.hash = `#/title/${current.meta.type}/${current.meta.id}?season=${a.season}`
+    // Another season, language or source is still the same page: it takes this page's place, so Back leaves in one go.
+    else if (a.action === 'season') location.replace(`#/title/${current.meta.type}/${current.meta.id}?season=${a.season}`)
+    else if (a.action === 'swap') location.replace(el.getAttribute('href'))
     else if (a.action === 'resume') {
       const p = (await api('/api/progress')).find((x) => x.id === a.id)
       if (p.finished && p.next) {
