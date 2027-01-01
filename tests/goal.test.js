@@ -11,6 +11,8 @@ const cards = []
 let refuse = null
 const looks = []
 let marks = null
+let notThere = null // a word Claude can't see in its bubble
+let old = false // an Anki Card Miner from before bubbles were looked at
 let bare = []
 const filled = []
 const knows = new Set()
@@ -23,7 +25,7 @@ const server = http.createServer(async (req, res) => {
   const reply = {
     '/manga-read': () => ({ bubbles: [{ box: [0.1, 0.1, 0.2, 0.2], text: Buffer.from(b.picture, 'base64').toString() }] }),
     '/words': () => ({ total: 10, known: 10 - NEW.filter((w) => !known.has(w)).length, words: NEW.filter((w) => !known.has(w)).flatMap((w) => { const l = b.lines.find((x) => x.text.includes(w)); return l ? [{ word: w, reading: w, meaning: 'm', count: 1, surface: w, ...l }] : [] }) }),
-    '/words-check': () => { looks.push(b); return marks ? { words: marks } : { words: Object.fromEntries(b.words.map((w) => [w.word, w.word === '荷物' ? { skip: 'name' } : { reading: 'よみ', meaning: `its own ${w.word}` }])) } },
+    '/words-check': () => { looks.push(b); if (old) return { words: Object.fromEntries(b.words.map((w) => [w.word, { special: false }])) }; return marks ? { words: marks } : { words: Object.fromEntries(b.words.map((w) => [w.word, w.word === notThere ? { special: true, reading: 'ちがう', meaning: 'another word', there: false } : { ...(w.word === '荷物' ? { skip: 'name' } : { reading: 'よみ', meaning: `its own ${w.word}` }), there: true, printed: `${w.text}！`, found: w.surface }])) } },
     '/manga-cards': () => ({ cards: bare }),
     '/manga-card-picture': () => { filled.push(b); return { note: b.note } },
     '/word-known': () => { knows[b.known ? 'add' : 'delete'](b.word); return { word: b.word, known: b.known, changed: true } },
@@ -39,11 +41,21 @@ mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedE
   chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, volumeChapters: () => [1, 2, 3], volumeOf: (id) => (id === 9 ? 1 : undefined),
 } })
 const { settings } = await import('../server/store.js')
+const player = await import('../server/player.js')
+mock.module(new URL('../server/player.js', import.meta.url).href, { namedExports: { ...player, cropPicture: async (page) => page.toString('base64') } })
 const words = await import('../server/words.js')
 const mangawords = await import('../server/mangawords.js')
 const goal = await import('../server/goal.js')
 after(() => { server.close(); server.closeAllConnections() })
 const names = (list) => list.map((w) => w.word)
+// Once Claude has looked at today's words.
+async function ready(from = goal) {
+  for (;;) {
+    const now = await from.status()
+    if (!now.checking) return now
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
 
 test('a volume as a goal: counted as one, five a day, undo, one refused, and a restart', { timeout: 20000 }, async () => {
   settings.japaneseWords = true
@@ -56,16 +68,16 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
 
   assert.equal(await goal.status(), null)
   goal.set(7, 'v1', 'Made up')
-  assert.deepEqual(names((await goal.status()).next), NEW.slice(0, 5))
+  assert.deepEqual(names((await ready()).next), NEW.slice(0, 5))
   assert.deepEqual((await goal.add()).did, NEW.slice(0, 5))
-  let now = await goal.status()
+  let now = await ready()
   assert.deepEqual([names(now.added), now.next, now.known, now.undo], [NEW.slice(0, 5), [], 8, true])
-  assert.deepEqual([cards[4].text, cards[4].source, cards[4].title], ['靴と屋根', 'manga', 'Made up'])
+  assert.deepEqual([cards[4].text, cards[4].source, cards[4].title], ['靴と屋根！', 'manga', 'Made up'])
   assert.equal(goal.noteOf(7, 'v1', NEW[4]), 5) // for View in Anki
   assert.deepEqual((await goal.add()).did, []) // done for today
 
   assert.equal((await goal.undo()).did.length, 5)
-  now = await goal.status()
+  now = await ready()
   assert.deepEqual([now.added, names(now.next), now.known], [[], NEW.slice(0, 5), 3])
 
   refuse = '海' // passed over, and the next one instead
@@ -73,7 +85,7 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
   assert.deepEqual(await goal.add(), { did: ['傘', '鍵', '靴'] })
 
   const again = await import('../server/goal.js?again') // as after a restart
-  now = await again.status()
+  now = await ready(again)
   assert.deepEqual([now.id, now.part, now.perDay, names(now.added), now.next], [7, 'v1', 3, ['傘', '鍵', '靴'], []])
   again.stop()
   assert.equal(await again.status(), null)
@@ -91,18 +103,20 @@ test("Claude's look at the words: names left out of the day but not the list, a 
   await goal.undo()
   goal.setPerDay(5)
   refuse = null
-  assert.deepEqual(names((await goal.status()).next), NEW.slice(0, 5))
+  assert.deepEqual(names((await ready()).next), NEW.slice(0, 5))
   await goal.know('傘', true)
-  const now = await goal.status()
+  const now = await ready()
   assert.deepEqual(names(now.next), [...NEW.slice(1, 5), '宿題']) // 荷物 is somebody's name there
   assert.deepEqual([now.checking, now.unchecked], [false, false])
   assert.ok(names(words.shown(7, words.last(7, 'v1')).words).includes('荷物'))
   await goal.know('傘', false)
-  assert.deepEqual(names((await goal.status()).next), NEW.slice(0, 5))
+  assert.deepEqual(names((await ready()).next), NEW.slice(0, 5))
   const before = cards.length
   await goal.add()
   assert.deepEqual(cards.slice(before).map((c) => [c.word, c.reading, c.meaning]), NEW.slice(0, 5).map((w) => [w, 'よみ', `its own ${w}`]))
-  assert.equal(looks.length, 1) // never asked twice
+  const asked = looks.flatMap((b) => b.words)
+  assert.equal(new Set(asked.map((w) => w.word)).size, asked.length) // never asked twice
+  assert.deepEqual(asked.slice(0, 1), [{ word: '傘', reading: '傘', meaning: 'm', text: '傘と海', surface: '傘', picture: Buffer.from('傘と海').toString('base64') }]) // with its bubble
 })
 
 test("today's words are the common ones first, and the manga's own come last and are counted apart", async () => {
@@ -133,7 +147,7 @@ test('a chapter as the short-term goal: the volume waits behind it, both share w
 
   goal.set(9, 1, 'Made up')
   goal.setPerDay(2)
-  let now = await goal.status()
+  let now = await ready()
   assert.deepEqual([now.part, now.left, now.then.part, names(now.next)], [1, 3, 'v1', ['鍵', '海']])
   await goal.know('鍵', true)
   assert.ok(!names(words.last(9, 'v1').words).includes('鍵'))
@@ -142,31 +156,30 @@ test('a chapter as the short-term goal: the volume waits behind it, both share w
   goal.setPerDay(5)
   assert.equal((await goal.add()).did.length, 3)
   assert.deepEqual(names(words.last(9, 'v1').words), ['宿題', '靴'])
-  now = await goal.status()
+  now = await ready()
   assert.deepEqual([now.part, now.left], [1, 0]) // today it stays, with its Undo
 
   const real = Date.now
   let days = 1
   Date.now = () => real() + days * 86400000
   try {
-    now = await goal.status() // the next day: the volume's next chapter
+    now = await ready() // the next day: the volume's next chapter
     assert.deepEqual([now.part, now.then.part, now.then.inside, names(now.next)], [2, 'v1', true, ['靴', '屋根']])
     await goal.add()
     days = 2
-    assert.deepEqual([(await goal.status()).part, names((await goal.status()).next)], [3, ['宿題', '荷物']])
+    assert.deepEqual([(await ready()).part, names((await ready()).next)], [3, ['宿題']])
     await goal.know('宿題', true)
-    await goal.know('荷物', true)
     days = 3
-    assert.deepEqual([(await goal.status()).part, (await goal.status()).then], ['v1', null]) // after the last, the volume
+    assert.deepEqual([(await ready()).part, (await ready()).then], ['v1', null]) // after the last, the volume
   } finally { Date.now = real }
 
   goal.set(9, 1, 'Made up')
   goal.stop(9, 'v1') // only the one behind
-  assert.deepEqual([(await goal.status()).part, (await goal.status()).then], [1, null])
+  assert.deepEqual([(await ready()).part, (await ready()).then], [1, null])
   goal.set(9, 'v1', 'Made up')
-  assert.equal((await goal.status()).part, 1) // set from the volume, it waits behind too
+  assert.equal((await ready()).part, 1) // set from the volume, it waits behind too
   goal.stop(9, 1)
-  assert.equal((await goal.status()).part, 'v1')
+  assert.equal((await ready()).part, 'v1')
   goal.stop()
 })
 
@@ -175,4 +188,24 @@ test('a card made before its chapter was read gets the panel its word is said in
   bare = [{ note: 5, word: '靴' }, { note: 6, word: 'ない' }]
   await mangawords.fillPictures(9, [1, 2, 3], { crop: async (page) => page.toString('base64') })
   assert.deepEqual(filled.map((b) => [b.note, Buffer.from(b.picture, 'base64').toString(), b.mediaId]), [[5, '靴と屋根', 9]])
+})
+
+test("a word Claude can't see on the page is never offered, added or listed, and an older Anki Card Miner leaves it to the dictionary", { timeout: 20000 }, async () => {
+  const wordcheck = await import('../server/wordcheck.js')
+  for (const c of cards) c.gone = true
+  await mangawords.count(11, 1, { pause: 20, listOf: async () => null })
+  notThere = '海'
+  goal.set(11, 1, 'Made up')
+  const now = await ready()
+  assert.deepEqual([names(now.next), now.sure, now.unchecked], [['傘', '鍵'], true, false])
+  assert.deepEqual(names(words.shown(11, words.last(11, 1)).words), ['傘', '鍵'])
+  assert.deepEqual(wordcheck.own(11, '海'), {}) // what was said is about another word
+  assert.deepEqual((await goal.add()).did, ['傘', '鍵'])
+  assert.match((await mangawords.add(11, 1, '海', 'Made up')).error, /misread/) // nor with + in the list
+  old = true
+  goal.stop()
+  await mangawords.count(12, 2, { pause: 20, listOf: async () => null })
+  goal.set(12, 2, 'Made up')
+  const then = await ready()
+  assert.deepEqual([names(then.next), then.sure], [['靴', '屋根'], false])
 })

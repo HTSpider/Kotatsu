@@ -2,37 +2,46 @@
 // words list (words.js), and is on Home with today's words. Everywhere it shows is drawn again from the one answer.
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
-import { settle, viewCard, viewHtml } from './words.js'
+import { retab, settle, undoHtml, viewCard, viewHtml } from './words.js'
 
 let now = null // the goal, as /api/goal has it
 let asked = null
 let busy = '' // what was pressed and isn't done yet
-let checking = false // today's words are open in the words list, to tick the known ones before they're added
-// Today's words not added yet, in the order shown. A ticked one stays where it is with its Undo, and the next new word
-// goes on the end, so nothing moves under the pointer.
+// Today's words not added yet, in the order shown. A ticked one goes at once and the first spare one takes its place, so
+// nothing else moves.
 let today = []
+let spare = []
+const places = new Map() // ticked word -> where it was, and which word took its place, for Undo
+let marked = [] // ticked ones that can be undone, the last one last
 let soon = null // asking again while Claude looks at them
-const ticked = new Map() // word -> 'busy' until it's kept, then 'undo', or 'known' when it already was
 export const partName = (part) => (String(part).startsWith('v') ? `Volume ${String(part).slice(1)}` : `Chapter ${part}`)
 const at = (goal, id, part) => goal?.id === Number(id) && String(goal.part) === String(part)
-const isGoal = (id, part) => at(now, id, part)
+export const isGoal = (id, part) => at(now, id, part)
+export const todays = () => (now ? now.added.length + today.length : 0)
 
 function use(reply) {
-  if (!reply.goal || reply.goal.id !== now?.id || String(reply.goal.part) !== String(now.part)) { checking = false; ticked.clear(); today = [] }
+  if (!reply.goal || reply.goal.id !== now?.id || String(reply.goal.part) !== String(now.part)) { today = []; places.clear(); marked = [] }
   now = reply.goal
-  const next = now?.next.filter((w) => !ticked.has(w.word)) || []
-  const coming = new Set(next.map((w) => w.word))
+  const next = now?.next || []
+  const all = new Map([...next, ...(now?.spare || [])].map((w) => [w.word, w])) // Claude can have put a reading or a meaning right since
+  today = today.filter((w) => all.has(w.word)).map((w) => all.get(w.word))
+  for (const [word, { i, by }] of places) {
+    if (!all.has(word)) continue // still known
+    places.delete(word)
+    marked = marked.filter((w) => w !== word)
+    if (today.some((w) => w.word === word)) continue
+    const taken = today.findIndex((w) => w.word === by)
+    today.splice(taken < 0 ? i : taken, taken < 0 ? 0 : 1, all.get(word))
+  }
   const there = new Set(today.map((w) => w.word))
-  const latest = new Map(next.map((w) => [w.word, w])) // Claude can have put a reading or a meaning right since
-  today = [...today.filter((w) => ticked.has(w.word) || coming.has(w.word)).map((w) => latest.get(w.word) || w), ...next.filter((w) => !there.has(w.word))]
+  today = [...today, ...next.filter((w) => !there.has(w.word))].slice(0, next.length)
+  spare = [...all.values()].filter((w) => !today.includes(w))
   clearTimeout(soon)
-  if (now?.checking) soon = setTimeout(() => { if (!busy && ticks === 0) api('/api/goal').then(use).catch(() => {}) }, 1500)
+  if (now?.checking) soon = setTimeout(() => { if (!busy) load() }, 1500)
   paint()
 }
-const untick = () => { if (ticks === 0) ticked.clear() }
 export function load() {
-  untick()
-  asked = api('/api/goal').then(use).catch(() => {})
+  asked = api('/api/goal').then((reply) => { if (ticks === 0) use(reply) }).catch(() => {})
   return asked
 }
 // The part of this manga that's the goal, if it is.
@@ -52,62 +61,58 @@ export function paintLeft(box, left) {
 }
 
 const button = (what, text, kind = '', more = '') => `<button class="btn small ${kind}" data-action="goal" data-goal="${what}" ${more} ${busy ? 'aria-disabled="true"' : ''}>${text}</button>`
-// In a words list Add shows the words first (check); on Home they're there already.
-function addButton(home) {
-  const left = now.next.length
+function addButton() {
+  const left = today.length
   if (busy === 'add') return '<button class="btn small primary" aria-disabled="true">Adding…</button>'
-  if (checking && !home && now.checking) return button('cancel', 'Cancel')
-  if (checking && !home) return left ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') + button('cancel', 'Cancel') : button('cancel', 'Done')
-  const did = now.added.length ? `<span class="word-done">${icons.check}${now.added.length} added today</span>${now.undo ? button('undo', busy === 'undo' ? 'Undoing…' : 'Undo') : ''}` : ''
-  return did + (left ? button(home ? 'add' : 'check', now.added.length ? `Add ${left} more` : `Add today's ${left}`, 'primary') : '')
+  const did = now.added.length ? `<span class="word-done">${icons.check}${now.added.length} added</span>${now.undo ? button('undo', busy === 'undo' ? 'Undoing…' : 'Undo') : ''}` : ''
+  return did + (left ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') : '')
 }
 const step = (by, icon, name) => `<button class="pbtn" data-action="goal" data-goal="step" data-by="${by}" aria-label="${name}" ${now.perDay + by < 1 || now.perDay + by > now.most ? 'disabled' : ''}>${icon}</button>`
 
-// Under the count in an opened list. Empty until it's known whether this is the goal.
-export const rowHtml = (id, part, title) => `<div class="goal-row" data-goal-row data-id="${id}" data-part="${part}" data-title="${esc(title)}"></div><div class="goal-check" data-goal-check data-id="${id}" data-part="${part}"></div>`
+// In an opened list: today's words, in place of the list while that's the tab picked, and the buttons under them. Empty until
+// it's known whether this is the goal.
+export const checkHtml = (id, part) => `<div class="goal-check" data-goal-check data-id="${id}" data-part="${part}"></div>`
+export const rowHtml = (id, part, title) => `<div class="goal-row" data-goal-row data-id="${id}" data-part="${part}" data-title="${esc(title)}"></div>`
 function row({ id, part }) {
   if (at(now?.then, id, part)) return `<b>Goal</b><span class="goal-after">${now.then.inside ? 'on' : 'after'} ${now.id === now.then.id ? '' : `${esc(now.title)} `}${partName(now.part)}</span>${button('stop', 'Stop goal')}`
   if (!isGoal(id, part)) return button('set', 'Set as goal')
-  return `<b>Goal</b><span class="goal-step">${step(-1, icons.minus, 'Fewer a day')}<span>${now.perDay} a day</span>${step(1, icons.plus, 'More a day')}</span>
-    <span class="goal-do">${addButton()}</span>${checking ? '' : button('stop', 'Stop goal')}`
+  return `<span class="goal-do">${addButton()}</span><span class="goal-step">${step(-1, icons.minus, 'Fewer a day')}<span>${now.perDay} a day</span>${step(1, icons.plus, 'More a day')}</span>${button('stop', 'Stop goal')}`
 }
 
-// One of today's words, with the same tick and Undo as in the list. ruby: its reading is on top, as in the list. wide: there's
-// room for Known beside Undo.
-function word(w, added, ruby, wide) {
-  const state = ticked.get(w.word)
+// One of today's words. ruby: its reading is on top, as in the list.
+function word(w, added, ruby) {
   const read = w.reading && w.reading !== w.word
-  const more = `data-word="${esc(w.word)}" ${busy || state === 'busy' ? 'aria-disabled="true"' : ''}`
   const end = added ? viewHtml(w.word, 'data-action="goal" data-goal="view"')
-    : state ? `${wide ? `<span class="word-done">${icons.check}Known</span>` : ''}${state === 'known' ? '' : `<button class="btn small" data-action="goal" data-goal="forget" ${more}>Undo</button>`}`
-    : `<button class="pbtn" data-action="goal" data-goal="know" ${more} aria-label="I know ${esc(w.word)}">${icons.check}</button>`
-  return `<div class="word-row ${added || state ? 'done' : ''}"><div class="word-what"><div lang="ja">${ruby && read ? `<b><ruby>${esc(w.word)}<rt>${esc(w.reading)}</rt></ruby></b>` : `<b>${esc(w.word)}</b>${read ? `<span>${esc(w.reading)}</span>` : ''}`}</div><small>${esc(w.meaning)}</small></div>${end}</div>`
+    : `<button class="pbtn" data-action="goal" data-goal="know" data-word="${esc(w.word)}" ${busy ? 'aria-disabled="true"' : ''} aria-label="I know ${esc(w.word)}">${icons.check}</button>`
+  return `<div class="word-row ${added ? 'done' : ''}"><div class="word-what"><div lang="ja">${ruby && read ? `<b><ruby>${esc(w.word)}<rt>${esc(w.reading)}</rt></ruby></b>` : `<b>${esc(w.word)}</b>${read ? `<span>${esc(w.reading)}</span>` : ''}`}</div><small>${esc(w.meaning)}</small></div>${end}</div>`
 }
+const words = (ruby) => [...now.added.map((w) => word(w, true, ruby)), ...today.map((w) => word(w, false, ruby))].join('')
 // Claude looks at them ahead of time (server/wordcheck.js), so it's rare to have to wait for it here.
-function check({ id, part }, el) {
-  if (!checking || !isGoal(id, part)) return ''
-  if (now.checking) return '<p class="goal-note" role="status">Claude is checking these words…</p>'
-  return (now.unchecked ? '<p class="goal-note">Claude couldn\'t check these, so look out for wrong readings.</p>' : '') + today.map((w) => word(w, false, el.closest('#episode-words'), true)).join('')
+function note() {
+  const says = now.checking ? 'Claude is checking more words…' : now.unchecked ? "Claude couldn't check more words yet" : !now.sure && today.length ? "Claude hasn't checked these, so look out for wrong ones" : ''
+  return says ? `<p class="goal-note" role="status">${says}</p>` : ''
 }
+const check = ({ id, part }, el) => (isGoal(id, part) ? words(el.closest('#episode-words')) + note() : '')
 
 // Home: which one it is, how far you are, and today's words.
 export const homeHtml = () => `<section class="section goal-home" data-goal-home ${now ? '' : 'hidden'}>${now ? home() : ''}</section>`
 function home() {
-  const all = [...now.added.map((w) => word(w, true)), ...today.map((w) => word(w, false))]
+  const all = words() + note()
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
     <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}${now.then?.inside ? ` of ${partName(now.then.part)}` : now.then ? `, then ${now.then.id === now.id ? '' : `${esc(now.then.title)} `}${partName(now.then.part)}` : ''}</span></a>
     <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div><span>${leftText(now.left, true)}</span>
-    <span class="goal-do">${addButton(true)}</span></div>${all.length ? `<div class="goal-words">${all.join('')}</div>` : ''}</div>`
+    <span class="goal-do">${undoHtml(marked.at(-1), 'data-action="goal" data-goal="forget"')}${addButton()}</span></div>${all ? `<div class="goal-words">${all}</div>` : ''}</div>`
 }
 
 // Only what changed, so a button keeps the keyboard.
 function put(el, html) {
   if (el.drawn === html) return
-  const { word } = (el.contains(document.activeElement) && document.activeElement.dataset) || {}
+  const i = [...el.querySelectorAll('.word-row')].findIndex((r) => r.contains(document.activeElement))
   el.innerHTML = el.drawn = html
-  if (word) el.querySelector(`[data-word="${CSS.escape(word)}"]`)?.focus({ preventScroll: true })
+  if (i >= 0) el.querySelectorAll('.word-row')[i]?.querySelector('button')?.focus({ preventScroll: true })
 }
 export function paint() {
+  retab()
   for (const el of document.querySelectorAll('[data-goal-row]')) put(el, row(el.dataset))
   for (const el of document.querySelectorAll('[data-goal-left][data-left]')) put(el, leftText(Number(el.dataset.left), isGoal(el.dataset.id, el.dataset.part)))
   for (const el of document.querySelectorAll('[data-goal-check]')) put(el, check(el.dataset, el))
@@ -120,16 +125,22 @@ let kept = Promise.resolve()
 function tick(word, known) {
   const { id, part } = now
   ticks++
-  ticked.set(word, 'busy')
+  if (known) {
+    const i = today.findIndex((w) => w.word === word)
+    const by = spare.shift()
+    today.splice(i, 1, ...(by ? [by] : []))
+    places.set(word, { i, by: by?.word })
+  } else marked = marked.filter((w) => w !== word)
   paint()
   kept = kept.then(async () => {
-    const reply = await api('/api/goal/know', { word, known }).catch((error) => ({ error: error.message, goal: now }))
+    const reply = await api('/api/goal/know', { word, known }).catch((error) => ({ error: error.message }))
     ticks--
-    if (reply.error ? known : !known) ticked.delete(word)
-    else ticked.set(word, reply.error || reply.changed ? 'undo' : 'known')
-    use(reply)
-    if (reply.error) return toast(reply.error, 'bad')
-    settle(id, part, known ? 'known' : 'undo', [word], { total: reply.goal?.total, known: reply.goal?.known, about: reply.goal?.about }, reply.goal?.next || [], reply.changed)
+    if (known && reply.changed) marked.push(word)
+    if (reply.error) toast(reply.error, 'bad')
+    else settle(id, part, known ? 'known' : 'undo', [word], { total: reply.goal?.total, known: reply.goal?.known, about: reply.goal?.about }, reply.goal?.next || [], reply.changed)
+    if (ticks) return
+    if (reply.error) load()
+    else use(reply)
   })
 }
 
@@ -146,16 +157,14 @@ export async function press(b) {
   if (what === 'view') return viewCard(now.id, now.part, b.dataset.word)
   if (busy || b.getAttribute('aria-disabled') === 'true') return
   if (what === 'know' || what === 'forget') return tick(b.dataset.word, what === 'know')
-  if (what === 'check' || what === 'cancel') { untick(); checking = what === 'check'; return use({ goal: now }) }
   const was = now
   const { id, part, title } = b.closest('[data-goal-row]')?.dataset || {} // before it's drawn again
-  const body = what === 'set' || what === 'stop' ? { id, part, title } : what === 'step' ? { count: was.perDay + Number(b.dataset.by) } : {}
+  const body = what === 'add' ? { words: today.map((w) => w.word) } : what === 'set' || what === 'stop' ? { id, part, title } : what === 'step' ? { count: was.perDay + Number(b.dataset.by) } : {}
   busy = what
   paint()
   await kept
   const reply = await api(`/api/goal/${what === 'step' ? 'per-day' : what}`, body, { wait: 300000 }).catch((error) => ({ error: error.message, goal: was }))
   busy = ''
-  if (what === 'add') { checking = false; untick() }
   use(reply)
   if (reply.error) toast(reply.error, 'bad')
   // The same words in a list on screen.

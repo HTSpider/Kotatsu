@@ -23,6 +23,8 @@ export function settle(id, part, what, words, count, next, changed = false) {
     for (const word of words) each.settled(what, word, { count, changed })
   }
 }
+// The goal changed (goal.js): which tabs there are goes by it.
+export function retab() { for (const each of lists) each.tabs() }
 // Which lists you last left open: page (the anime's) and player. Kept with the settings, because this window's own storage
 // doesn't outlive Kotatsu being closed (its address changes).
 const open = {}
@@ -85,6 +87,8 @@ export function picker(select, id, groups, picked) {
   return { ready, has: (part) => Boolean(counts[part]), set: (part, count) => { counts[part] = count; draw() } }
 }
 
+// The last word marked as known, which is gone from the list by then.
+export const undoHtml = (word, more = 'data-w="undo"') => (word ? `<button class="btn small words-undo" ${more} data-word="${esc(word)}">Undo<span lang="ja">${esc(word)}</span></button>` : '')
 // View in Anki, on a word that was added: Anki opens on its card.
 export const viewHtml = (word, more = 'data-w="view"') => `<button class="pbtn" ${more} data-word="${esc(word)}" title="View in Anki" aria-label="View ${esc(word)} in Anki">${icons.out}</button>`
 export async function viewCard(id, episode, word) {
@@ -164,9 +168,9 @@ export function reasons(box, { why, draw, retry, switchedOff }) {
 // onCount({ total, known }): each time there's a new count. Returns { refresh, has, stop }.
 export function episodeWords(box, { id, episode, title, name = `episode ${episode}`, label = '', folds = false, goal = false, big = false, onChange = () => {}, onCount = () => {}, coming = () => false }) {
   let count = null // { total, known, about }
-  let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
+  let list = [] // the words in the order shown. One marked as known isn't drawn any more, but keeps its place for Undo
   let can = { add: false, mark: false }
-  let own = false // showing the words only this manga has, not the everyday ones
+  let picked = null // the tab pressed: 'today' (the goal's words), 'every', or 'own' for the words only this manga has
   let shown = CHUNK // words asked for
   let rows = [] // the ones drawn, each as its HTML
   const left = new AbortController() // stops waiting for a count: each one waiting holds one of the page's six connections
@@ -177,21 +181,38 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
   const key = `${id}:${episode}`
   const done = new Map() // word -> { what: 'Added' | 'Known', undo }
   const busy = new Set()
+  const going = new Set() // being marked as known: gone from the list already
 
   const grid = () => box.querySelector('.words-list')
-  // A manga's own words are listed apart from the everyday ones, once there are any.
-  const owns = () => list.filter((w) => w.own && !done.has(w.word)).length
+  // A manga's own words are listed apart from the everyday ones, once there are any. The goal's own list has today's first.
+  const shows = (w) => !going.has(w.word) && done.get(w.word)?.what !== 'Known'
+  const open = (w) => shows(w) && !done.has(w.word)
+  const owns = () => list.filter((w) => w.own && open(w)).length
   const split = () => list.some((w) => w.own)
-  const inView = () => (split() ? list.filter((w) => Boolean(w.own) === own) : list)
+  function tabs() {
+    const today = goal && goals.isGoal(id, episode)
+    return [...(today ? [['today', 'Today', goals.todays()]] : []),
+      ...(today || split() ? [['every', split() ? 'Everyday' : 'All', list.filter((w) => !w.own && open(w)).length]] : []),
+      ...(split() ? [['own', 'Only here', owns()]] : [])]
+  }
+  const tab = () => { const all = tabs(); return (all.find(([which]) => which === picked) || all[0])?.[0] }
+  const inView = () => list.filter((w) => shows(w) && (!split() || Boolean(w.own) === (tab() === 'own')))
   function groups() {
     const at = box.querySelector('.word-groups')
     if (!at) return
-    const html = [[false, 'Everyday', list.filter((w) => !w.own && !done.has(w.word)).length], [true, 'Only in this manga', owns()]]
-      .map(([which, text, n]) => `<button class="${which === own ? 'on' : ''}" aria-pressed="${which === own}" data-w="group" data-own="${which ? 1 : ''}">${text} <small>${n}</small></button>`).join('')
-    if (at.drawn === html) return
-    const held = at.contains(document.activeElement) && document.activeElement.dataset.own
+    const now = tab()
+    if (goal) box.dataset.tab = now
+    const html = tabs().map(([which, text, n]) => `<button class="${which === now ? 'on' : ''}" aria-pressed="${which === now}" data-w="group" data-tab="${which}">${text} <small>${n}</small></button>`).join('')
+    if ((at.drawn || '') === html) return
+    const held = at.contains(document.activeElement) && document.activeElement.dataset.tab
     at.innerHTML = at.drawn = html
-    if (held !== false) at.querySelector(`[data-own="${held}"]`).focus({ preventScroll: true })
+    if (held) at.querySelector(`[data-tab="${held}"]`)?.focus({ preventScroll: true })
+  }
+  function undo() {
+    const at = box.querySelector('.undo-at')
+    const last = can.mark && [...done].filter(([word, d]) => d.what === 'Known' && d.undo && !busy.has(word)).at(-1)?.[0]
+    const html = undoHtml(last)
+    if (at && (at.drawn || '') !== html) at.innerHTML = at.drawn = html
   }
   function row(w) {
     const state = done.get(w.word)
@@ -217,14 +238,14 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     if (folds) box.classList.toggle('folded', !isOpen('page'))
     // Made once. After that only what changed is drawn again: the list stays where it's scrolled to, the keyboard where it
     // is, and a press on one word isn't lost because another was just added.
-    if (!box.querySelector('.words-bar') || Boolean(grid()) !== list.length > 0 || Boolean(box.querySelector('.word-groups')) !== split()) {
+    if (!box.querySelector('.words-bar') || Boolean(grid()) !== list.length > 0) {
       const head = '<b></b>'
       const bar = '<div class="words-bar"><i style="width:0"></i></div>'
       const line = `${head}${bar}<span>${esc(label)}</span>`
-      box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}${big ? `<div class="words-from"><span>${esc(label)}</span>${goal ? goals.leftHtml(id, episode) : ''}</div>` : ''}`
+      box.innerHTML = `${!folds ? `<div class="words-head">${head}<span class="undo-at"></span></div>${bar}${big ? `<div class="words-from"><span>${esc(label)}</span>${goal ? goals.leftHtml(id, episode) : ''}</div>` : ''}`
         : list.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
         : `<div class="words-head">${line}</div>`}
-        ${goal ? goals.rowHtml(id, episode, title) : ''}${split() ? '<div class="seasons word-groups" role="group" aria-label="Which words"></div>' : ''}${list.length ? '<div class="words-list"></div>' : ''}`
+        <div class="seasons word-groups" role="group" aria-label="Which words"></div>${goal ? goals.checkHtml(id, episode) : ''}${list.length ? '<div class="words-list"></div>' : ''}${goal ? goals.rowHtml(id, episode, title) : ''}`
       rows = []
       if (goal) goals.paint()
       grid()?.addEventListener('scroll', more)
@@ -233,11 +254,12 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     const said = box.querySelector('.words-head b')
     const total = count.total - owns()
     const what = split() ? 'everyday words' : 'words'
-    if (big) said.innerHTML = `<strong>${count.about ? 'About ' : ''}${count.known}</strong> of ${total} ${what} known`
+    if (big) said.innerHTML = `<strong>${count.about ? 'About ' : ''}${count.known}</strong> of ${total} words known`
     else said.textContent = `You know ${count.about ? 'about ' : ''}${count.known} of ${total} ${what}`
     box.querySelector('.words-bar i').style.width = `${(count.known / Math.max(total, 1)) * 100}%`
-    if (goal) goals.paintLeft(box, list.filter((w) => !w.skip && !done.has(w.word)).length)
+    if (goal) goals.paintLeft(box, list.filter((w) => !w.skip && open(w)).length)
     groups()
+    undo()
     if (list.length) drawRows()
     onCount({ total: count.total, known: count.known })
   }
@@ -284,11 +306,10 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     // The rows on screen stay exactly where they are: + makes a card, so a new count must never put another word under
     // the pointer. One the new count doesn't have is known by now (its card was made elsewhere, say). The rest follow,
     // in the new order.
-    const onScreen = inView().slice(0, seen())
+    const visible = new Set(inView().slice(0, seen()))
+    const onScreen = list.filter((w) => visible.has(w) || done.has(w.word) || busy.has(w.word)) // and ones dealt with further down
     const known = new Set(words.map((w) => w.word))
     if (count) for (const w of onScreen) if (!known.has(w.word) && !done.has(w.word) && !busy.has(w.word)) done.set(w.word, { what: 'Known', undo: false })
-    const above = new Set(onScreen.map((w) => w.word))
-    onScreen.push(...list.filter((w) => !above.has(w.word) && (done.has(w.word) || busy.has(w.word)))) // dealt with further down
     const kept = new Set(onScreen.map((w) => w.word))
     list = [...onScreen, ...words.filter((w) => !kept.has(w.word))]
     draw()
@@ -301,12 +322,14 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
   async function act(what, word) {
     if (busy.has(word)) return
     busy.add(word)
+    if (what === 'known') going.add(word)
     draw()
     const reply = await inTurn(() => what === 'add' ? api('/api/words/add', { id, episode, word, title })
       : what === 'undo' && done.get(word)?.what === 'Added' ? api('/api/words/add-undo', { id, episode, word })
       : api('/api/words/known', { id, episode, word, known: what === 'known' }))
       .catch((error) => ({ error: error.message }))
     busy.delete(word)
+    going.delete(word)
     if (reply.error) {
       // Closed with several waiting: said once.
       if (!reply.closed || can.add || can.mark) toast(reply.error, 'bad')
@@ -315,12 +338,15 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
         if (tells && !why) { why = 'closed'; reason.again() }
       }
       if (!stopped) draw()
-    } else for (const each of lists) if (each.key === key) each.settled(what, word, reply)
+      return
+    }
+    for (const each of lists) if (each.key === key) each.settled(what, word, reply)
+    if (goal) goals.load()
   }
   function settled(what, word, reply) {
     if (what === 'add') done.set(word, { what: 'Added', undo: true })
     // Known already before this (changed is false): no Undo, which would make Anki Card Miner forget it.
-    else if (what === 'known') done.set(word, { what: 'Known', undo: reply.changed })
+    else if (what === 'known') { done.delete(word); done.set(word, { what: 'Known', undo: reply.changed }) } // the last one last
     else done.delete(word)
     if (reply.count) count = reply.count
     draw()
@@ -332,9 +358,9 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     if (b.dataset.w === 'open') reason.open()
     else if (b.dataset.w === 'view') viewCard(id, episode, b.dataset.word)
     else if (b.dataset.w === 'group') {
-      own = Boolean(b.dataset.own)
+      picked = b.dataset.tab
       shown = CHUNK
-      grid().scrollTop = 0
+      if (grid()) grid().scrollTop = 0
       draw()
     } else if (b.dataset.w === 'fold') {
       // Only shown or hidden, not drawn again: the line pressed stays put, and keeps the keyboard.
@@ -352,7 +378,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
   }
   api(from).then((reply) => { off = Boolean(reply.off); tells = reply.off === false; recall(reply.open); if (reply.count) use(reply) }).catch(() => {}).then(() => { if (!stopped) refresh() })
   const back = (words) => { const have = new Set(list.map((w) => w.word)); list = [...words.filter((w) => !have.has(w.word)), ...list] }
-  const mine = { key, settled, back }
+  const mine = { key, settled, back, tabs: () => { if (goal && count?.total && !stopped) { groups(); if (grid()) drawRows() } } }
   lists.add(mine)
   return { refresh, has: () => Boolean(count?.total), stop: () => { stopped = true; reason.stop(); left.abort(); lists.delete(mine) } }
 }

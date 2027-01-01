@@ -1082,7 +1082,7 @@ route('POST', '/api/words/add', async (req, res) => {
   if (pcsync.enabled || !b.word) return send(res, 400, { error: 'No word came through.' })
   const found = playingEpisode(Number(b.id), Number(b.episode))
   const video = found && { key: found.key, input: inputFor(found), info: probeFor(found), cues: found.cues, have: (parts) => torrents.have(found.key, parts) }
-  send(res, 200, await words.add(b.id, b.episode, String(b.word), String(b.title || ''), video || mangawords.still(b.id, b.episode, String(b.word))))
+  send(res, 200, video || !textOf(b.id, b.episode) ? await words.add(b.id, b.episode, String(b.word), String(b.title || ''), video) : await mangawords.add(b.id, b.episode, String(b.word), String(b.title || '')))
 })
 route('POST', '/api/words/add-undo', async (req, res) => {
   const b = await readBody(req)
@@ -1103,7 +1103,7 @@ route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo|know)$/, async (req, res
   if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
   const b = await readBody(req)
   const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop(b.id, b.part) : what === 'per-day' ? goal.setPerDay(b.count)
-    : what === 'know' ? await goal.know(String(b.word), b.known === true) : await goal[what]()
+    : what === 'know' ? await goal.know(String(b.word), b.known === true) : what === 'add' ? await goal.add(Array.isArray(b.words) ? b.words.map(String) : undefined) : await goal[what]()
   send(res, 200, await goalNow(did || {}))
   shareGoal().catch(() => {})
 })

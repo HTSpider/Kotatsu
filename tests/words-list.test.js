@@ -33,7 +33,9 @@ function madeUpBox() {
     insertAdjacentHTML: (_, more) => rows.push(...more.split(/(?=<div class="word-row)/)),
   }
   const groups = { contains: () => false }
+  const undo = { innerHTML: '' }
   const inside = {
+    '.undo-at': () => (html.includes('undo-at') ? undo : null),
     '.word-groups': () => (html.includes('word-groups') ? groups : null),
     '.words-list': () => (html.includes('words-list') ? list : null),
     '.words-bar': () => (html.includes('words-bar') ? {} : null),
@@ -42,7 +44,7 @@ function madeUpBox() {
   }
   return {
     hidden: true, classes, drawn, list, groups, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
-    get innerHTML() { return html.replace('<div class="words-list"></div>', `<div class="words-list">${rows.join('')}</div>`) },
+    get innerHTML() { return html.replace('<div class="words-list"></div>', `<div class="words-list">${rows.join('')}</div>`).replace('<span class="undo-at"></span>', undo.innerHTML) },
     set innerHTML(v) { html = v; rows = [] },
     querySelector: (what) => inside[what](),
   }
@@ -197,8 +199,8 @@ test('467 and 2000 words: 60 at first, the next ones long before the end is reac
   }
 })
 
-test('+, the tick and Undo in a long list: only that row is drawn again, more come only near the end, and it stays where it was scrolled to', async () => {
-  for (const [what, scrollTop, after] of [['add', 0, 60], ['add', 1000, 120], ['known', 1000, 120]]) {
+test('+ and Undo in a long list: only that row is drawn again, more come only near the end, and it stays where it was scrolled to', async () => {
+  for (const [what, scrollTop, after] of [['add', 0, 60], ['add', 1000, 120]]) {
     const { box } = await open(NOTHING, reply(467, { count: { total: 3000, known: 2533, words: words(467) } }))
     Object.defineProperty(box.list, 'scrollHeight', { get: () => rows(box) * 56 })
     box.list.scrollTop = scrollTop
@@ -275,11 +277,11 @@ test('a new count never moves the rows on screen, whatever its order', async () 
   answers['/api/words/known'] = async () => ({ known: true, changed: true, count: { total: 100, known: 93 } })
   press(box, 'known', '語3')
   await settle()
-  assert.deepEqual(order(), ['語1', '語2', '語3', '語4', '語5', '語6', '語7', '語8'])
+  assert.deepEqual(order(), ['語1', '語2', '語4', '語5', '語6', '語7', '語8'])
   // The new count: another order, 語2 known meanwhile, and a word that wasn't there.
   finish(reply(0, { count: { total: 101, known: 95, words: ['語9', '語8', '語7', '語6', '語5', '語4', '語1'].map((word) => ({ word, reading: word, meaning: '' })) } }))
   await settle()
-  assert.deepEqual(order(), ['語1', '語2', '語3', '語4', '語5', '語6', '語7', '語8', '語9'])
+  assert.deepEqual(order(), ['語1', '語4', '語5', '語6', '語7', '語8', '語9'])
   assert.doesNotMatch(box.innerHTML, /data-word="語2"/) // known by now: nothing to press
   assert.match(box.innerHTML, /data-w="undo" data-word="語3"/)
 })
@@ -309,9 +311,10 @@ test('the tick, its Undo, and none when the word was known before', async () => 
   await settle()
   assert.match(box.innerHTML, /You know 93/)
   assert.match(box.innerHTML, /data-w="undo" data-word="語1"/)
-  assert.equal(rows(box), 8) // the word keeps its place
+  assert.deepEqual(order(box), words(8).slice(1).map((w) => w.word)) // it's gone, and the next one is in its place
   press(box, 'undo', '語1')
   await settle()
+  assert.deepEqual(order(box), words(8).map((w) => w.word)) // back where it was
   assert.deepEqual(asked.at(-1)[1], { id: 1, episode: 1, word: '語1', known: false })
   assert.match(box.innerHTML, /data-w="known" data-word="語1"/)
   press(box, 'known', '語2')
@@ -414,9 +417,9 @@ test("a manga's own words are listed apart, and the count is of everyday words",
   const { box } = await open(NOTHING, mixed)
   assert.match(box.innerHTML, /You know 96 of 99 everyday words/)
   assert.deepEqual(order(box), ['語1', '語3', '語4'])
-  assert.match(box.groups.innerHTML, /Everyday <small>3<.*Only in this manga <small>1</)
-  box.onclick({ target: { closest: () => ({ dataset: { w: 'group', own: '1' } }) } })
+  assert.match(box.groups.innerHTML, /Everyday <small>3<.*Only here <small>1</)
+  box.onclick({ target: { closest: () => ({ dataset: { w: 'group', tab: 'own' } }) } })
   assert.deepEqual(order(box), ['語2'])
-  box.onclick({ target: { closest: () => ({ dataset: { w: 'group', own: '' } }) } })
+  box.onclick({ target: { closest: () => ({ dataset: { w: 'group', tab: 'every' } }) } })
   assert.deepEqual(order(box), ['語1', '語3', '語4'])
 })

@@ -1172,9 +1172,12 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .next-card .next-buttons { flex-wrap: wrap; }
 .player.words-open .next-card [data-p="words"] { display: none; }
 
+.words-undo { max-width: 170px; gap: 6px; }
+.words-undo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 /* The goal (renderer/goal.js): under the count in an opened list, and on Home. */
 .goal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .goal-row b { font-size: 15px; }
+.goal-row span { white-space: nowrap; }
 .goal-row [data-goal="stop"] { margin-left: auto; }
 .goal-step { display: inline-flex; align-items: center; gap: 2px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .goal-step .pbtn:disabled { opacity: .3; cursor: default; }
@@ -1190,8 +1193,11 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 /* Today's words, before they're added, in place of the list. */
 .goal-check { max-height: 364px; margin-right: -14px; padding-right: 4px; overflow-y: auto; scrollbar-gutter: stable; display: grid; align-content: start; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
 .goal-note { grid-column: 1 / -1; margin: 18px 0; font-size: 15px; color: var(--muted); }
-.goal-check:empty, .goal-check:not(:empty) ~ :is(.words-list, .word-groups) { display: none; }
+.words-box[data-tab="today"] .words-list, .words-box:not([data-tab="today"]) .goal-check, .word-groups:empty { display: none; }
 .word-groups { flex: none; align-self: start; }
+.words-panel .undo-at { position: absolute; top: 9px; left: 60px; -webkit-app-region: no-drag; }
+.words-panel .goal-row { padding-bottom: 14px; }
+.words-box:not([data-tab="today"]) .goal-row [data-goal="add"], .words-panel .goal-step ~ [data-goal="stop"] { display: none; }
 .words-panel .goal-check { flex: 1; min-height: 0; max-height: none; margin-right: -18px; padding: 0 8px 16px 0; }
 /* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
 .words-count { align-items: center; }
@@ -1225,15 +1231,20 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 #title-acts, #webnovel-link:not([hidden]) { display: contents; }
 .t-side { flex: none; padding-bottom: 10px; }
 /* The page under it: what there is to watch or read, and its words. */
-.t-body { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) 520px; }
-.t-body:is(.no-words, .words-shut) { grid-template-columns: minmax(0, 1fr); }
+.t-body { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); }
 .t-body:is(.no-words, .words-shut) .t-words, .t-body:not(.words-shut) .show-words, .t-body.no-words :is(.show-words, .to-words, .known) { display: none; }
 .t-left { min-width: 0; min-height: calc(100vh - 442px); box-sizing: border-box; padding: 28px 36px 56px 40px; display: flex; flex-direction: column; gap: 36px; }
 .t-left .section-head > .muted { margin-left: auto; font-size: 15px; font-variant-numeric: tabular-nums; }
-.t-words { position: sticky; top: 0; align-self: start; height: 100vh; box-sizing: border-box; padding: 22px 24px 0 32px; display: flex; flex-direction: column; gap: 18px; background: #101013; }
-.t-body:not(.no-words, .words-shut)::before { content: ""; grid-area: 1 / 2; background: #101013; border-left: 1px solid var(--line); }
-.t-body > .t-left { grid-area: 1 / 1; }
-.t-body > .t-words { grid-area: 1 / 2; margin-left: 1px; }
+/* The words go all the way up beside the banner, so ten of them fit without scrolling. */
+#page:has(> .t-body) { --words: 520px; }
+#page:has(> .t-body:not(.no-words, .words-shut)) { display: grid; grid-template-columns: minmax(0, 1fr) var(--words); align-items: start; gap: 0; }
+#page:has(> .t-body:not(.no-words, .words-shut)) > .t-hero { grid-area: 1 / 1; }
+.t-body:not(.no-words, .words-shut) { display: contents; }
+.t-words { position: sticky; top: 0; align-self: start; height: 100vh; box-sizing: border-box; padding: 44px 24px 0 32px; display: flex; flex-direction: column; gap: 14px; background: #101013; }
+.t-body:not(.no-words, .words-shut)::before { content: ""; grid-area: 1 / 2 / 3; align-self: stretch; background: #101013; border-left: 1px solid var(--line); }
+.t-body > .t-left { grid-area: 2 / 1; }
+.t-body > .t-words { grid-area: 1 / 2 / 3; margin-left: 1px; }
+.t-body:is(.no-words, .words-shut) > .t-left { grid-area: 1 / 1; }
 .t-words-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .t-words-head h2 { margin: 0 auto 0 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
 .words-shut-btn { min-width: 44px; height: 44px; margin-right: -6px; padding: 0; color: var(--muted); }
@@ -1247,19 +1258,29 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .stepper .pbtn:disabled { opacity: .3; cursor: default; }
 #words-kind select { min-height: 34px; width: 128px; }
 #words-kind button[hidden] { display: none; }
-#episode-words { flex: 1; min-height: 0; gap: 16px; padding: 0; border: 0; border-radius: 0; background: none; }
-#episode-words .words-head b { font-size: 16px; font-weight: 500; color: var(--muted); }
-#episode-words .words-head strong { margin-right: 4px; font-size: 30px; font-weight: 700; letter-spacing: -.02em; color: var(--text); }
+#episode-words { flex: 1; min-height: 0; gap: 12px; padding: 0; border: 0; border-radius: 0; background: none; }
+#episode-words .words-head { align-items: center; min-height: 36px; }
+#episode-words .undo-at { min-width: 0; display: flex; }
+#episode-words .words-head b { flex: none; font-size: 16px; font-weight: 500; color: var(--muted); }
+#episode-words .words-head strong { margin-right: 2px; font-size: 24px; font-weight: 700; letter-spacing: -.01em; color: var(--text); }
 #episode-words .words-bar { height: 5px; }
-.words-from { display: flex; justify-content: space-between; gap: 12px; margin-top: -6px; font-variant-numeric: tabular-nums; font-size: 13.5px; color: var(--muted); }
+.words-from { display: flex; justify-content: space-between; gap: 12px; margin-top: -2px; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--muted); }
+.words-from:not(:has(:not(:empty))) { display: none; }
 #episode-words .words-why .btn { flex: none; }
-#episode-words .words-list { flex: 1; min-height: 0; max-height: none; margin-right: -14px; padding: 0 6px 20px 0; border-top: 1px solid #1E1E24; }
-#episode-words .goal-check { flex: 1; min-height: 0; max-height: none; margin-right: -14px; padding: 0 6px 20px 0; border-top: 1px solid #1E1E24; }
-#episode-words .word-row { min-height: 84px; gap: 0; }
-#episode-words .word-what { display: flex; align-items: flex-end; gap: 18px; }
-#episode-words .word-what b { flex: none; margin: 0; font-size: 27px; font-weight: 600; line-height: 1.75; }
-#episode-words .word-what rt { font-size: 12px; font-weight: 500; color: var(--muted); }
-#episode-words .word-what small { flex: 1; min-width: 0; padding-bottom: 11px; font-size: 15px; line-height: 1.35; color: #C9C9D0; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; padding-block-end: 0; margin-block-end: 11px; }
+#episode-words :is(.words-list, .goal-check) { flex: 1; min-height: 0; max-height: none; margin-right: -14px; padding: 0 6px 0 0; }
+/* Ten rows share the height there is, and only get so tall. */
+#episode-words .goal-check { grid-auto-rows: minmax(50px, 76px); }
+#episode-words .goal-row { flex-wrap: nowrap; min-height: 64px; margin: -12px -24px 0 -32px; padding: 0 24px 0 32px; border-top: 1px solid var(--line); }
+#episode-words .goal-row:empty { display: none; }
+#episode-words .goal-step { margin-left: auto; }
+#episode-words .goal-step ~ [data-goal="stop"] { margin-left: 0; }
+#episode-words .word-row { min-height: 50px; padding: 0; gap: 0; }
+/* The words in one column and what they mean in the next. */
+#episode-words .word-what { display: flex; align-items: flex-end; gap: 16px; }
+#episode-words .word-what > div { flex: none; min-width: 124px; }
+#episode-words .word-what b { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.5; }
+#episode-words .word-what rt { font-size: 11px; font-weight: 500; line-height: 1.1; color: var(--muted); }
+#episode-words .word-what small { flex: 1; min-width: 0; align-self: center; font-size: 15px; line-height: 1.3; color: #C9C9D0; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 #episode-words .word-row .pbtn { min-width: 44px; height: 44px; padding: 0; border-radius: 10px; }
 /* Under an episode or a volume. */
 .known { color: #C9C2FF; }
@@ -1381,8 +1402,9 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .now span { font-size: 13.5px; color: var(--muted); }
 
 @media (max-width: 1700px) {
-  .t-body { grid-template-columns: minmax(0, 1fr) 440px; }
-  .t-words { padding: 22px 18px 0 24px; }
+  #page:has(> .t-body) { --words: 440px; }
+  .t-words { padding: 44px 18px 0 24px; }
+  #episode-words .goal-row { margin: -12px -18px 0 -24px; padding: 0 18px 0 24px; gap: 8px; }
   .t-hero { min-height: 400px; }
   .t-left { min-height: calc(100vh - 402px); }
   .eps { grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); }
@@ -1391,8 +1413,8 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
   .set-col { padding: 48px 28px 40px; }
 }
 @media (max-width: 1150px) {
-  .t-body { grid-template-columns: minmax(0, 1fr); }
-  .t-body > .t-words { grid-area: auto; position: static; height: 80vh; border-top: 1px solid var(--line); }
+  #page:has(> .t-body:not(.no-words, .words-shut)) { grid-template-columns: minmax(0, 1fr); }
+  .t-body > .t-words { grid-area: 3 / 1; position: static; height: 100vh; padding-top: 22px; border-top: 1px solid var(--line); }
   .t-body:not(.no-words, .words-shut)::before { display: none; }
   .set-group, .set-group.wide, .set-group.one { grid-template-columns: minmax(0, 1fr); overflow-y: auto; align-content: start; }
   .set-col { overflow: visible; padding-bottom: 24px; }
