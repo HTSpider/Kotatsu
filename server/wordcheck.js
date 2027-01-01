@@ -3,11 +3,29 @@
 // ahead of when they're needed, and kept. Without Claude the dictionary's stand.
 // A page is read by a program, which misreads letters and cuts words in the wrong place: 薬 for 輩, 木 out of 木の葉, される out of
 // 知らされる. So Claude also gets the speech bubble's picture, and a word is only offered once it has been seen there.
-import { loadFile, saveFile } from './store.js'
+import { loadFile, saveFile, writtenAt } from './store.js'
 import * as miner from './miner.js'
 
-const kept = loadFile('words-checked.json', {}) // manga -> word -> { special }, with { reading, meaning } when the dictionary's are wrong, skip, and seen: a bubble as it was read -> { text, surface } as printed, or false when the word isn't there
-const of = (id, word) => kept[Number(id)]?.[word]
+const FILE = 'words-checked.json'
+let kept = loadFile(FILE, {}) // manga -> word -> { special }, with { reading, meaning } when the dictionary's are wrong, skip, and seen: a bubble as it was read -> { text, surface } as printed, or false when the word isn't there
+// A word can be put right in the file while Kotatsu is open: it's read again once it has changed, looked at twice a second at most.
+let readAt = writtenAt(FILE)
+let lookedAt = 0
+let changes = 0
+function fresh(now = false) {
+  if (!now && Date.now() - lookedAt < 500) return
+  lookedAt = Date.now()
+  const at = writtenAt(FILE)
+  if (!at || at === readAt) return
+  const again = loadFile(FILE, null)
+  if (!again) return // half written: next time
+  readAt = at
+  kept = again
+  changes++
+}
+// Goes up each time that happened, for the goal on screen (renderer/goal.js).
+export const changed = () => { fresh(); return changes }
+const of = (id, word) => { fresh(); return kept[Number(id)]?.[word] }
 // What Claude saw in the bubble this word was found in: { text, surface } as they're printed, false when it isn't a word there,
 // or undefined when it hasn't looked.
 const seen = (id, w) => of(id, w.word)?.seen?.[w.text || '']
@@ -57,6 +75,7 @@ export function look(id, title, words, bubbleOf = null) {
     if (reply.words) for (const { word } of sent) askedFor.add(`${id} ${word.word}`)
     if (off) failed() // asked again in a while
     if (!reply.words) return failed()
+    fresh(true)
     const all = { ...kept[Number(id)] }
     for (const { w, bubble } of sent) {
       const said = reply.words[w.word]
@@ -68,7 +87,8 @@ export function look(id, title, words, bubbleOf = null) {
       all[w.word] = { ...(bubble && there === false ? { special: false, ...before } : about), ...(saw || before?.seen ? { seen: saw || before.seen } : {}) }
     }
     kept[Number(id)] = all
-    saveFile('words-checked.json', kept)
+    saveFile(FILE, kept)
+    readAt = writtenAt(FILE)
   }
   const size = bubbleOf ? AT_ONCE : 60
   running = Promise.all(Array.from({ length: Math.ceil(words.length / size) }, (_, n) => some(words.slice(n * size, (n + 1) * size))))

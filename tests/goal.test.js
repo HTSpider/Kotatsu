@@ -209,3 +209,21 @@ test("a word Claude can't see on the page is never offered, added or listed, and
   const then = await ready()
   assert.deepEqual([names(then.next), then.sure], [['靴', '屋根'], false])
 })
+
+test('a word put right in the file while Kotatsu is open shows at once, and is still there after the next look', { timeout: 20000 }, async () => {
+  const wordcheck = await import('../server/wordcheck.js')
+  const { loadFile, saveFile } = await import('../server/store.js')
+  old = false
+  notThere = null
+  const before = wordcheck.changed()
+  const all = loadFile('words-checked.json', {})
+  all[8]['海'] = { ...all[8]['海'], reading: 'うみ', meaning: 'the sea' }
+  saveFile('words-checked.json', all)
+  await new Promise((r) => setTimeout(r, 600))
+  assert.deepEqual([wordcheck.own(8, '海'), wordcheck.changed()], [{ reading: 'うみ', meaning: 'the sea' }, before + 1])
+  all[8]['傘'] = { special: false, reading: 'かさ', meaning: 'an umbrella' }
+  saveFile('words-checked.json', all)
+  await wordcheck.look(8, 'Made up', [{ word: '鍵', reading: 'x', meaning: 'm' }])
+  assert.equal(loadFile('words-checked.json', {})[8]['傘'].meaning, 'an umbrella')
+  assert.equal(wordcheck.own(8, '海').meaning, 'the sea')
+})

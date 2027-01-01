@@ -44,6 +44,15 @@ export function load() {
   asked = api('/api/goal').then((reply) => { if (ticks === 0) use(reply) }).catch(() => {})
   return asked
 }
+// A word put right meanwhile shows at once, while the goal is on screen.
+let changed = null
+setInterval(async () => {
+  if (!now || busy || ticks || document.hidden || !document.querySelector('[data-goal-check], .goal-words')) return
+  const reply = await api('/api/goal/changed').catch(() => null)
+  if (!reply) return
+  if (changed !== null && reply.changed !== changed && !busy) load()
+  changed = reply.changed
+}, 3000)
 // The part of this manga that's the goal, if it is.
 export async function partFor(id) {
   await (asked || load())

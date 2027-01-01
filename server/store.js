@@ -58,6 +58,8 @@ export const settings = load('settings.json', {})
 // Generic small JSON files (e.g. AniList's last answers, kept for when it's down).
 export const loadFile = load
 export const saveFile = save
+// When one was last written, by Kotatsu or by something else.
+export const writtenAt = (name) => { try { return fs.statSync(path.join(folder, name)).mtimeMs } catch { return 0 } }
 settings.folders = { ...DEFAULT_SETTINGS.folders, ...(settings.folders || {}) }
 if (settings.keepSeeding === undefined) settings.keepSeeding = DEFAULT_SETTINGS.keepSeeding
 export const saveSettings = () => save('settings.json', settings)
