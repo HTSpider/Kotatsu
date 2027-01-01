@@ -4,7 +4,7 @@
 import * as words from './words.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
-import { chapterPages, howMany, pagePicture, volumeChapters } from './chapterpages.js'
+import { chapterPages, howMany, pagePicture, volumeChapters, volumeOf } from './chapterpages.js'
 import * as wordlists from './wordlists.js'
 import { watchScreen } from './fullscreen.js'
 import { textOf, keepText, bubblesOf, forCard, missedIn, isVolume, partOf } from './mangatext.js'
@@ -64,6 +64,23 @@ export async function newest(id, part) {
     if (list) keepText(id, part, { list })
   }
   return lines(id, part) || []
+}
+
+// The list of the volume a chapter is in says how common its words are (words.js), so it's there before the chapter is counted.
+async function volumeList(id, chapter, listOf) {
+  const volume = `v${volumeOf(id, chapter)}`
+  if (!isVolume(volume)) return
+  const before = textOf(id, volume)
+  if (before && (!before.list || ranked(before.list))) return
+  const list = await listOf(id, volume).catch(() => null)
+  if (list) keepText(id, volume, { list })
+}
+// The last count of a word list put in order, most common first, when it was counted before lists said so. Needs no Anki Card Miner.
+export async function sortKept(id, part) {
+  const list = textOf(id, part)?.list
+  if (!list || ranked(list)) return
+  await newest(id, part)
+  if (ranked(textOf(id, part)?.list)) words.sortKept(id, part)
 }
 
 // Reads the pages that haven't been read yet, and tries ones left out before again. Each one is kept as it's done, so coming
@@ -173,6 +190,7 @@ export async function count(id, chapter, { signal = null, findPages = chapterPag
       if (list) keepText(id, chapter, { list })
     }
     if (!lines(id, chapter)) await (isVolume(chapter) ? readVolume(id, chapter, wanted, { ...options, chaptersIn }) : read(id, chapter, wanted, options))
+    if (!isVolume(chapter) && !textOf(id, chapter)?.list) await volumeList(id, chapter, listOf)
     if (!on()) throw stop('off')
     return lines(id, chapter) || []
   }
@@ -196,6 +214,29 @@ export async function count(id, chapter, { signal = null, findPages = chapterPag
       return { count: words.last(id, chapter), add: false, mark: false, unavailable: error.why }
     }
   }
+}
+
+// A goal's chapters are read behind what's shown, one after another, when its words came from a list: then each card has the
+// panel its word is said in, and any of those chapters can be the goal at once. Stops when Anki Card Miner is closed and
+// goes on the next time it's open. wanted(): still the goal.
+let ahead = null
+const passed = new Set() // ones that couldn't be read, not tried again until Kotatsu is opened again
+export function readAhead(id, part, wanted, options = {}) {
+  const { chaptersIn = volumeChapters } = options
+  const volume = isVolume(part) ? part.slice(1) : volumeOf(id, part)
+  if (ahead || volume == null || (isVolume(part) && !textOf(id, part)?.list)) return ahead
+  const left = new AbortController()
+  const look = setInterval(() => { if (!on() || !wanted()) left.abort() }, 1000)
+  ahead = (async () => {
+    for (const chapter of chaptersIn(id, volume)) {
+      if (left.signal.aborted) return
+      if (words.last(id, chapter) || passed.has(nameOf(id, chapter))) continue
+      const reply = await count(id, chapter, { ...options, signal: left.signal })
+      if (['closed', 'anki', 'loading'].includes(reply?.unavailable)) return
+      if (!reply?.count) passed.add(nameOf(id, chapter))
+    }
+  })().catch((error) => note(`words: reading ahead stopped: ${error.message}`)).finally(() => { clearInterval(look); ahead = null })
+  return ahead
 }
 
 // ----- Asked for by the page -----

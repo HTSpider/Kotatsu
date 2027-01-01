@@ -1,11 +1,12 @@
-// The one thing whose words you're learning, a few a day: a manga chapter or volume. Which one, how many a day and what was
+// The one thing whose words you're learning, a few a day: a manga chapter or volume. A chapter is the short-term goal: the
+// volume you had waits behind it (`then`) and carries on once the chapter's words are done. Which one, how many a day and what was
 // added today are kept in goal.json; its words are the count's (words.js), and each card is made the same way as with +.
 import { loadFile, saveFile } from './store.js'
 import * as words from './words.js'
 import * as mangawords from './mangawords.js'
 import * as wordcheck from './wordcheck.js'
 import * as miner from './miner.js'
-import { partOf } from './mangatext.js'
+import { isVolume, partOf } from './mangatext.js'
 
 const MOST = 20 // a day
 let kept = { goal: null, perDay: 5, ...loadFile('goal.json', {}) }
@@ -21,24 +22,36 @@ const addedToday = () => {
 }
 const brief = ({ word, reading, meaning }) => ({ word, reading, meaning })
 
+// left: how many words there are still to learn. then: the goal waiting behind this one.
 // The goal and today's words, or null: { id, part, title, perDay, most, total, known, own, about, added, next, undo }.
 // added: the ones added today; next: the ones Add would add now, most common first, without names and plain English. own: how many of the new
 // words are only in this manga. checking: Claude is looking
 // at some of them; unchecked: it should have and couldn't.
 export async function status() {
+  forward()
   const { goal, perDay } = kept
   const count = goal && words.last(goal.id, goal.part)
   if (!count) return null
   const added = addedToday()
-  if (await miner.isOpen()) { recount(goal); ahead(goal, count.words) }
-  const next = wordcheck.daily(goal.id, count.words).slice(0, Math.max(perDay - added.length, 0))
+  if (await miner.isOpen()) { recount(goal); ahead(goal, count.words); mangawords.readAhead(goal.id, goal.part, () => same(goal)) }
+  else mangawords.sortKept(goal.id, goal.part).catch(() => {})
+  const learn = wordcheck.daily(goal.id, count.words)
+  const next = learn.slice(0, Math.max(perDay - added.length, 0))
   const waits = next.some((w) => !wordcheck.checked(goal.id, w.word))
   return {
     id: goal.id, part: goal.part, title: goal.title, perDay, most: MOST, total: count.total, known: count.known, own: wordcheck.ownOf(goal.id, count.words), about: count.about,
+    left: learn.length, then: goal.then ? { id: goal.then.id, part: goal.then.part, title: goal.then.title } : null,
     added: added.map(brief), next: next.map(brief),
     checking: waits && wordcheck.isRunning(), unchecked: waits && !wordcheck.isRunning() && !wordcheck.isOff(),
     undo: added.some((w) => words.canUndo(goal.id, goal.part, w.word)),
   }
+}
+// The day after a chapter's last words, the goal behind it is the goal again.
+function forward() {
+  const { goal } = kept
+  if (!goal?.then || [goal.day, goal.since].includes(today())) return
+  const count = words.last(goal.id, goal.part)
+  if (count && !wordcheck.daily(goal.id, count.words).length) save({ goal: goal.then })
 }
 // Claude looks at three days' words at once, before they're needed, and again when tomorrow's aren't all looked at.
 function ahead({ id, title }, list) {
@@ -60,9 +73,19 @@ function recount({ id, part }) {
 
 export function set(id, part, title) {
   if (!words.last(id, part)) return { error: 'Count its words first.' }
-  save({ goal: { id: Number(id), part: partOf(part), title: String(title || ''), day: '', added: [] } })
+  const next = { id: Number(id), part: partOf(part), title: String(title || ''), since: today(), day: '', added: [] }
+  const { goal } = kept
+  if (goal && same(next)) return
+  const short = goal && !isVolume(goal.part)
+  if (short && isVolume(part)) return save({ goal: { ...goal, then: next } })
+  save({ goal: isVolume(part) ? next : { ...next, then: short ? goal.then : goal || undefined } })
 }
-export const stop = () => save({ goal: null })
+// The one behind it can be stopped by itself. Otherwise it's the goal again.
+export function stop(id, part) {
+  const { goal } = kept
+  const behind = goal?.then
+  save({ goal: behind && behind.id === Number(id) && behind.part === partOf(part) ? { ...goal, then: undefined } : behind || null })
+}
 export const setPerDay = (count) => save({ perDay: Math.min(Math.max(Math.round(Number(count)) || 5, 1), MOST) })
 
 // One press at a time. Each card is kept as it's made, so if Anki closes halfway the rest can be added later.

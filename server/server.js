@@ -16,7 +16,7 @@ import * as mangawords from './mangawords.js'
 import * as goal from './goal.js'
 import * as wordlists from './wordlists.js'
 import { textOf, isVolume, partOf } from './mangatext.js'
-import { chapterPages, usesVolumes } from './chapterpages.js'
+import { chapterPages, usesVolumes, readableChapters } from './chapterpages.js'
 import { videoIs } from './fullscreen.js'
 import * as anilist from './anilist.js'
 import * as anime from './anime.js'
@@ -1103,7 +1103,7 @@ route('GET', '/api/goal', async (req, res) => send(res, 200, await goalNow()))
 route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo|know)$/, async (req, res, q, [what]) => {
   if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
   const b = await readBody(req)
-  const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop() : what === 'per-day' ? goal.setPerDay(b.count)
+  const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop(b.id, b.part) : what === 'per-day' ? goal.setPerDay(b.count)
     : what === 'know' ? await goal.know(String(b.word), b.known === true) : await goal[what]()
   send(res, 200, await goalNow(did || {}))
   shareGoal().catch(() => {})
@@ -1645,10 +1645,11 @@ route('GET', /^\/api\/manga\/(\d+)\/pages$/, async (req, res, q, [id]) => {
   send(res, 200, { pages: found.urls.map((u) => `/api/manga/image?s=${found.source.source}&u=${encodeURIComponent(u)}`), local: false, source: found.source })
 })
 
-// Which volumes can be counted from a word list, whatever language is open (wordlists.js): { off, parts: ['v1', ...] }.
+// Which volumes can be counted from a word list, whatever language is open (wordlists.js), and which Japanese
+// chapters can be read: { off, parts: ['v1', ...], chapters: [{ number, volume }] }.
 route('GET', /^\/api\/manga\/(\d+)\/wordlists$/, async (req, res, q, [id]) => {
-  if (pcsync.enabled || !words.on()) return send(res, 200, { off: true, parts: [] })
-  send(res, 200, { off: false, parts: Object.keys(await wordlists.parts(id).catch(() => ({}))) })
+  if (pcsync.enabled || !words.on()) return send(res, 200, { off: true, parts: [], chapters: [] })
+  send(res, 200, { off: false, parts: Object.keys(await wordlists.parts(id).catch(() => ({}))), chapters: await readableChapters(id) })
 })
 
 // The words of a Japanese chapter (mangawords.js), once Count words is pressed: asked again and again until it's counted, and

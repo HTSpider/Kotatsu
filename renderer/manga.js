@@ -257,14 +257,14 @@ const wordLists = new Map() // manga id -> { off, parts }
 async function showWords(event, now = false) {
   const id = current.manga?.id
   if (!id || isPhone) return
-  if (!wordLists.get(id)?.parts.length) wordLists.set(id, await api(`/api/manga/${id}/wordlists`).catch(() => ({ off: false, parts: [] })))
+  if (!wordLists.get(id)?.parts.length) wordLists.set(id, await api(`/api/manga/${id}/wordlists`).catch(() => ({ off: false, parts: [], chapters: [] })))
   const goal = await partFor(id)
   const m = current.manga
   const box = document.getElementById('episode-words')
   const select = document.getElementById('words-part')
   if (m?.id !== id || !box || !select) return
-  const { off, parts: listed } = wordLists.get(id)
-  const readable = m.lang === 'ja' ? m.chapterList : []
+  const { off, parts: listed, chapters: japanese } = wordLists.get(id)
+  const readable = m.lang === 'ja' && m.chapterList.length ? m.chapterList : japanese
   const next = readable.find((c) => c.number > (m.list?.progress || 0)) || readable[0]
   const parts = [...new Set([...listed, ...readable.filter((c) => c.volume > 0).map((c) => `v${c.volume}`), ...readable.map((c) => String(c.number))])]
   const numberOf = (part) => Number(part.replace('v', ''))
