@@ -1112,7 +1112,7 @@ async function followGoal(wait = 30000) {
 route('GET', '/api/goal/changed', async (req, res, q) => {
   if (q.get('back')) await followGoal(3000)
   else followGoal()
-  send(res, 200, { changed: `${wordcheck.changed()} ${goal.now()}` })
+  send(res, 200, { changed: wordcheck.changed(), goal: goal.now() })
 })
 route('GET', '/api/goal', async (req, res) => send(res, 200, await goalNow()))
 route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo|know)$/, async (req, res, q, [what]) => {

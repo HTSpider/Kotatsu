@@ -56,8 +56,8 @@ setInterval(async () => {
 }, 3000).unref?.() // in tests it doesn't hold Node open
 async function look(back = '') {
   const reply = await api(`/api/goal/changed${back}`).catch(() => null)
-  if (!reply) return
-  if (changed !== null && reply.changed !== changed && !busy) load()
+  if (!reply || !now) return
+  if (((changed !== null && reply.changed !== changed) || reply.goal !== `${now.id} ${now.part}`) && !busy) load()
   changed = reply.changed
 }
 // Back from AniList, where a chapter may just have been marked as read.
