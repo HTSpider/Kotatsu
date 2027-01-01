@@ -14,6 +14,7 @@ import * as miner from './miner.js'
 import * as words from './words.js'
 import * as mangawords from './mangawords.js'
 import * as goal from './goal.js'
+import * as wordcheck from './wordcheck.js'
 import * as wordlists from './wordlists.js'
 import { textOf, isVolume, partOf } from './mangatext.js'
 import { chapterPages, usesVolumes, readableChapters } from './chapterpages.js'
@@ -1098,6 +1099,7 @@ route('POST', '/api/words/view', async (req, res) => {
 })
 // The goal (goal.js): the manga chapter or volume whose words you're learning, and today's. Each answer has it as it is now.
 const goalNow = async (more = {}) => ({ goal: pcsync.enabled || !words.on() ? null : await goal.status(), ...more })
+route('GET', '/api/goal/changed', (req, res) => send(res, 200, { changed: wordcheck.changed() }))
 route('GET', '/api/goal', async (req, res) => send(res, 200, await goalNow()))
 route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo|know)$/, async (req, res, q, [what]) => {
   if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
