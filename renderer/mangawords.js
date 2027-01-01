@@ -3,11 +3,13 @@
 // an anime episode's (words.js).
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
+import * as goals from './goal.js'
 import { episodeWords, reasons, recall, steady } from './words.js'
 
 // Counts under way. The page and the reader share one for the same chapter, so it holds one of the window's six connections,
 // however many places show it. It ends when Stop is pressed, or once the chapter's pages have been left.
 const jobs = new Map() // chapter -> { id, chapter, quiet, page, of, waiting, loading, part, parts, seen, title, left }
+const wanted = new Set() // chapters to make the goal once they're counted, pressed before that
 const views = new Set()
 const isVolume = (part) => String(part).startsWith('v')
 const showing = (key) => [...views].filter((v) => v.key === key)
@@ -41,7 +43,10 @@ async function follow(key, job) {
     if (now.reply) {
       jobs.delete(key)
       const count = now.reply.count
-      if (isVolume(job.chapter) && count?.total && !showing(key).length) toast(`${job.title}, volume ${job.chapter.slice(1)}: you know about ${count.known} of ${count.total} words`)
+      if (count?.total && !now.reply.unavailable && wanted.delete(key)) {
+        await goals.set(job.id, job.chapter, job.title)
+        if (!showing(key).length) toast(`${goals.partName(job.chapter)} of ${job.title} is your goal now`)
+      } else if (isVolume(job.chapter) && count?.total && !showing(key).length) toast(`${job.title}, volume ${job.chapter.slice(1)}: you know about ${count.known} of ${count.total} words`)
       for (const v of showing(key)) v.done(now.reply)
       return
     }
@@ -53,6 +58,7 @@ function stop(key) {
   const job = jobs.get(key)
   if (!job) return
   jobs.delete(key)
+  wanted.delete(key)
   job.left.abort()
   api(`/api/manga/${job.id}/words/stop`, { chapter: job.chapter }).catch(() => {})
   for (const v of showing(key)) v.draw()
@@ -62,7 +68,7 @@ function stop(key) {
 function dropped(key, since = Date.now()) {
   const job = jobs.get(key)
   if (!job || showing(key).length) return
-  if (isVolume(job.chapter)) return // many minutes: it goes on while you do something else, until Stop
+  if (isVolume(job.chapter) || wanted.has(key)) return // many minutes: it goes on while you do something else, until Stop
   if (views.size || location.hash.split('?')[0] !== `#/manga/${job.id}` || Date.now() - since > 60000) return stop(key)
   setTimeout(dropped, 250, key, since)
 }
@@ -104,7 +110,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
       box.querySelector('.words-bar i').style.width = `${job.of ? (((job.part || 1) - 1 + page / job.of) / (job.parts || 1)) * 100 : 0}%`
     } else {
       put(`${why ? reason.line(name, label) : ''}
-        ${folds || why === 'none' ? '' : `<button class="btn count-btn" data-w="count">${icons.words}Count words</button>`}`)
+        ${folds || why === 'none' ? '' : `<div class="count-do">${big ? '<button class="btn primary" data-w="goal">Set as goal</button>' : ''}<button class="btn" data-w="count">${icons.words}Count words</button></div>`}`)
       if (button) button.hidden = why === 'none'
     }
     box.hidden = folds && !job && !why
@@ -112,6 +118,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
       const what = e.target.closest('[data-w]')?.dataset.w
       if (what === 'stop') stop(key)
       else if (what === 'count') start(key, id, chapter, title)
+      else if (what === 'goal') { wanted.add(key); start(key, id, chapter, title) }
       else if (what === 'open') reason.open()
     }
   }

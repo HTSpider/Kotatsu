@@ -35,7 +35,7 @@ globalThis.fetch = async (input, init) => {
     : { data: { words: WORDS.slice(from, from + 200) }, totalItems: WORDS.length }
   return new Response(JSON.stringify(say))
 }
-mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: { chapterPages: async () => null, pagePicture: async () => null, howMany: (pages) => pages.files.length, volumeChapters: () => [] } })
+mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: { chapterPages: async () => null, pagePicture: async () => null, howMany: (pages) => pages.files.length, volumeChapters: () => [], volumeOf: () => undefined } })
 const { settings } = await import('../server/store.js')
 const wordlists = await import('../server/wordlists.js')
 const mangawords = await import('../server/mangawords.js')

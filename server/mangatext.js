@@ -32,6 +32,18 @@ function together(id, chapters) {
   const texts = chapters.map((chapter) => textOf(id, chapter) || { of: 1, pages: [] }) // 1: not read yet, so the volume isn't complete
   return { of: texts.reduce((sum, t) => sum + t.of, 0), pages: texts.flatMap((t) => t.pages), chapters }
 }
+// How common each word is in Japanese, from every word list kept for this manga, or null when there is none: words read from
+// a chapter's pages don't come with it.
+export function ranksOf(id) {
+  const ranks = new Map()
+  try {
+    for (const name of fs.readdirSync(path.join(app.getPath('userData'), 'words'))) {
+      const [, show, volume] = /^(\d+)-(v[\d.]+)\.text\.json$/.exec(name) || []
+      if (Number(show) === Number(id)) for (const w of textOf(id, volume)?.list || []) if (w.rank) ranks.set(w.text, w.rank)
+    }
+  } catch { /* none */ }
+  return ranks.size ? ranks : null
+}
 export const bubblesOf = (text) => text.pages.flatMap((page) => page || [])
 export const missedIn = (text) => text.pages.filter((page) => !page).length
 // A chapter's count is about right, not exact: some speech is misread. missed: pages it had to leave out. from: whose list

@@ -14,7 +14,8 @@ let today = []
 let soon = null // asking again while Claude looks at them
 const ticked = new Map() // word -> 'busy' until it's kept, then 'undo', or 'known' when it already was
 export const partName = (part) => (String(part).startsWith('v') ? `Volume ${String(part).slice(1)}` : `Chapter ${part}`)
-const isGoal = (id, part) => now?.id === Number(id) && String(now.part) === String(part)
+const at = (goal, id, part) => goal?.id === Number(id) && String(goal.part) === String(part)
+const isGoal = (id, part) => at(now, id, part)
 
 function use(reply) {
   if (!reply.goal || reply.goal.id !== now?.id || String(reply.goal.part) !== String(now.part)) { checking = false; ticked.clear(); today = [] }
@@ -37,7 +38,17 @@ export function load() {
 // The part of this manga that's the goal, if it is.
 export async function partFor(id) {
   await (asked || load())
-  return now?.id === Number(id) ? now.part : null
+  return [now, now?.then].find((goal) => goal?.id === Number(id))?.part ?? null
+}
+
+// How many words there still are to learn, and for the goal how long that takes.
+const leftText = (left, isIt) => (!left ? 'Ready to read' : `${left} to learn${isIt ? `, ${Math.ceil(left / now.perDay)} day${left > now.perDay ? 's' : ''}` : ''}`)
+export const leftHtml = (id, part) => `<span data-goal-left data-id="${id}" data-part="${part}"></span>`
+export function paintLeft(box, left) {
+  const el = box.querySelector('[data-goal-left]')
+  if (!el) return
+  el.dataset.left = left
+  put(el, leftText(left, isGoal(el.dataset.id, el.dataset.part)))
 }
 
 const button = (what, text, kind = '', more = '') => `<button class="btn small ${kind}" data-action="goal" data-goal="${what}" ${more} ${busy ? 'aria-disabled="true"' : ''}>${text}</button>`
@@ -55,6 +66,7 @@ const step = (by, icon, name) => `<button class="pbtn" data-action="goal" data-g
 // Under the count in an opened list. Empty until it's known whether this is the goal.
 export const rowHtml = (id, part, title) => `<div class="goal-row" data-goal-row data-id="${id}" data-part="${part}" data-title="${esc(title)}"></div><div class="goal-check" data-goal-check data-id="${id}" data-part="${part}"></div>`
 function row({ id, part }) {
+  if (at(now?.then, id, part)) return `<b>Goal</b><span class="goal-after">after ${now.id === now.then.id ? '' : `${esc(now.title)} `}${partName(now.part)}</span>${button('stop', 'Stop goal')}`
   if (!isGoal(id, part)) return button('set', 'Set as goal')
   return `<b>Goal</b><span class="goal-step">${step(-1, icons.minus, 'Fewer a day')}<span>${now.perDay} a day</span>${step(1, icons.plus, 'More a day')}</span>
     <span class="goal-do">${addButton()}</span>${checking ? '' : button('stop', 'Stop goal')}`
@@ -83,8 +95,8 @@ export const homeHtml = () => `<section class="section goal-home" data-goal-home
 function home() {
   const all = [...now.added.map((w) => word(w, true)), ...today.map((w) => word(w, false))]
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
-    <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}</span></a>
-    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div>${now.own ? `<span>${now.own} only in this manga</span>` : ''}
+    <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}${now.then ? `, then ${now.then.id === now.id ? '' : `${esc(now.then.title)} `}${partName(now.then.part)}` : ''}</span></a>
+    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div><span>${leftText(now.left, true)}</span>
     <span class="goal-do">${addButton(true)}</span></div>${all.length ? `<div class="goal-words">${all.join('')}</div>` : ''}</div>`
 }
 
@@ -97,6 +109,7 @@ function put(el, html) {
 }
 export function paint() {
   for (const el of document.querySelectorAll('[data-goal-row]')) put(el, row(el.dataset))
+  for (const el of document.querySelectorAll('[data-goal-left][data-left]')) put(el, leftText(Number(el.dataset.left), isGoal(el.dataset.id, el.dataset.part)))
   for (const el of document.querySelectorAll('[data-goal-check]')) put(el, check(el.dataset, el))
   for (const el of document.querySelectorAll('[data-goal-home]')) { el.hidden = !now; put(el, now ? home() : '') }
 }
@@ -120,6 +133,13 @@ function tick(word, known) {
   })
 }
 
+// Set from outside a counted list (mangawords.js).
+export async function set(id, part, title) {
+  const reply = await api('/api/goal/set', { id, part, title }).catch((error) => ({ error: error.message, goal: now }))
+  use(reply)
+  if (reply.error) toast(reply.error, 'bad')
+}
+
 // Any of the buttons above, from app.js.
 export async function press(b) {
   const what = b.dataset.goal
@@ -127,17 +147,17 @@ export async function press(b) {
   if (busy || b.getAttribute('aria-disabled') === 'true') return
   if (what === 'know' || what === 'forget') return tick(b.dataset.word, what === 'know')
   if (what === 'check' || what === 'cancel') { untick(); checking = what === 'check'; return use({ goal: now }) }
-  const at = now
+  const was = now
   const { id, part, title } = b.closest('[data-goal-row]')?.dataset || {} // before it's drawn again
-  const body = what === 'set' ? { id, part, title } : what === 'step' ? { count: at.perDay + Number(b.dataset.by) } : {}
+  const body = what === 'set' || what === 'stop' ? { id, part, title } : what === 'step' ? { count: was.perDay + Number(b.dataset.by) } : {}
   busy = what
   paint()
   await kept
-  const reply = await api(`/api/goal/${what === 'step' ? 'per-day' : what}`, body, { wait: 300000 }).catch((error) => ({ error: error.message, goal: at }))
+  const reply = await api(`/api/goal/${what === 'step' ? 'per-day' : what}`, body, { wait: 300000 }).catch((error) => ({ error: error.message, goal: was }))
   busy = ''
   if (what === 'add') { checking = false; untick() }
   use(reply)
   if (reply.error) toast(reply.error, 'bad')
   // The same words in a list on screen.
-  if (reply.did?.length) settle(at.id, at.part, what, reply.did, { total: reply.goal?.total, known: reply.goal?.known, about: reply.goal?.about }, reply.goal?.next || [])
+  if (reply.did?.length) settle(was.id, was.part, what, reply.did, { total: reply.goal?.total, known: reply.goal?.known, about: reply.goal?.about }, reply.goal?.next || [])
 }

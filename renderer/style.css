@@ -1178,6 +1178,7 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .goal-row [data-goal="stop"] { margin-left: auto; }
 .goal-step { display: inline-flex; align-items: center; gap: 2px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .goal-step .pbtn:disabled { opacity: .3; cursor: default; }
+.goal-after { font-size: 14px; color: var(--muted); }
 .goal-do { display: inline-flex; align-items: center; gap: 4px; }
 .goal-home .words-head { align-items: center; gap: 20px; }
 .goal-home .words-head a { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: inherit; text-decoration: none; }
@@ -1194,7 +1195,7 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .words-panel .goal-check { flex: 1; min-height: 0; max-height: none; margin-right: -18px; padding: 0 8px 16px 0; }
 /* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
 .words-count { align-items: center; }
-.count-btn { align-self: flex-start; }
+.count-do { display: flex; flex-wrap: wrap; gap: 10px; }
 .words-panel .words-box[data-missed] .words-head { order: -2; }
 .words-panel .words-box[data-missed]::before { content: attr(data-missed); order: -1; margin-top: -8px; font-size: 14px; color: var(--muted); }
 .reader.words-open { padding-right: 360px; }
@@ -1250,7 +1251,7 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 #episode-words .words-head b { font-size: 16px; font-weight: 500; color: var(--muted); }
 #episode-words .words-head strong { margin-right: 4px; font-size: 30px; font-weight: 700; letter-spacing: -.02em; color: var(--text); }
 #episode-words .words-bar { height: 5px; }
-.words-from { margin-top: -6px; font-size: 13.5px; color: var(--muted); }
+.words-from { display: flex; justify-content: space-between; gap: 12px; margin-top: -6px; font-variant-numeric: tabular-nums; font-size: 13.5px; color: var(--muted); }
 #episode-words .words-why .btn { flex: none; }
 #episode-words .words-list { flex: 1; min-height: 0; max-height: none; margin-right: -14px; padding: 0 6px 20px 0; border-top: 1px solid #1E1E24; }
 #episode-words .goal-check { flex: 1; min-height: 0; max-height: none; margin-right: -14px; padding: 0 6px 20px 0; border-top: 1px solid #1E1E24; }

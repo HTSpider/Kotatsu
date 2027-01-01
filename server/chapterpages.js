@@ -10,6 +10,16 @@ export const usesVolumes = (id) => manga.savedMatch(manga.keyFor(id, true))?.sou
 // The chapters of a volume on this PC, in order.
 export const volumeChapters = (id, volume) => Object.entries(rawsplit.chaptersOf(id)).filter(([, c]) => c.volume === Number(volume)).map(([n]) => Number(n)).sort((a, b) => a - b)
 
+export const volumeOf = (id, chapter) => rawsplit.chaptersOf(id)[chapter]?.volume
+// The Japanese chapters that can be read without looking any up: the ones cut from volumes on this PC, or its site's.
+export async function readableChapters(id) {
+  const site = manga.savedMatch(manga.keyFor(id, true))
+  const there = site && site.source !== 'volumes' ? await manga.chapters(site).catch(() => []) : []
+  const found = new Map(there.map((c) => [c.number, { number: c.number, volume: c.volume }]))
+  for (const [n, c] of Object.entries(rawsplit.chaptersOf(id))) found.set(Number(n), { number: Number(n), volume: c.volume })
+  return [...found.values()].sort((a, b) => a.number - b.number)
+}
+
 // { files, volume } for pages on this PC (volume: cut from a volume, not a downloaded chapter), { source, urls } for
 // pages on a site, or null when no site could open it.
 export async function chapterPages(id, number, ja) {

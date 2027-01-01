@@ -32,7 +32,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 process.env.KOTATSU_MINER = `http://127.0.0.1:${server.address().port}`
 const PAGES = { 1: ['傘と海', '鍵'], 2: ['靴と屋根'], 3: ['荷物と宿題'] }
 mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: {
-  chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, volumeChapters: () => [1, 2, 3],
+  chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, volumeChapters: () => [1, 2, 3], volumeOf: () => undefined,
 } })
 const { settings } = await import('../server/store.js')
 const words = await import('../server/words.js')
@@ -113,4 +113,44 @@ test("today's words are the common ones first, and the manga's own come last and
   assert.deepEqual(names(wordcheck.daily(8, [list[2], list[1], list[0], list[3]])), ['毛嫌い', '海', '火影'])
   assert.deepEqual(names(wordcheck.grouped(8, list).filter((w) => w.own)), ['火影', 'イルカ'])
   assert.equal(wordcheck.ownOf(8, list), 2)
+})
+
+test('a chapter as the short-term goal: the volume waits behind it, both share what you learn, and the volume carries on after', { timeout: 20000 }, async () => {
+  for (const c of cards) c.gone = true
+  goal.stop()
+  const options = { screen: () => ({ full: async () => false, stop() {} }), pause: 20 }
+  const listOf = async (id, part) => (part === 'v1' ? ['宿題', '鍵', '海', '傘', '靴'].map((text, i) => ({ text, entry: i + 1, times: 1, rank: 10 + i })) : null)
+  await mangawords.count(9, 'v1', { ...options, listOf })
+  assert.equal(words.last(9, 'v1').words[0].word, '宿題')
+  goal.set(9, 'v1', 'Made up')
+  await mangawords.readAhead(9, 'v1', () => true, { ...options, listOf: async () => null })
+  assert.deepEqual(names(words.last(9, 1).words), ['鍵', '海', '傘']) // read behind it, and in the list's order
+  assert.ok(mangawords.still(9, 'v1', '海')) // so its card has a picture
+
+  goal.set(9, 1, 'Made up')
+  goal.setPerDay(2)
+  let now = await goal.status()
+  assert.deepEqual([now.part, now.left, now.then.part, names(now.next)], [1, 3, 'v1', ['鍵', '海']])
+  await goal.know('鍵', true)
+  assert.ok(!names(words.last(9, 'v1').words).includes('鍵'))
+  await goal.know('鍵', false)
+  assert.ok(names(words.last(9, 'v1').words).includes('鍵'))
+  goal.setPerDay(5)
+  assert.equal((await goal.add()).did.length, 3)
+  assert.deepEqual(names(words.last(9, 'v1').words), ['宿題', '靴'])
+  now = await goal.status()
+  assert.deepEqual([now.part, now.left], [1, 0]) // today it stays, with its Undo
+
+  const real = Date.now
+  Date.now = () => real() + 86400000
+  try { assert.deepEqual([(await goal.status()).part, (await goal.status()).then], ['v1', null]) } finally { Date.now = real }
+
+  goal.set(9, 1, 'Made up')
+  goal.stop(9, 'v1') // only the one behind
+  assert.deepEqual([(await goal.status()).part, (await goal.status()).then], [1, null])
+  goal.set(9, 'v1', 'Made up')
+  assert.equal((await goal.status()).part, 1) // set from the volume, it waits behind too
+  goal.stop(9, 1)
+  assert.equal((await goal.status()).part, 'v1')
+  goal.stop()
 })

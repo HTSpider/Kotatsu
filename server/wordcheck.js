@@ -11,12 +11,12 @@ export const own = (id, word) => { const { reading, meaning } = of(id, word) || 
 export const right = (id, words) => words.map((w) => ({ ...w, ...own(id, w.word) }))
 // Only in this manga: its own terms (火影) and its names. The rest are everyday words.
 const isOwn = (id, word) => Boolean(of(id, word)?.special) || of(id, word)?.skip === 'name'
-export const grouped = (id, words) => right(id, words).map((w) => (isOwn(id, w.word) ? { ...w, own: true } : w))
+export const grouped = (id, words) => right(id, words).map((w) => ({ ...w, ...(isOwn(id, w.word) ? { own: true } : {}), ...(of(id, w.word)?.skip ? { skip: true } : {}) }))
 export const ownOf = (id, words) => words.filter((w) => isOwn(id, w.word)).length
 // The ones worth a place in a day's words: no names, and no katakana that's just the English word. Those stay in the whole
 // list, to add by hand. The manga's own terms come after the everyday words.
 export const daily = (id, words) => {
-  const worth = grouped(id, words).filter((w) => !of(id, w.word)?.skip)
+  const worth = grouped(id, words).filter((w) => !w.skip)
   return [...worth.filter((w) => !w.own), ...worth.filter((w) => w.own)]
 }
 // A manga's own terms are always rare elsewhere, so only the rare words need a look to tell the two apart.

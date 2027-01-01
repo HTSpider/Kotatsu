@@ -222,7 +222,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
       const head = '<b></b>'
       const bar = '<div class="words-bar"><i style="width:0"></i></div>'
       const line = `${head}${bar}<span>${esc(label)}</span>`
-      box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}${big && label ? `<span class="words-from">${esc(label)}</span>` : ''}`
+      box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}${big ? `<div class="words-from"><span>${esc(label)}</span>${goal ? goals.leftHtml(id, episode) : ''}</div>` : ''}`
         : list.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
         : `<div class="words-head">${line}</div>`}
         ${goal ? goals.rowHtml(id, episode, title) : ''}${split() ? '<div class="seasons word-groups" role="group" aria-label="Which words"></div>' : ''}${list.length ? '<div class="words-list"></div>' : ''}`
@@ -237,6 +237,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     if (big) said.innerHTML = `<strong>${count.about ? 'About ' : ''}${count.known}</strong> of ${total} ${what} known`
     else said.textContent = `You know ${count.about ? 'about ' : ''}${count.known} of ${total} ${what}`
     box.querySelector('.words-bar i').style.width = `${(count.known / Math.max(total, 1)) * 100}%`
+    if (goal) goals.paintLeft(box, list.filter((w) => !w.skip && !done.has(w.word)).length)
     groups()
     if (list.length) drawRows()
     onCount({ total: count.total, known: count.known })

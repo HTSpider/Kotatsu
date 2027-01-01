@@ -8,7 +8,7 @@ import { settings, loadFile, saveFile } from './store.js'
 import { note } from './log.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
-import { about, forCard, partOf } from './mangatext.js'
+import { about, forCard, partOf, ranksOf } from './mangatext.js'
 import * as wordcheck from './wordcheck.js'
 
 // Settings › Japanese words. Off for everyone until it's switched on: then nothing is shown, counted or asked of Anki Card
@@ -86,6 +86,39 @@ function putBack(count, { taken, at }) {
   if (count.words.some((w) => w.word === taken.word)) return
   count.words.splice(at, 0, taken)
   count.known--
+}
+
+// A chapter's words are in its volume too: dealt with in one, a word leaves the other counts kept for the same title, and
+// comes back to them with Undo.
+const elsewhere = new Map() // episode and word -> [{ key, back }]
+function spread(key, word) {
+  const [show] = key.split('-')
+  const from = []
+  for (const part of Object.keys(counts(show))) {
+    const other = `${show}-${part}`
+    const count = other !== key && read(other)
+    const back = count && take(count, word)
+    if (!back) continue
+    keep(other, count)
+    from.push({ key: other, back })
+  }
+  elsewhere.set(`${key} ${word}`, from)
+}
+function gather(key, word) {
+  for (const { key: other, back } of elsewhere.get(`${key} ${word}`) || []) {
+    const count = read(other)
+    if (count) { putBack(count, back); keep(other, count) }
+  }
+  elsewhere.delete(`${key} ${word}`)
+}
+
+// Most common in Japanese first: those are worth the most outside this manga.
+const byRank = (list, rankOf) => list.map((w) => ({ ...w, rank: rankOf(w) || null })).sort((a, b) => (a.rank || Infinity) - (b.rank || Infinity) || 0)
+// The same for a count kept from before its words had that.
+export function sortKept(id, episode) {
+  const ranks = ranksOf(id)
+  const count = ranks && last(id, episode)
+  if (count) keep(keyOf(id, episode), { ...count, words: byRank(count.words, (w) => ranks.get(w.word)) })
 }
 
 // ----- Counting -----
@@ -171,8 +204,8 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
   // Most used first, as Anki Card Miner sends them, with the ones that come back in later episodes in front.
   // From a word list each word is there once, with how many times it's said.
   if (lines[0]?.times) reply.words.sort((a, b) => (lines[b.start]?.times || 0) - (lines[a.start]?.times || 0))
-  // And with how common it is in Japanese, which then goes first: those are worth the most outside this manga.
-  if (lines[0]?.rank !== undefined) reply.words = reply.words.map((w) => ({ ...w, rank: lines[w.start]?.rank || null })).sort((a, b) => (a.rank || Infinity) - (b.rank || Infinity) || 0)
+  const ranks = lines[0]?.rank === undefined ? ranksOf(id) : null
+  if (ranks || lines[0]?.rank !== undefined) reply.words = byRank(reply.words, (w) => (ranks ? ranks.get(w.word) : lines[w.start]?.rank))
   const inOrder = (list) => { const again = comingBack(id, episode, later.texts || []); return [...list.filter(again), ...list.filter((w) => !again(w))] }
   const count = { total: reply.total, known: reply.known, words: inOrder(reply.words), ...about(id, episode) }
   for (const change of changes.slice(from)) {
@@ -225,6 +258,8 @@ export async function mark(id, episode, word, known) {
     if (taken) marked.set(`${key} ${word}`, taken)
   } else if (count && back) putBack(count, back)
   if (count) keep(key, count)
+  if (known) spread(key, word)
+  else gather(key, word)
   changes.push({ key, word, known, back })
   if (reply.changed) tally('marked', known ? 1 : -1)
   return { known, changed: Boolean(reply.changed), count: numbers(count) }
@@ -260,6 +295,7 @@ async function addNow(id, episode, word, title, video) {
   const count = read(key)
   const taken = count && take(count, word)
   if (count) keep(key, count)
+  spread(key, word)
   // Not taken: a new count came in meanwhile and already has it as known.
   cards.set(`${key} ${word}`, { note: reply.note, back: taken || { taken: found, at: 0 } })
   changes.push({ key, word, known: true })
@@ -290,6 +326,7 @@ async function undoAddNow(id, episode, word) {
   cards.delete(`${key} ${word}`)
   const count = read(key)
   if (count) { putBack(count, card.back); keep(key, count) }
+  gather(key, word)
   changes.push({ key, word, known: false, back: card.back })
   tally('added', -1)
   return { ok: true, count: numbers(count) }
