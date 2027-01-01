@@ -1106,7 +1106,7 @@ async function followGoal(wait = 30000) {
   const id = !pcsync.enabled && words.on() && goal.following()
   if (!id || Date.now() - followed < wait) return
   followed = Date.now()
-  const at = await anilist.mangaProgress(id).catch(() => null) // not answering: next time
+  const at = await anilist.mangaProgress(id, wait < 30000).catch(() => null) // not answering: next time
   if (at && goal.follow(id, at)) shareGoal().catch(() => {})
 }
 route('GET', '/api/goal/changed', async (req, res, q) => {

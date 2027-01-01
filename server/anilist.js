@@ -404,10 +404,11 @@ export async function myMangaList() {
 }
 
 // How far you are in one manga just now, asked each time: { progress, updated }, or null when it isn't on your list.
-export async function mangaProgress(id) {
+// waiting: you're looking, so it goes before background work.
+export async function mangaProgress(id, waiting) {
   const { token, userId } = settings.anilist || {}
   if (!token) return null
-  const { Page } = await request(`query ($id: Int, $u: Int) { Page(perPage: 1) { mediaList(userId: $u, mediaId: $id, type: MANGA) { progress updatedAt } } }`, { id: Number(id), u: userId }, token, false, { fg: false })
+  const { Page } = await request(`query ($id: Int, $u: Int) { Page(perPage: 1) { mediaList(userId: $u, mediaId: $id, type: MANGA) { progress updatedAt } } }`, { id: Number(id), u: userId }, token, false, { fg: waiting })
   const [entry] = Page.mediaList
   return entry ? { progress: entry.progress, updated: entry.updatedAt } : null
 }
