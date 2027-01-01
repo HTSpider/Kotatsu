@@ -71,7 +71,7 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
   assert.deepEqual(names((await ready()).next), NEW.slice(0, 5))
   assert.deepEqual((await goal.add()).did, NEW.slice(0, 5))
   let now = await ready()
-  assert.deepEqual([names(now.added), names(now.next), now.known, now.undo], [NEW.slice(0, 5), NEW.slice(5), 8, true])
+  assert.deepEqual([names(now.added), names(now.next), now.known, now.undo], [NEW.slice(0, 5), ['宿題'], 8, true])
   assert.deepEqual([cards[4].text, cards[4].source, cards[4].title], ['靴と屋根！', 'manga', 'Made up'])
   assert.equal(goal.noteOf(7, 'v1', NEW[4]), 5) // for View in Anki
   assert.deepEqual((await goal.add()).did, []) // the next ones can go in six hours later, whatever the day
