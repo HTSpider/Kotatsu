@@ -403,6 +403,15 @@ export async function myMangaList() {
     .sort((a, b) => b.list.updated - a.list.updated)
 }
 
+// How far you are in one manga just now, asked each time: { progress, updated }, or null when it isn't on your list.
+export async function mangaProgress(id) {
+  const { token, userId } = settings.anilist || {}
+  if (!token) return null
+  const { Page } = await request(`query ($id: Int, $u: Int) { Page(perPage: 1) { mediaList(userId: $u, mediaId: $id, type: MANGA) { progress updatedAt } } }`, { id: Number(id), u: userId }, token, false, { fg: false })
+  const [entry] = Page.mediaList
+  return entry ? { progress: entry.progress, updated: entry.updatedAt } : null
+}
+
 export async function browseManga(options = {}) {
   if (options.search && (options.page || 1) > 1) return browseMangaOnce(options)
   if (options.search) return searchBoth((search) => browseMangaOnce({ ...options, search }), options.search)

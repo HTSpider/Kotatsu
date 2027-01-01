@@ -166,22 +166,30 @@ test('a chapter as the short-term goal: the volume waits behind it, both share w
   goal.setPerDay(5)
   assert.equal((await goal.add()).did.length, 3)
   assert.deepEqual(names(words.last(9, 'v1').words), ['宿題', '靴'])
-  now = await ready()
-  assert.deepEqual([now.part, now.left], [1, 0]) // today it stays, with its Undo
+  now = await ready() // the volume's next chapter at once, with room for two more of the five
+  assert.deepEqual([now.part, now.then.part, now.then.inside, now.added.length, names(now.next), now.again, now.undo], [2, 'v1', true, 3, ['靴', '屋根'], null, true])
+  assert.equal(goal.noteOf(9, 1, '海') > 0, true)
+  assert.equal((await goal.add()).did.length, 2)
+  now = await ready() // and then only to look through, until six hours are over
+  assert.deepEqual([now.part, now.added.length, names(now.next), now.again > Date.now()], [3, 5, ['宿題'], true])
+  assert.deepEqual((await goal.add()).did, [])
+  const { did, from } = await goal.undo() // each goes back to its own chapter
+  assert.deepEqual([did.length, from['海'], from['靴']], [5, 1, 2])
+  assert.deepEqual([words.last(9, 1).words.length, words.last(9, 2).words.length], [3, 2])
 
-  const real = Date.now
-  let days = 1
-  Date.now = () => real() + days * 86400000
-  try {
-    now = await ready() // the next day: the volume's next chapter
-    assert.deepEqual([now.part, now.then.part, now.then.inside, names(now.next)], [2, 'v1', true, ['靴', '屋根']])
-    await goal.add()
-    days = 2
-    assert.deepEqual([(await ready()).part, names((await ready()).next)], [3, ['宿題']])
-    await goal.know('宿題', true)
-    days = 3
-    assert.deepEqual([(await ready()).part, (await ready()).then], ['v1', null]) // after the last, the volume
-  } finally { Date.now = real }
+  // Marked as read on AniList: on to the one after, whatever is left. Read before it was the goal, it stays.
+  const at = (progress, later = 1000) => ({ progress, updated: (Date.now() + later) / 1000 })
+  goal.stop(9, 3)
+  goal.set(9, 1, 'Made up')
+  assert.deepEqual([goal.following(), goal.follow(9, at(0)), (await ready()).part], [9, false, 1])
+  assert.deepEqual([goal.follow(8, at(1)), goal.follow(9, at(1)), (await ready()).part], [false, true, 2])
+  assert.equal(words.last(9, 1).words.length, 3) // what was left is still in its list
+  goal.set(9, 1, 'Made up') // to go back over it
+  assert.deepEqual([goal.follow(9, at(2, -60000)), goal.follow(9, at(3)), (await ready()).part], [false, false, 1])
+  goal.stop(9, 1)
+  goal.set(9, 1, 'Made up')
+  assert.deepEqual([goal.follow(9, at(2)), (await ready()).part], [true, 3]) // two at once
+  assert.deepEqual([goal.follow(9, at(3)), (await ready()).part, (await ready()).then, goal.following()], [true, 'v1', null, null]) // after the last, the volume
 
   goal.set(9, 1, 'Made up')
   goal.stop(9, 'v1') // only the one behind

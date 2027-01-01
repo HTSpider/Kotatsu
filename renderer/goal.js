@@ -13,6 +13,7 @@ let today = []
 let spare = []
 const places = new Map() // ticked word -> where it was, and which word took its place, for Undo
 let marked = [] // ticked ones that can be undone, the last one last
+const tickedIn = new Map() // ticked word -> its chapter, as the goal moves on with the last one
 let soon = null // asking again while Claude looks at them
 export const partName = (part) => (String(part).startsWith('v') ? `Volume ${String(part).slice(1)}` : `Chapter ${part}`)
 const at = (goal, id, part) => goal?.id === Number(id) && String(goal.part) === String(part)
@@ -20,7 +21,9 @@ export const isGoal = (id, part) => at(now, id, part)
 export const todays = () => (now ? today.length : 0)
 
 function use(reply) {
-  if (!reply.goal || reply.goal.id !== now?.id || String(reply.goal.part) !== String(now.part)) { today = []; places.clear(); marked = [] }
+  const other = reply.goal?.id !== now?.id
+  if (other || String(reply.goal?.part) !== String(now?.part)) { today = []; places.clear() }
+  if (other) { marked = []; tickedIn.clear() }
   now = reply.goal
   const next = now?.next || []
   const all = new Map([...next, ...(now?.spare || [])].map((w) => [w.word, w])) // Claude can have put a reading or a meaning right since
@@ -49,11 +52,16 @@ export function load() {
 let changed = null
 setInterval(async () => {
   if (!now || busy || ticks || document.hidden || !document.querySelector('[data-goal-check], .goal-words')) return
-  const reply = await api('/api/goal/changed').catch(() => null)
+  look()
+}, 3000).unref?.() // in tests it doesn't hold Node open
+async function look(back = '') {
+  const reply = await api(`/api/goal/changed${back}`).catch(() => null)
   if (!reply) return
   if (changed !== null && reply.changed !== changed && !busy) load()
   changed = reply.changed
-}, 3000).unref?.() // in tests it doesn't hold Node open
+}
+// Back from AniList, where a chapter may just have been marked as read.
+globalThis.addEventListener?.('focus', () => { if (now) look('?back=1') })
 // The part of this manga that's the goal, if it is.
 export async function partFor(id) {
   await (asked || load())
@@ -133,7 +141,9 @@ export function paint() {
 let ticks = 0
 let kept = Promise.resolve()
 function tick(word, known) {
-  const { id, part } = now
+  const { id } = now
+  const part = known ? now.part : tickedIn.get(word) ?? now.part
+  if (known) tickedIn.set(word, part)
   ticks++
   if (known) {
     const i = today.findIndex((w) => w.word === word)
@@ -143,11 +153,11 @@ function tick(word, known) {
   } else marked = marked.filter((w) => w !== word)
   paint()
   kept = kept.then(async () => {
-    const reply = await api('/api/goal/know', { word, known }).catch((error) => ({ error: error.message }))
+    const reply = await api('/api/goal/know', { word, known, part }).catch((error) => ({ error: error.message }))
     ticks--
     if (known && reply.changed) marked.push(word)
     if (reply.error) toast(reply.error, 'bad')
-    else settle(id, part, known ? 'known' : 'undo', [word], { total: reply.goal?.total, known: reply.goal?.known, about: reply.goal?.about }, reply.goal?.next || [], reply.changed)
+    else settle(id, part, known ? 'known' : 'undo', [word], reply.counts?.[part], nextIn(reply, part), reply.changed)
     if (ticks) return
     if (reply.error) load()
     else use(reply)
@@ -178,5 +188,9 @@ export async function press(b) {
   use(reply)
   if (reply.error) toast(reply.error, 'bad')
   // The same words in a list on screen.
-  if (reply.did?.length) settle(was.id, was.part, what, reply.did, { total: reply.goal?.total, known: reply.goal?.known, about: reply.goal?.about }, reply.goal?.next || [])
+  const parts = new Map()
+  for (const w of reply.did || []) { const from = reply.from?.[w] ?? was.part; parts.set(from, [...(parts.get(from) || []), w]) }
+  for (const [from, list] of parts) settle(was.id, from, what, list, reply.counts?.[from], nextIn(reply, from))
 }
+// Today's words, for the list of the goal's own chapter.
+const nextIn = (reply, part) => (String(reply.goal?.part) === String(part) ? reply.goal.next : [])

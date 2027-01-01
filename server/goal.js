@@ -1,6 +1,7 @@
 // The one thing whose words you're learning, a few at a time: a manga chapter or volume. A chapter is the short-term goal: the
-// volume you had stays behind it (`then`). Once the chapter's words are done the volume's next chapter is the goal, and after
-// the last one the volume itself. Which one, how many at a time and what was
+// volume you had stays behind it (`then`). Once the chapter's words are done, or you mark it as read on AniList, the volume's next
+// chapter is the goal, and after the last one the volume itself. Words left in a chapter you've read stay in its own list, and
+// the volume still has its own. Which one, how many at a time and what was
 // added last are kept in goal.json; its words are the count's (words.js), and each card is made the same way as with +.
 import { loadFile, saveFile } from './store.js'
 import * as words from './words.js'
@@ -23,9 +24,12 @@ const waiting = (goal) => Date.now() - addedAt(goal) < WAIT
 const addedNow = () => {
   const { goal } = kept
   if (!goal || !waiting(goal)) return []
-  const back = new Set(words.last(goal.id, goal.part)?.words.map((w) => w.word))
-  return goal.added.filter((w) => !back.has(w.word))
+  const back = new Map()
+  const inCount = (part) => { if (!back.has(part)) back.set(part, new Set(words.last(goal.id, part)?.words.map((w) => w.word))); return back.get(part) }
+  return goal.added.filter((w) => !inCount(partIn(goal, w)).has(w.word))
 }
+// The chapter it was added from, as the goal can have moved on since.
+const partIn = (goal, w) => w.part ?? goal.part
 const brief = ({ word, reading, meaning }) => ({ word, reading, meaning })
 
 // again: when the next ones can be added, once these all are. spare: the next ones after these. left: how many words there are still to learn. then: the goal waiting behind this one.
@@ -53,25 +57,46 @@ export async function status() {
     again: all && learn.length ? addedAt(goal) + WAIT : null,
     added: added.map(brief), next: next.map(brief), spare: sure.slice(wanted, wanted + SPARE).map(brief),
     checking: waits && wordcheck.isRunning(), unchecked: waits && !wordcheck.isRunning(), sure: !wordcheck.isOff(),
-    undo: added.some((w) => words.canUndo(goal.id, goal.part, w.word)),
+    undo: added.some((w) => words.canUndo(goal.id, partIn(goal, w), w.word)),
   }
 }
 // Whether a chapter is in the volume behind it.
 const inside = (goal) => Boolean(goal.then) && goal.then.id === goal.id && goal.then.part === `v${volumeOf(goal.id, goal.part)}`
-// Six hours after a chapter's last words: on to the next one that has some, or the goal behind it.
+// The volume's chapters after this one.
+const later = (goal, after = goal.part) => (isVolume(goal.part) || (goal.then && !inside(goal)) ? [] : volumeChapters(goal.id, volumeOf(goal.id, goal.part)).filter((part) => part > after))
+// A chapter's last words are done, or it's been read: on to the next one that has some, or the goal behind it. What was added
+// goes along, so there are still only so many every six hours, and Undo still takes them back.
 function forward() {
   const { goal } = kept
-  if (!goal?.then || waiting(goal) || Date.now() - (goal.from || 0) < WAIT) return
+  if (!goal || isVolume(goal.part)) return
   const count = words.last(goal.id, goal.part)
-  if (!count || wordcheck.daily(goal.id, count.words).length) return
-  for (const part of inside(goal) ? volumeChapters(goal.id, goal.then.part.slice(1)) : []) {
-    if (part <= goal.part) continue
+  if (!goal.read && (!count || wordcheck.daily(goal.id, count.words).length)) return
+  const { read, seen, ...rest } = goal
+  const did = { at: addedAt(goal), added: goal.added.map((w) => ({ ...w, part: partIn(goal, w) })) }
+  for (const part of later(goal, Math.max(goal.part, read || 0))) {
     const next = words.last(goal.id, part)
     if (!next) { if (mangawords.canRead(goal.id, part)) return; continue } // not read yet: it's being read behind this
-    if (wordcheck.daily(goal.id, next.words).length) return save({ goal: { ...goal, part, since: today(), from: Date.now(), at: 0, added: [] } })
+    if (wordcheck.daily(goal.id, next.words).length) return save({ goal: { ...rest, seen, part, since: today(), from: Date.now(), ...did } })
   }
-  save({ goal: goal.then })
+  if (goal.then) save({ goal: { ...goal.then, ...(goal.then.id === goal.id && did.at > addedAt(goal.then) ? did : {}) } })
 }
+// Which manga's progress on AniList matters to the goal, or null.
+export const following = () => (kept.goal && !isVolume(kept.goal.part) ? kept.goal.id : null)
+// What AniList says now: { progress, updated }. Only going past the goal's chapter counts, so one you set again to go back over
+// stays. Whether it moved on.
+export function follow(id, { progress = 0, updated = 0 }) {
+  const { goal } = kept
+  if (following() !== Number(id)) return false
+  // The first look: marked since the goal was set, or read before it?
+  const before = goal.seen ?? (updated * 1000 > (goal.from || addedAt(goal)) ? 0 : progress)
+  const read = before < goal.part && progress >= goal.part ? { read: progress } : {}
+  if (goal.seen !== progress || read.read) save({ goal: { ...goal, seen: progress, ...read } })
+  forward()
+  return !same(goal)
+}
+// Changes when the goal does, for a page that shows it.
+export const now = () => (kept.goal ? `${kept.goal.id} ${kept.goal.part}` : '')
+export const which = () => kept.goal && { id: kept.goal.id, part: kept.goal.part }
 // Without Claude there's only the dictionary to go by, so then every one is offered.
 const offered = (id, list) => (wordcheck.isOff() ? list : list.filter((w) => wordcheck.sure(id, w)))
 // Claude looks at three days' words at once, before they're needed, and again when tomorrow's aren't all looked at. A chapter
@@ -86,7 +111,11 @@ function ahead({ id, part, title }, list) {
     return looked
   }
   // Then the rare ones, some at a time, to tell the manga's own words from everyday ones.
-  wordcheck.look(id, title, wordcheck.unsorted(id, list).slice(0, 60))
+  const rare = wordcheck.unsorted(id, list).slice(0, 60)
+  // And then the next chapter's, in the same way as this one's, so they're there when it's the goal.
+  const next = !rare.length && same({ id, part }) && later(kept.goal).find((n) => words.last(id, n))
+  if (next) wordcheck.look(id, title, wordcheck.daily(id, words.last(id, next).words).filter((w) => !wordcheck.checked(id, w)).slice(0, 36), (w) => mangawords.bubble(id, next, w))
+  else wordcheck.look(id, title, rare)
   return Promise.resolve()
 }
 // Once a day behind what's shown, so words learned elsewhere leave it. From what's been read: no page is read again.
@@ -147,25 +176,29 @@ export const add = (shown) => inTurn(async () => {
       continue
     }
     did.push(found.word)
-    if (same(goal)) save({ goal: { ...kept.goal, at: Date.now(), added: [...addedNow(), { ...brief(found), note: reply.note }] } })
+    if (kept.goal?.id === goal.id) save({ goal: { ...kept.goal, at: Date.now(), added: [...addedNow(), { ...brief(found), note: reply.note, part: goal.part }] } })
   }
   return { did, ...(problem && (failed > 2 || !did.length || addedNow().length < kept.perDay) ? { error: problem.error } : {}) }
 })
 // One of these words is known already, or that was a slip. The next new word takes its place, as the count no longer has it.
-export async function know(word, known) {
+// part: the chapter it was ticked in, which the goal can have moved on from.
+export async function know(word, known, part) {
   const { goal } = kept
-  return goal ? words.mark(goal.id, goal.part, word, known) : { error: 'No goal is set.' }
+  return goal ? words.mark(goal.id, part ?? goal.part, word, known) : { error: 'No goal is set.' }
 }
-export const noteOf = (id, part, word) => (kept.goal?.id === Number(id) && kept.goal.part === partOf(part) ? addedNow().find((w) => w.word === word)?.note : undefined)
+export const noteOf = (id, part, word) => (kept.goal?.id === Number(id) ? addedNow().find((w) => w.word === word && partIn(kept.goal, w) === partOf(part))?.note : undefined)
 export const undo = () => inTurn(async () => {
   const { goal } = kept
   const did = []
-  for (const { word } of goal ? [...addedNow()].reverse() : []) {
-    if (!words.canUndo(goal.id, goal.part, word)) continue
-    const reply = await words.undoAdd(goal.id, goal.part, word)
-    if (reply.error) return { did, error: reply.error }
+  const from = {} // which chapter's list each goes back to
+  for (const w of goal ? [...addedNow()].reverse() : []) {
+    const { word } = w
+    if (!words.canUndo(goal.id, partIn(goal, w), word)) continue
+    const reply = await words.undoAdd(goal.id, partIn(goal, w), word)
+    if (reply.error) return { did, from, error: reply.error }
     did.push(word)
-    if (same(goal)) save({ goal: { ...kept.goal, added: addedNow().filter((w) => w.word !== word) } })
+    from[word] = partIn(goal, w)
+    if (kept.goal?.id === goal.id) save({ goal: { ...kept.goal, added: addedNow().filter((x) => x.word !== word) } })
   }
-  return { did }
+  return { did, from }
 })

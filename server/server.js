@@ -1099,19 +1099,36 @@ route('POST', '/api/words/view', async (req, res) => {
 })
 // The goal (goal.js): the manga chapter or volume whose words you're learning, and today's. Each answer has it as it is now.
 const goalNow = async (more = {}) => ({ goal: pcsync.enabled || !words.on() ? null : await goal.status(), ...more })
-route('GET', '/api/goal/changed', (req, res) => send(res, 200, { changed: wordcheck.changed() }))
+// A chapter marked as read on AniList, wherever you did that, moves the goal on. Looked at while the goal is on screen or Anki Card
+// Miner is open, twice a minute at most, and sooner when you come back to the window.
+let followed = 0
+async function followGoal(wait = 30000) {
+  const id = !pcsync.enabled && words.on() && goal.following()
+  if (!id || Date.now() - followed < wait) return
+  followed = Date.now()
+  const at = await anilist.mangaProgress(id).catch(() => null) // not answering: next time
+  if (at && goal.follow(id, at)) shareGoal().catch(() => {})
+}
+route('GET', '/api/goal/changed', async (req, res, q) => {
+  if (q.get('back')) await followGoal(3000)
+  else followGoal()
+  send(res, 200, { changed: `${wordcheck.changed()} ${goal.now()}` })
+})
 route('GET', '/api/goal', async (req, res) => send(res, 200, await goalNow()))
 route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo|know)$/, async (req, res, q, [what]) => {
   if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
   const b = await readBody(req)
+  const before = goal.which()
   const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop(b.id, b.part) : what === 'per-day' ? goal.setPerDay(b.count)
-    : what === 'know' ? await goal.know(String(b.word), b.known === true) : what === 'add' ? await goal.add(Array.isArray(b.words) ? b.words.map(String) : undefined) : await goal[what]()
-  send(res, 200, await goalNow(did || {}))
+    : what === 'know' ? await goal.know(String(b.word), b.known === true, b.part ?? undefined) : what === 'add' ? await goal.add(Array.isArray(b.words) ? b.words.map(String) : undefined) : await goal[what]()
+  // The count of the chapter it was done in, as the goal can have moved on with it.
+  send(res, 200, await goalNow({ ...did, counts: before && Object.fromEntries([...new Set([before.part, b.part, ...Object.values(did?.from || {})])].filter(Boolean).map((part) => [part, words.totals(before.id, part)])) }))
   shareGoal().catch(() => {})
 })
 // Anki Card Miner shows the goal on top of its Library, and its button adds today's words through `add`, this same Kotatsu.
 async function shareGoal() {
   if (!(await miner.isOpen())) return
+  followGoal()
   const { goal: now } = await goalNow()
   const cover = now && (await anilist.mangaMedia(now.id).catch(() => null))?.cover
   await miner.shareGoal(now && { ...now, cover, add: `http://127.0.0.1:${port}/api/goal/add` })
@@ -2101,6 +2118,7 @@ route('POST', '/api/progress', async (req, res) => {
         change = { status: 'CURRENT', progress: n }
       }
       if (change) synced = { ...(await anilist.save(Number(b.anilistId), change)), finished }
+      if (change && isManga) followGoal(0)
     } catch (error) {
       if (finished) p.synced = false
       p.started = false
