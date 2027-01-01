@@ -57,16 +57,17 @@ export const rowHtml = (id, part, title) => `<div class="goal-row" data-goal-row
 function row({ id, part }) {
   if (!isGoal(id, part)) return button('set', 'Set as goal')
   return `<b>Goal</b><span class="goal-step">${step(-1, icons.minus, 'Fewer a day')}<span>${now.perDay} a day</span>${step(1, icons.plus, 'More a day')}</span>
-    <span class="goal-do">${addButton()}</span>${button('stop', 'Stop goal')}`
+    <span class="goal-do">${addButton()}</span>${checking ? '' : button('stop', 'Stop goal')}`
 }
 
-// One of today's words, with the same tick and Undo as in the list. ruby: its reading is on top, as in the list.
-function word(w, added, ruby) {
+// One of today's words, with the same tick and Undo as in the list. ruby: its reading is on top, as in the list. wide: there's
+// room for Known beside Undo.
+function word(w, added, ruby, wide) {
   const state = ticked.get(w.word)
   const read = w.reading && w.reading !== w.word
   const more = `data-word="${esc(w.word)}" ${busy || state === 'busy' ? 'aria-disabled="true"' : ''}`
   const end = added ? viewHtml(w.word, 'data-action="goal" data-goal="view"')
-    : state ? `<span class="word-done">${icons.check}Known</span>${state === 'known' ? '' : `<button class="btn small" data-action="goal" data-goal="forget" ${more}>Undo</button>`}`
+    : state ? `${wide ? `<span class="word-done">${icons.check}Known</span>` : ''}${state === 'known' ? '' : `<button class="btn small" data-action="goal" data-goal="forget" ${more}>Undo</button>`}`
     : `<button class="pbtn" data-action="goal" data-goal="know" ${more} aria-label="I know ${esc(w.word)}">${icons.check}</button>`
   return `<div class="word-row ${added || state ? 'done' : ''}"><div class="word-what"><div lang="ja">${ruby && read ? `<b><ruby>${esc(w.word)}<rt>${esc(w.reading)}</rt></ruby></b>` : `<b>${esc(w.word)}</b>${read ? `<span>${esc(w.reading)}</span>` : ''}`}</div><small>${esc(w.meaning)}</small></div>${end}</div>`
 }
@@ -74,13 +75,12 @@ function word(w, added, ruby) {
 function check({ id, part }, el) {
   if (!checking || !isGoal(id, part)) return ''
   if (now.checking) return '<p class="goal-note" role="status">Claude is checking these words…</p>'
-  return (now.unchecked ? '<p class="goal-note">Claude couldn\'t check these, so look out for wrong readings.</p>' : '') + today.map((w) => word(w, false, el.closest('#episode-words'))).join('')
+  return (now.unchecked ? '<p class="goal-note">Claude couldn\'t check these, so look out for wrong readings.</p>' : '') + today.map((w) => word(w, false, el.closest('#episode-words'), true)).join('')
 }
 
 // Home: which one it is, how far you are, and today's words.
 export const homeHtml = () => `<section class="section goal-home" data-goal-home ${now ? '' : 'hidden'}>${now ? home() : ''}</section>`
 function home() {
-  const word = (w, added) => `<div class="word-row ${added ? 'done' : ''}"><div class="word-what"><div lang="ja"><b>${esc(w.word)}</b>${w.reading && w.reading !== w.word ? `<span>${esc(w.reading)}</span>` : ''}</div><small>${esc(w.meaning)}</small></div>${added ? viewHtml(w.word, 'data-action="goal" data-goal="view"') : ''}</div>`
   const all = [...now.added.map((w) => word(w, true)), ...today.map((w) => word(w, false))]
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
     <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}</span></a>

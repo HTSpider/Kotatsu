@@ -1184,7 +1184,7 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .goal-home .words-head a b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .goal-home .words-head a:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .goal-home .words-bar { flex: 1; min-width: 40px; }
-.goal-words { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 2px 28px; }
+.goal-words { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 28px; }
 .goal-words .word-row { box-shadow: none; }
 /* Today's words, before they're added, in place of the list. */
 .goal-check { max-height: 364px; margin-right: -14px; padding-right: 4px; overflow-y: auto; scrollbar-gutter: stable; display: grid; align-content: start; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
