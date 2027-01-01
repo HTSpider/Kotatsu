@@ -71,7 +71,7 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
   assert.deepEqual(names((await ready()).next), NEW.slice(0, 5))
   assert.deepEqual((await goal.add()).did, NEW.slice(0, 5))
   let now = await ready()
-  assert.deepEqual([names(now.added), now.next, now.known, now.undo], [NEW.slice(0, 5), [], 8, true])
+  assert.deepEqual([names(now.added), names(now.next), now.known, now.undo], [NEW.slice(0, 5), ['宿題'], 8, true])
   assert.deepEqual([cards[4].text, cards[4].source, cards[4].title], ['靴と屋根！', 'manga', 'Made up'])
   assert.equal(goal.noteOf(7, 'v1', NEW[4]), 5) // for View in Anki
   assert.deepEqual((await goal.add()).did, []) // the next ones can go in six hours later, whatever the day
@@ -88,7 +88,7 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
   const real = Date.now
   try {
     Date.now = () => real() + 5.9 * 3600000
-    assert.deepEqual([(await ready()).next.length, (await ready()).added.length], [0, 3])
+    assert.deepEqual([(await ready()).next.length, (await ready()).added.length, (await ready()).again > 0], [3, 3, true])
     Date.now = () => real() + 6.1 * 3600000
     now = await ready()
     assert.deepEqual([now.next.length, now.added.length, now.again], [3, 0, null])
@@ -96,7 +96,7 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
 
   const again = await import('../server/goal.js?again') // as after a restart
   now = await ready(again)
-  assert.deepEqual([now.id, now.part, now.perDay, names(now.added), now.next], [7, 'v1', 3, ['傘', '鍵', '靴'], []])
+  assert.deepEqual([now.id, now.part, now.perDay, names(now.added), now.next.length], [7, 'v1', 3, ['傘', '鍵', '靴'], 3])
   again.stop()
   assert.equal(await again.status(), null)
   assert.equal(cards.filter((c) => !c.gone).length, 3) // stopping keeps the cards

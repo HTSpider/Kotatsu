@@ -2,7 +2,7 @@
 // words list (words.js), and is on Home with today's words. Everywhere it shows is drawn again from the one answer.
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
-import { retab, settle, undoHtml, viewCard, viewHtml } from './words.js'
+import { retab, settle, undoHtml } from './words.js'
 
 let now = null // the goal, as /api/goal has it
 let asked = null
@@ -17,7 +17,7 @@ let soon = null // asking again while Claude looks at them
 export const partName = (part) => (String(part).startsWith('v') ? `Volume ${String(part).slice(1)}` : `Chapter ${part}`)
 const at = (goal, id, part) => goal?.id === Number(id) && String(goal.part) === String(part)
 export const isGoal = (id, part) => at(now, id, part)
-export const todays = () => (now ? now.added.length + today.length : 0)
+export const todays = () => (now ? today.length : 0)
 
 function use(reply) {
   if (!reply.goal || reply.goal.id !== now?.id || String(reply.goal.part) !== String(now.part)) { today = []; places.clear(); marked = [] }
@@ -76,7 +76,7 @@ function addButton() {
   const left = today.length
   if (busy === 'add') return '<button class="btn small primary" aria-disabled="true">Adding…</button>'
   const did = now.added.length ? `<span class="word-done">${icons.check}${now.added.length} added</span>${now.undo ? button('undo', busy === 'undo' ? 'Undoing…' : 'Undo') : ''}` : ''
-  return did + (left ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') : '')
+  return did + (left && !now.again ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') : '')
 }
 const step = (by, icon, name) => `<button class="pbtn" data-action="goal" data-goal="step" data-by="${by}" aria-label="${name}" ${now.perDay + by < 1 || now.perDay + by > now.most ? 'disabled' : ''}>${icon}</button>`
 
@@ -90,14 +90,13 @@ function row({ id, part }) {
   return `<span class="goal-do">${addButton()}</span><span class="goal-step">${step(-1, icons.minus, 'Fewer at a time')}<span>${now.perDay} at a time</span>${step(1, icons.plus, 'More at a time')}</span>${button('stop', 'Stop goal')}`
 }
 
-// One of today's words. ruby: its reading is on top, as in the list.
-function word(w, added, ruby) {
+// One of the words to add. ruby: its reading is on top, as in the list.
+function word(w, ruby) {
   const read = w.reading && w.reading !== w.word
-  const end = added ? viewHtml(w.word, 'data-action="goal" data-goal="view"')
-    : `<button class="pbtn" data-action="goal" data-goal="know" data-word="${esc(w.word)}" ${busy ? 'aria-disabled="true"' : ''} aria-label="I know ${esc(w.word)}">${icons.check}</button>`
-  return `<div class="word-row ${added ? 'done' : ''}"><div class="word-what"><div lang="ja">${ruby && read ? `<b><ruby>${esc(w.word)}<rt>${esc(w.reading)}</rt></ruby></b>` : `<b>${esc(w.word)}</b>${read ? `<span>${esc(w.reading)}</span>` : ''}`}</div><small>${esc(w.meaning)}</small></div>${end}</div>`
+  const end = `<button class="pbtn" data-action="goal" data-goal="know" data-word="${esc(w.word)}" ${busy ? 'aria-disabled="true"' : ''} aria-label="I know ${esc(w.word)}">${icons.check}</button>`
+  return `<div class="word-row"><div class="word-what"><div lang="ja">${ruby && read ? `<b><ruby>${esc(w.word)}<rt>${esc(w.reading)}</rt></ruby></b>` : `<b>${esc(w.word)}</b>${read ? `<span>${esc(w.reading)}</span>` : ''}`}</div><small>${esc(w.meaning)}</small></div>${end}</div>`
 }
-const words = (ruby) => [...now.added.map((w) => word(w, true, ruby)), ...today.map((w) => word(w, false, ruby))].join('')
+const words = (ruby) => today.map((w) => word(w, ruby)).join('')
 // Claude looks at them ahead of time (server/wordcheck.js), so it's rare to have to wait for it here.
 function note() {
   const says = now.checking ? 'Claude is checking more words…' : now.unchecked ? "Claude couldn't check more words yet" : !now.sure && today.length ? "Claude hasn't checked these, so look out for wrong ones" : ''
@@ -165,7 +164,6 @@ export async function set(id, part, title) {
 // Any of the buttons above, from app.js.
 export async function press(b) {
   const what = b.dataset.goal
-  if (what === 'view') return viewCard(now.id, now.part, b.dataset.word)
   if (busy || b.getAttribute('aria-disabled') === 'true') return
   if (what === 'know' || what === 'forget') return tick(b.dataset.word, what === 'know')
   const was = now
@@ -176,6 +174,7 @@ export async function press(b) {
   await kept
   const reply = await api(`/api/goal/${what === 'step' ? 'per-day' : what}`, body, { wait: 300000 }).catch((error) => ({ error: error.message, goal: was }))
   busy = ''
+  if (what === 'undo') today = [] // the ones taken back are the next ones again
   use(reply)
   if (reply.error) toast(reply.error, 'bad')
   // The same words in a list on screen.
