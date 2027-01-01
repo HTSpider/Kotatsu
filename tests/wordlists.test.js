@@ -17,7 +17,8 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 process.env.KOTATSU_MINER = `http://127.0.0.1:${server.address().port}`
 after(() => { server.close(); server.closeAllConnections() })
 
-const word = (text, occurrences, ...partsOfSpeech) => ({ mainReading: { text }, occurrences, partsOfSpeech })
+let ids = 0
+const word = (text, occurrences, ...partsOfSpeech) => ({ wordId: ++ids, mainReading: { text }, occurrences, partsOfSpeech })
 const WORDS = [word('今[こん]夜[や]', 1, 'noun'), word('里[さと]', 9, 'noun'), word('木[こ]ノ葉[は]', 30, 'place name'), ...Array.from({ length: 200 }, (_, i) => word(`語${i}`, 2, 'noun'))]
 let jiten = []
 let down = false
@@ -54,6 +55,7 @@ test('a volume is counted from its list: names out, most said first, and nothing
   assert.deepEqual([add, count.total, count.from, count.about], [true, 202, 'Jiten', undefined])
   assert.deepEqual(count.words.slice(0, 2).map((w) => w.word), ['里', '語0'])
   assert.ok(sent.some((l) => l.text === '今夜') && !sent.some((l) => l.text.includes('葉')))
+  assert.equal(sent.find((l) => l.text === '里').entry, 2) // the very word Jiten means: さと, not り
   const asked = jiten.length
   await mangawords.count(7, 'v1', none)
   assert.equal(jiten.length, asked)

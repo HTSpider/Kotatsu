@@ -47,7 +47,8 @@ async function look(id) {
 const plain = (text) => String(text).replace(/\[[^\]]*\]/g, '') // 本[ほん]当[とう]
 const isName = (w) => w.partsOfSpeech?.length > 0 && w.partsOfSpeech.every((p) => /\bname\b|^family or surname$|^name-|^full name /.test(p))
 
-// The words of one volume in the order they come up, names left out: [{ text, times }], or null when it doesn't have it.
+// The words of one volume in the order they come up, names left out: [{ text, entry, times }] (entry: its number in the
+// dictionary, which Anki Card Miner has too, so 里 is さと and not り), or null when it doesn't have it.
 export async function wordsOf(id, part) {
   const deck = (await parts(id))[part]
   if (!deck) return null
@@ -56,7 +57,7 @@ export async function wordsOf(id, part) {
     const { data, totalItems } = await get(`${deck}/vocabulary?limit=200&sortBy=chrono&offset=${from}`)
     if (!data?.words?.length) break
     of = totalItems
-    for (const w of data.words) if (w.mainReading?.text && !isName(w)) words.push({ text: plain(w.mainReading.text), times: w.occurrences || 1 })
+    for (const w of data.words) if (w.mainReading?.text && !isName(w)) words.push({ text: plain(w.mainReading.text), entry: w.wordId, times: w.occurrences || 1 })
   }
   note(`words: a list of ${words.length} from Jiten`)
   return words.length ? words : null

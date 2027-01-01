@@ -16,11 +16,11 @@ async function inTurn(job) {
 const lists = new Set() // the ones on screen: with the mini player, the page and the player can both show an episode's
 // Words the goal added or took back (goal.js), in whichever lists show them. next: today's words now. Ones taken back that a
 // list doesn't have, because it was opened after they were added, go back on top.
-export function settle(id, part, what, words, count, next) {
+export function settle(id, part, what, words, count, next, changed = false) {
   for (const each of lists) {
     if (each.key !== `${id}:${part}`) continue
     if (what === 'undo') each.back(next)
-    for (const word of words) each.settled(what, word, { count })
+    for (const word of words) each.settled(what, word, { count, changed })
   }
 }
 // Which lists you last left open: page (the anime's) and player. Kept with the settings, because this window's own storage

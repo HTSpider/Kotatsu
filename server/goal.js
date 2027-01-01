@@ -3,6 +3,7 @@
 import { loadFile, saveFile } from './store.js'
 import * as words from './words.js'
 import * as mangawords from './mangawords.js'
+import * as wordcheck from './wordcheck.js'
 import * as miner from './miner.js'
 import { partOf } from './mangatext.js'
 
@@ -21,18 +22,29 @@ const addedToday = () => {
 const brief = ({ word, reading, meaning }) => ({ word, reading, meaning })
 
 // The goal and today's words, or null: { id, part, title, perDay, most, total, known, about, added, next, undo }.
-// added: the ones added today; next: the ones Add would add now, most used first.
+// added: the ones added today; next: the ones Add would add now, most used first, without names and plain English. checking: Claude is looking
+// at some of them; unchecked: it should have and couldn't.
 export async function status() {
   const { goal, perDay } = kept
   const count = goal && words.last(goal.id, goal.part)
   if (!count) return null
   const added = addedToday()
-  if (await miner.isOpen()) recount(goal)
+  if (await miner.isOpen()) { recount(goal); ahead(goal, count.words) }
+  const next = wordcheck.daily(goal.id, count.words).slice(0, Math.max(perDay - added.length, 0))
+  const waits = next.some((w) => !wordcheck.checked(goal.id, w.word))
   return {
     id: goal.id, part: goal.part, title: goal.title, perDay, most: MOST, total: count.total, known: count.known, about: count.about,
-    added: added.map(brief), next: count.words.slice(0, Math.max(perDay - added.length, 0)).map(brief),
+    added: added.map(brief), next: next.map(brief),
+    checking: waits && wordcheck.isRunning(), unchecked: waits && !wordcheck.isRunning() && !wordcheck.isOff(),
     undo: added.some((w) => words.canUndo(goal.id, goal.part, w.word)),
   }
+}
+// Claude looks at three days' words at once, before they're needed, and again when tomorrow's aren't all looked at.
+function ahead({ id, title }, list) {
+  const coming = wordcheck.daily(id, list).slice(0, kept.perDay * 3)
+  const todo = coming.filter((w) => !wordcheck.checked(id, w.word))
+  if (coming.slice(0, kept.perDay * 2).some((w) => !wordcheck.checked(id, w.word))) return wordcheck.look(id, title, todo)
+  return Promise.resolve()
 }
 // Once a day behind what's shown, so words learned elsewhere leave it. From what's been read: no page is read again.
 let counted = null
@@ -40,7 +52,7 @@ function recount({ id, part }) {
   const now = `${today()} ${id} ${part}`
   if (counted === now) return
   counted = now
-  words.fresh(id, part, { linesFor: async () => mangawords.lines(id, part) || [] }).catch(() => {})
+  words.fresh(id, part, { linesFor: () => mangawords.newest(id, part) }).catch(() => {})
 }
 
 export function set(id, part, title) {
@@ -64,7 +76,10 @@ export const add = () => inTurn(async () => {
   const opened = goal ? await miner.openProgram() : {}
   if (opened.error) return { did: [], error: opened.error }
   for (const from = Date.now(); goal && !await miner.isOpen() && Date.now() - from < 60000;) await new Promise((resolve) => setTimeout(resolve, 1000))
-  const list = (goal && words.last(goal.id, goal.part)?.words) || []
+  const all = () => (goal && words.last(goal.id, goal.part)?.words) || []
+  // Names are only known once Claude has looked, and the words after them need a look too.
+  for (let tries = 0; tries < 3 && all().length && wordcheck.daily(goal.id, all()).slice(0, kept.perDay).some((w) => !wordcheck.checked(goal.id, w.word)); tries++) await ahead(goal, all())
+  const list = goal ? wordcheck.daily(goal.id, all()) : []
   const did = []
   let problem = null
   let failed = 0
@@ -82,6 +97,11 @@ export const add = () => inTurn(async () => {
   }
   return { did, ...(problem && (failed > 2 || !did.length || addedToday().length < kept.perDay) ? { error: problem.error } : {}) }
 })
+// One of today's words is known already, or that was a slip. The next new word takes its place, as the count no longer has it.
+export async function know(word, known) {
+  const { goal } = kept
+  return goal ? words.mark(goal.id, goal.part, word, known) : { error: 'No goal is set.' }
+}
 export const noteOf = (id, part, word) => (kept.goal?.id === Number(id) && kept.goal.part === partOf(part) ? addedToday().find((w) => w.word === word)?.note : undefined)
 export const undo = () => inTurn(async () => {
   const { goal } = kept
