@@ -1,4 +1,4 @@
-// The goal: the manga chapter or volume whose words you're learning, a few a day (server/goal.js). It's set in an opened
+// The goal: the manga chapter or volume whose words you're learning, a few at a time (server/goal.js). It's set in an opened
 // words list (words.js), and is on Home with today's words. Everywhere it shows is drawn again from the one answer.
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
@@ -38,6 +38,7 @@ function use(reply) {
   spare = [...all.values()].filter((w) => !today.includes(w))
   clearTimeout(soon)
   if (now?.checking) soon = setTimeout(() => { if (!busy) load() }, 1500)
+  else if (now?.again) soon = setTimeout(() => { if (!busy) load() }, Math.max(now.again - Date.now(), 0) + 1000)
   paint()
 }
 export function load() {
@@ -52,21 +53,21 @@ setInterval(async () => {
   if (!reply) return
   if (changed !== null && reply.changed !== changed && !busy) load()
   changed = reply.changed
-}, 3000)
+}, 3000).unref?.() // in tests it doesn't hold Node open
 // The part of this manga that's the goal, if it is.
 export async function partFor(id) {
   await (asked || load())
   return [now, now?.then].find((goal) => goal?.id === Number(id))?.part ?? null
 }
 
-// How many words there still are to learn, and for the goal how long that takes.
-const leftText = (left, isIt) => (!left ? 'Ready to read' : `${left} to learn${isIt ? `, ${Math.ceil(left / now.perDay)} day${left > now.perDay ? 's' : ''}` : ''}`)
+// How many words there still are to learn.
+const leftText = (left) => (!left ? 'Ready to read' : `${left} to learn`)
 export const leftHtml = (id, part) => `<span data-goal-left data-id="${id}" data-part="${part}"></span>`
 export function paintLeft(box, left) {
   const el = box.querySelector('[data-goal-left]')
   if (!el) return
   el.dataset.left = left
-  put(el, leftText(left, isGoal(el.dataset.id, el.dataset.part)))
+  put(el, leftText(left))
 }
 
 const button = (what, text, kind = '', more = '') => `<button class="btn small ${kind}" data-action="goal" data-goal="${what}" ${more} ${busy ? 'aria-disabled="true"' : ''}>${text}</button>`
@@ -74,7 +75,8 @@ function addButton() {
   const left = today.length
   if (busy === 'add') return '<button class="btn small primary" aria-disabled="true">Adding…</button>'
   const did = now.added.length ? `<span class="word-done">${icons.check}${now.added.length} added</span>${now.undo ? button('undo', busy === 'undo' ? 'Undoing…' : 'Undo') : ''}` : ''
-  return did + (left ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') : '')
+  const next = now.again ? `<span class="goal-after">Next ${now.perDay === 1 ? 'one' : now.perDay} at ${new Date(now.again).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>` : ''
+  return did + next + (left ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') : '')
 }
 const step = (by, icon, name) => `<button class="pbtn" data-action="goal" data-goal="step" data-by="${by}" aria-label="${name}" ${now.perDay + by < 1 || now.perDay + by > now.most ? 'disabled' : ''}>${icon}</button>`
 
@@ -85,7 +87,7 @@ export const rowHtml = (id, part, title) => `<div class="goal-row" data-goal-row
 function row({ id, part }) {
   if (at(now?.then, id, part)) return `<b>Goal</b><span class="goal-after">${now.then.inside ? 'on' : 'after'} ${now.id === now.then.id ? '' : `${esc(now.title)} `}${partName(now.part)}</span>${button('stop', 'Stop goal')}`
   if (!isGoal(id, part)) return button('set', 'Set as goal')
-  return `<span class="goal-do">${addButton()}</span><span class="goal-step">${step(-1, icons.minus, 'Fewer a day')}<span>${now.perDay} a day</span>${step(1, icons.plus, 'More a day')}</span>${button('stop', 'Stop goal')}`
+  return `<span class="goal-do">${addButton()}</span><span class="goal-step">${step(-1, icons.minus, 'Fewer at a time')}<span>${now.perDay} at a time</span>${step(1, icons.plus, 'More at a time')}</span>${button('stop', 'Stop goal')}`
 }
 
 // One of today's words. ruby: its reading is on top, as in the list.
@@ -109,7 +111,7 @@ function home() {
   const all = words() + note()
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
     <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}${now.then?.inside ? ` of ${partName(now.then.part)}` : now.then ? `, then ${now.then.id === now.id ? '' : `${esc(now.then.title)} `}${partName(now.then.part)}` : ''}</span></a>
-    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div><span>${leftText(now.left, true)}</span>
+    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div><span>${leftText(now.left)}</span>
     <span class="goal-do">${undoHtml(marked.at(-1), 'data-action="goal" data-goal="forget"')}${addButton()}</span></div>${all ? `<div class="goal-words">${all}</div>` : ''}</div>`
 }
 
@@ -123,7 +125,7 @@ function put(el, html) {
 export function paint() {
   retab()
   for (const el of document.querySelectorAll('[data-goal-row]')) put(el, row(el.dataset))
-  for (const el of document.querySelectorAll('[data-goal-left][data-left]')) put(el, leftText(Number(el.dataset.left), isGoal(el.dataset.id, el.dataset.part)))
+  for (const el of document.querySelectorAll('[data-goal-left][data-left]')) put(el, leftText(Number(el.dataset.left)))
   for (const el of document.querySelectorAll('[data-goal-check]')) put(el, check(el.dataset, el))
   for (const el of document.querySelectorAll('[data-goal-home]')) { el.hidden = !now; put(el, now ? home() : '') }
 }
