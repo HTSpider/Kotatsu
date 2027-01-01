@@ -8,18 +8,17 @@ import * as words from './words.js'
 import * as mangawords from './mangawords.js'
 import * as wordcheck from './wordcheck.js'
 import * as miner from './miner.js'
+import * as newday from './newday.js'
 import { isVolume, partOf } from './mangatext.js'
 import { volumeChapters, volumeOf } from './chapterpages.js'
 
 const MOST = 20 // at a time
-const WAIT = 6 * 3600000 // from the last ones added to the next
 const SPARE = 12 // ready to take the place of ones you know
 let kept = { goal: null, perDay: 5, ...loadFile('goal.json', {}) }
 const save = (changed) => { kept = { ...kept, ...changed }; saveFile('goal.json', kept) }
-const today = () => new Date(Date.now() - 4 * 3600000).toLocaleDateString('sv')
 // When the last of them went in. Kept by the day before 0.2.38, so then from the cards: Anki numbers them by when they were made.
 const addedAt = (goal) => goal.at ?? Math.max(0, ...goal.added.map((w) => w.note).filter((n) => n > 1e12))
-const waiting = (goal) => Date.now() - addedAt(goal) < WAIT
+const waiting = (goal) => addedAt(goal) >= newday.began()
 // One taken back with its own Undo is in the count again.
 const addedNow = () => {
   const { goal } = kept
@@ -34,7 +33,7 @@ const brief = ({ word, reading, meaning }) => ({ word, reading, meaning })
 
 // again: when the next ones can be added, once these all are. spare: the next ones after these. left: how many words there are still to learn. then: the goal waiting behind this one.
 // The goal and its words now, or null: { id, part, title, perDay, most, total, known, own, about, added, next, undo }.
-// added: the ones added in the last six hours; next: the ones Add would add now, or once the wait is over, most common first, without names and plain English. own: how many of the new
+// added: the ones added today; next: the ones Add would add now, or once it's a new day, most common first, without names and plain English. own: how many of the new
 // words are only in this manga. Only ones Claude has seen on the page are in next. checking: there are fewer than there
 // could be as it's still looking; unchecked: it should have and couldn't; sure: false without Claude.
 export async function status() {
@@ -54,7 +53,7 @@ export async function status() {
   return {
     id: goal.id, part: goal.part, title: goal.title, perDay, most: MOST, total: count.total, known: count.known, own: wordcheck.ownOf(goal.id, count.words), about: count.about,
     left: learn.length, then: goal.then ? { id: goal.then.id, part: goal.then.part, title: goal.then.title, inside: inside(goal) } : null,
-    again: all && learn.length ? addedAt(goal) + WAIT : null,
+    again: all && learn.length ? newday.next() : null,
     added: added.map(brief), next: next.map(brief), spare: sure.slice(wanted, wanted + SPARE).map(brief),
     checking: waits && wordcheck.isRunning(), unchecked: waits && !wordcheck.isRunning(), sure: !wordcheck.isOff(),
     undo: added.some((w) => words.canUndo(goal.id, partIn(goal, w), w.word)),
@@ -65,7 +64,7 @@ const inside = (goal) => Boolean(goal.then) && goal.then.id === goal.id && goal.
 // The volume's chapters after this one.
 const later = (goal, after = goal.part) => (isVolume(goal.part) || (goal.then && !inside(goal)) ? [] : volumeChapters(goal.id, volumeOf(goal.id, goal.part)).filter((part) => part > after))
 // A chapter's last words are done, or it's been read: on to the next one that has some, or the goal behind it. What was added
-// goes along, so there are still only so many every six hours, and Undo still takes them back.
+// goes along, so there are still only so many a day, and Undo still takes them back.
 function forward() {
   const { goal } = kept
   if (!goal || isVolume(goal.part)) return
@@ -76,7 +75,7 @@ function forward() {
   for (const part of later(goal, Math.max(goal.part, read || 0))) {
     const next = words.last(goal.id, part)
     if (!next) { if (mangawords.canRead(goal.id, part)) return; continue } // not read yet: it's being read behind this
-    if (wordcheck.daily(goal.id, next.words).length) return save({ goal: { ...rest, seen, part, since: today(), from: Date.now(), ...did } })
+    if (wordcheck.daily(goal.id, next.words).length) return save({ goal: { ...rest, seen, part, since: newday.today(), from: Date.now(), ...did } })
   }
   if (goal.then) save({ goal: { ...goal.then, ...(goal.then.id === goal.id && did.at > addedAt(goal.then) ? did : {}) } })
 }
@@ -121,7 +120,7 @@ function ahead({ id, part, title }, list) {
 // Once a day behind what's shown, so words learned elsewhere leave it. From what's been read: no page is read again.
 let counted = null
 function recount({ id, part }) {
-  const now = `${today()} ${id} ${part}`
+  const now = `${newday.today()} ${id} ${part}`
   if (counted === now) return
   counted = now
   words.fresh(id, part, { linesFor: () => mangawords.newest(id, part) }).catch(() => {})
@@ -129,7 +128,7 @@ function recount({ id, part }) {
 
 export function set(id, part, title) {
   if (!words.last(id, part)) return { error: 'Count its words first.' }
-  const next = { id: Number(id), part: partOf(part), title: String(title || ''), since: today(), from: Date.now(), at: 0, added: [] }
+  const next = { id: Number(id), part: partOf(part), title: String(title || ''), since: newday.today(), from: Date.now(), at: 0, added: [] }
   const { goal } = kept
   if (goal && same(next)) return
   const short = goal && !isVolume(goal.part)

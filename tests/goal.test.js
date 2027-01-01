@@ -74,8 +74,9 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
   assert.deepEqual([names(now.added), names(now.next), now.known, now.undo], [NEW.slice(0, 5), ['宿題'], 8, true])
   assert.deepEqual([cards[4].text, cards[4].source, cards[4].title], ['靴と屋根！', 'manga', 'Made up'])
   assert.equal(goal.noteOf(7, 'v1', NEW[4]), 5) // for View in Anki
-  assert.deepEqual((await goal.add()).did, []) // the next ones can go in six hours later, whatever the day
-  assert.ok(Math.abs(now.again - Date.now() - 6 * 3600000) < 20000)
+  assert.deepEqual((await goal.add()).did, []) // the next ones can go in the next morning
+  assert.ok(new Date(now.again).getHours() === 7 && now.again > Date.now() && now.again - Date.now() <= 25 * 3600000)
+  const morning = now.again
 
   assert.equal((await goal.undo()).did.length, 5)
   now = await ready()
@@ -87,9 +88,9 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
 
   const real = Date.now
   try {
-    Date.now = () => real() + 5.9 * 3600000
+    Date.now = () => morning - 60000
     assert.deepEqual([(await ready()).next.length, (await ready()).added.length, (await ready()).again > 0], [3, 3, true])
-    Date.now = () => real() + 6.1 * 3600000
+    Date.now = () => morning + 1000
     now = await ready()
     assert.deepEqual([now.next.length, now.added.length, now.again], [3, 0, null])
   } finally { Date.now = real }
@@ -170,7 +171,7 @@ test('a chapter as the short-term goal: the volume waits behind it, both share w
   assert.deepEqual([now.part, now.then.part, now.then.inside, now.added.length, names(now.next), now.again, now.undo], [2, 'v1', true, 3, ['靴', '屋根'], null, true])
   assert.equal(goal.noteOf(9, 1, '海') > 0, true)
   assert.equal((await goal.add()).did.length, 2)
-  now = await ready() // and then only to look through, until six hours are over
+  now = await ready() // and then only to look through, until the next morning
   assert.deepEqual([now.part, now.added.length, names(now.next), now.again > Date.now()], [3, 5, ['宿題'], true])
   assert.deepEqual((await goal.add()).did, [])
   const { did, from } = await goal.undo() // each goes back to its own chapter
