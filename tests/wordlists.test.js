@@ -41,7 +41,7 @@ const wordlists = await import('../server/wordlists.js')
 const mangawords = await import('../server/mangawords.js')
 const { keepText } = await import('../server/mangatext.js')
 settings.japaneseWords = true
-const none = { findPages: async () => null, chaptersIn: () => [], screen: () => ({ full: async () => false, stop() {} }), pause: 20 }
+const none = { findPages: async () => null, chaptersIn: () => [], pause: 20 }
 
 test('every volume is found, once', async () => {
   assert.equal(Object.keys(await wordlists.parts(7)).length, 26)

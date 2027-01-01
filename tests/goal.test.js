@@ -48,7 +48,7 @@ const names = (list) => list.map((w) => w.word)
 test('a volume as a goal: counted as one, five a day, undo, one refused, and a restart', { timeout: 20000 }, async () => {
   settings.japaneseWords = true
   const seen = []
-  const options = { screen: () => ({ full: async () => false, stop() {} }), pause: 20, listOf: async () => null, change: (s) => seen.push(`${s.part}/${s.parts}`) }
+  const options = { pause: 20, listOf: async () => null, change: (s) => seen.push(`${s.part}/${s.parts}`) }
   const { count, add } = await mangawords.count(7, 'v1', options)
   assert.deepEqual([add, count.total, count.known, count.about, names(count.words)], [true, 10, 3, true, NEW])
   assert.deepEqual([...new Set(seen)], ['1/3', '2/3', '3/3'])
@@ -122,7 +122,7 @@ test("today's words are the common ones first, and the manga's own come last and
 test('a chapter as the short-term goal: the volume waits behind it, both share what you learn, and the volume carries on after', { timeout: 20000 }, async () => {
   for (const c of cards) c.gone = true
   goal.stop()
-  const options = { screen: () => ({ full: async () => false, stop() {} }), pause: 20 }
+  const options = { pause: 20 }
   const listOf = async (id, part) => (part === 'v1' ? ['宿題', '鍵', '海', '傘', '靴'].map((text, i) => ({ text, entry: i + 1, times: 1, rank: 10 + i })) : null)
   await mangawords.count(9, 'v1', { ...options, listOf })
   assert.equal(words.last(9, 'v1').words[0].word, '宿題')

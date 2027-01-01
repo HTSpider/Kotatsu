@@ -60,11 +60,9 @@ const SAID = { p0: [bubble('約束を…\n忘れないで！？'), bubble('コ�
 
 // Three made-up pages, each only its own name, and what looking at them took.
 let looked = []
-let full = false
 const made = (more = {}) => ({
   findPages: async (id, chapter) => { looked.push(`find ${chapter}`); return { files: ['p0', 'p1', 'p2'] } },
   picture: async (pages, at) => { looked.push(pages.files[at]); return Buffer.from(pages.files[at]) },
-  screen: () => ({ full: async () => full, stop: () => { looked.push('stopped') } }),
   pause: 20,
   listOf: async () => null,
   ...more,
@@ -77,7 +75,6 @@ beforeEach(() => {
   asked.length = 0
   looked = []
   touched = hungUp = 0
-  full = false
   settings.japaneseWords = true
   answers = {
     '/manga-read': (b) => ({ bubbles: SAID[pageOf(b)] }),
@@ -107,7 +104,6 @@ test('a chapter: read a page at a time, counted once, and answered in the shape 
   assert.equal(most, 1)
   assert.deepEqual([...new Set(seen)], ['0/3', '1/3', '2/3'])
   assert.equal(mangawords.progress(1, 83.5), null)
-  assert.equal(looked.at(-1), 'stopped') // the screen is only watched while reading
 })
 
 test('83.5 has its own files, apart from 83 and 84, and its words count as coming back later', async () => {
@@ -124,7 +120,7 @@ test('counted again: from the saved text, with no page found, opened or read', a
   assert.deepEqual([paths(), looked], [['/words'], []])
 })
 
-test('switched off: refused, with nothing asked of the miner, no pages looked for, and the screen not watched', async () => {
+test('switched off: refused, with nothing asked of the miner, and no pages looked for', async () => {
   for (const value of [false, undefined, null, 'true', 1]) {
     settings.japaneseWords = value
     assert.deepEqual(await mangawords.count(2, 1, made()), NOTHING)
@@ -159,22 +155,6 @@ test('leaving drops the page being read straight away and keeps the ones before 
   assert.deepEqual(asked.filter(([p]) => p === '/manga-read').map(([, b]) => pageOf(b)), ['p1', 'p1', 'p2'])
 })
 
-test('something goes full screen while a page is read: that page is dropped straight away, and read again afterwards', async () => {
-  const read = answers['/manga-read']
-  answers['/manga-read'] = async (b) => { await later(1000); return read(b) }
-  const reply = mangawords.count(31, 1, made())
-  await firstAsked()
-  full = true
-  await until(() => hungUp === 1 && mangawords.progress(31, 1)?.waiting)
-  assert.equal(textOf(31, 1), null)
-  await later(100)
-  assert.equal(asked.length, 1) // nothing more while it's full screen
-  answers['/manga-read'] = read
-  full = false
-  assert.equal((await reply).count.total, 3)
-  assert.deepEqual(asked.filter(([p]) => p === '/manga-read').map(([, b]) => pageOf(b)), ['p0', 'p0', 'p1', 'p2'])
-})
-
 test('left and asked for again straight away: whoever is there now still gets the count', async () => {
   const left = new AbortController()
   const read = answers['/manga-read']
@@ -188,24 +168,7 @@ test('left and asked for again straight away: whoever is there now still gets th
   assert.equal(asked.filter(([p]) => p === '/manga-read').length, 3)
 })
 
-test('something full screen: no page is read until it is gone, it says so, and leaving meanwhile ends it', async () => {
-  full = true
-  const reply = mangawords.count(6, 1, made())
-  await later(100)
-  assert.deepEqual([asked, mangawords.progress(6, 1)], [[], { page: 0, of: 3, waiting: true, loading: false }])
-  full = false
-  assert.equal((await reply).count.total, 3)
-  full = true
-  asked.length = 0
-  const left = new AbortController()
-  const other = mangawords.count(6, 2, made({ signal: left.signal }))
-  await later(60)
-  left.abort()
-  assert.equal(await other, null)
-  assert.deepEqual([asked, mangawords.progress(6, 2)], [[], null])
-})
-
-test("a miner without the request, closed, or failing, pages that won't open, or a screen that can't be read: said once, not tried again", async () => {
+test("a miner without the request, closed, or failing, or pages that won't open: said once, not tried again", async () => {
   const why = async (chapter, more) => { const r = await mangawords.count(7, chapter, made(more)); return [r.unavailable, r.count, r.add, r.mark] }
   const is = (w) => [w, null, false, false]
   delete answers['/manga-read']
@@ -221,7 +184,6 @@ test("a miner without the request, closed, or failing, pages that won't open, or
   assert.deepEqual(await why(2, { findPages: async () => null }), is('pages'))
   assert.deepEqual(await why(2, { findPages: async () => { throw new Error('gone') } }), is('pages'))
   assert.deepEqual(await why(2, { picture: async () => { throw new Error('gone') } }), is('pages'))
-  assert.deepEqual(await why(2, { screen: () => ({ full: async () => { throw new Error('?') }, stop() {} }) }), is('screen'))
   assert.equal(asked.length, 0)
   await shut()
   looked = []

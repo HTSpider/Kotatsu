@@ -61,7 +61,6 @@
       "renderer/**/*",
       "tools/ocr.ps1",
       "tools/primary-display.ps1",
-      "tools/fullscreen.ps1",
       "!server/private*.js",
       "!renderer/private*.js",
       "!renderer/_t/**",

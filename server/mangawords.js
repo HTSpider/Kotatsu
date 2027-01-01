@@ -6,20 +6,19 @@ import * as miner from './miner.js'
 import * as player from './player.js'
 import { chapterPages, howMany, pagePicture, volumeChapters, volumeOf } from './chapterpages.js'
 import * as wordlists from './wordlists.js'
-import { watchScreen } from './fullscreen.js'
 import { textOf, keepText, bubblesOf, forCard, missedIn, isVolume, partOf } from './mangatext.js'
 import { note } from './log.js'
 
 const { on } = words // Settings › Japanese words, the same check as an episode's
 const NOTHING = { count: null, add: false, mark: false }
 
-const reading = new Map() // chapter -> { page, of, waiting } while it's being read
+const reading = new Map() // chapter -> { page, of, loading } while it's being read
 const nameOf = (id, chapter) => `${Number(id)}-${partOf(chapter)}`
-// How far reading a chapter has got: { page, of, waiting }, or null when it isn't being read. waiting: something is full screen.
+// How far reading a chapter has got: { page, of, loading }, or null when it isn't being read.
 export const progress = (id, chapter) => reading.get(nameOf(id, chapter)) || null
 
 // Why reading stopped: 'left', 'off', or why it can't be done now: 'closed', 'old', 'loading' (still getting
-// ready), 'reader' and 'windows' (what it reads with isn't on this PC), 'missed' (too many pages), 'pages', 'screen' or 'error'.
+// ready), 'reader' and 'windows' (what it reads with isn't on this PC), 'missed' (too many pages), 'pages' or 'error'.
 const stop = (why) => Object.assign(new Error(why), { why })
 const orStop = (why) => () => { throw stop(why) }
 
@@ -85,7 +84,7 @@ export async function sortKept(id, part) {
 
 // Reads the pages that haven't been read yet, and tries ones left out before again. Each one is kept as it's done, so coming
 // back carries on from there. change(state) is told how far it has got.
-async function read(id, chapter, wanted, { findPages, picture, screen, pause, limit, getReady, change }) {
+async function read(id, chapter, wanted, { findPages, picture, pause, limit, getReady, change }) {
   const go = () => { if (!on()) throw stop('off'); if (!wanted()) throw stop('left') }
   go()
   if (!await miner.isOpen()) throw stop('closed')
@@ -95,38 +94,24 @@ async function read(id, chapter, wanted, { findPages, picture, screen, pause, li
   const before = textOf(id, chapter)
   const text = before?.of === of ? before : { of, pages: [] }
   const todo = Array.from({ length: of }, (_, n) => n).filter((n) => !text.pages[n])
-  const state = { page: of - todo.length, of, waiting: false, loading: false }
+  const state = { page: of - todo.length, of, loading: false }
   const began = Date.now()
   const from = todo.length
   let loading = 0 // when it first said it's still getting ready
   go()
-  const watching = screen()
   reading.set(nameOf(id, chapter), state)
   change(state)
   const set = (what) => { if (Object.entries(what).some(([k, v]) => state[k] !== v)) change(Object.assign(state, what)) }
   try {
     while (todo.length) {
       await inTurn(async () => {
-        const clear = async () => {
-          go()
-          while (await watching.full().catch(orStop('screen'))) {
-            set({ waiting: true })
-            loading = 0 // time behind a game isn't time getting ready
-            await new Promise((resolve) => setTimeout(resolve, pause))
-            go()
-          }
-          set({ waiting: false })
-          go()
-        }
-        await clear()
+        go()
         const page = await picture(pages, todo[0]).catch(orStop('pages'))
-        await clear() // a site can take a while
-        // Dropped straight away when something goes full screen, or nobody wants it any more: Anki Card Miner then stops at
-        // the next bubble. That page isn't kept. If the count goes on, it's read again once the screen is free.
+        go() // a site can take a while
+        // Dropped straight away when nobody wants it any more: Anki Card Miner then stops at the next bubbles, and that page
+        // isn't kept.
         const drop = new AbortController()
-        const look = setInterval(async () => {
-          if (!on() || !wanted() || await watching.full().catch(() => true)) drop.abort()
-        }, Math.min(pause, 250))
+        const look = setInterval(() => { if (!on() || !wanted()) drop.abort() }, Math.min(pause, 250))
         const reply = await miner.words('/manga-read', { picture: page.toString('base64') }, limit, drop.signal).finally(() => clearInterval(look))
         if (reply?.dropped) return
         if (reply?.old) throw stop('old')
@@ -151,7 +136,6 @@ async function read(id, chapter, wanted, { findPages, picture, screen, pause, li
     }
     note(`words: ${from} manga pages read in ${((Date.now() - began) / 1000).toFixed(1)}s`)
   } finally {
-    watching.stop()
     reading.delete(nameOf(id, chapter))
   }
 }
@@ -172,11 +156,11 @@ async function readVolume(id, volume, wanted, { chaptersIn, change, ...options }
 // A chapter's (or a volume's) words, reading its pages first if need be: { count, add, mark }, as for an episode. `unavailable` says why
 // it couldn't be read or counted just now, beside the last count if there is one. Nothing is tried again by itself.
 // signal: aborted once whoever asked has left; the page being read is dropped, and the ones before it are kept.
-export async function count(id, chapter, { signal = null, findPages = chapterPages, picture = pagePicture, screen = watchScreen, pause = 2000, limit = 120000, getReady = 240000, chaptersIn = volumeChapters, listOf = wordlists.wordsOf, change = () => {} } = {}) {
+export async function count(id, chapter, { signal = null, findPages = chapterPages, picture = pagePicture, pause = 2000, limit = 120000, getReady = 240000, chaptersIn = volumeChapters, listOf = wordlists.wordsOf, change = () => {} } = {}) {
   if (!on()) return NOTHING
   const linesFor = async (wanted) => {
     await null // words.js notes who is asking just after it calls this; before that, everyone seems to have left
-    const options = { findPages, picture, screen, pause, limit, getReady, change }
+    const options = { findPages, picture, pause, limit, getReady, change }
     // A checked word list first, if there is one. Its pages are only read when there isn't.
     // One kept from before its words had their dictionary numbers and ranks is asked for again.
     const before = textOf(id, chapter)?.list
@@ -246,20 +230,20 @@ export function readAhead(id, part, wanted, options = {}) {
 
 // ----- Asked for by the page -----
 
-// A count can take minutes, or hours behind a game, and the window gives up on a request long before that. So each of the
+// A count can take minutes, and the window gives up on a request long before that. So each of the
 // page's asks starts the count or joins it, and is answered as soon as something changes, or after 20 seconds with nothing
 // new. Once no ask has come for 5 seconds the page has gone, and the count stops.
 const runs = new Map() // chapter -> { left, now, reply, asks, waiting, timer }
-const placeOf = (now) => `${now.part || ''}:${now.page}/${now.of}/${now.waiting}/${now.loading}`
+const placeOf = (now) => `${now.part || ''}:${now.page}/${now.of}/${now.loading}`
 const wake = (run) => { for (const go of run.waiting) go(); run.waiting.clear() }
 
-// { reply } once it's counted, or how far it has got: { page, of, waiting, loading, seen }. seen: the `seen` of the last
+// { reply } once it's counted, or how far it has got: { page, of, loading, seen }. seen: the `seen` of the last
 // answer, so only something new is answered at once. gone: aborted when the page has let go of this ask.
 export async function ask(id, chapter, { seen = '', gone = null, hold = 20000, silence = 5000, ...options } = {}) {
   if (!on()) return { reply: { ...NOTHING, off: true } }
   const key = nameOf(id, chapter)
   if (!runs.has(key)) {
-    const run = { left: new AbortController(), now: { page: 0, of: 0, waiting: false, loading: false, ...progress(id, chapter) }, reply: null, asks: 0, waiting: new Set(), timer: null }
+    const run = { left: new AbortController(), now: { page: 0, of: 0, loading: false, ...progress(id, chapter) }, reply: null, asks: 0, waiting: new Set(), timer: null }
     runs.set(key, run)
     // Stopped and pressed again at once, the reading under way carries on for the new run: so whichever is there now is told.
     const change = (state) => { const now = runs.get(key) || run; now.now = { ...state }; wake(now) }
