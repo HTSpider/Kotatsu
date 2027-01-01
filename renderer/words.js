@@ -191,7 +191,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
   const split = () => list.some((w) => w.own)
   function tabs() {
     const today = goal && goals.isGoal(id, episode)
-    return [...(today ? [['today', 'Today', goals.todays()]] : []),
+    return [...(today ? [['today', 'Goal', goals.todays()]] : []),
       ...(today || split() ? [['every', split() ? 'Everyday' : 'All', list.filter((w) => !w.own && open(w)).length]] : []),
       ...(split() ? [['own', 'Only here', owns()]] : [])]
   }

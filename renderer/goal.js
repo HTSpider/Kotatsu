@@ -1,4 +1,4 @@
-// The goal: the manga chapter or volume whose words you're learning, a few a day (server/goal.js). It's set in an opened
+// The goal: the manga chapter or volume whose words you're learning, a few at a time (server/goal.js). It's set in an opened
 // words list (words.js), and is on Home with today's words. Everywhere it shows is drawn again from the one answer.
 import { api, esc, toast } from './app.js'
 import { icons } from './icons.js'
@@ -38,6 +38,7 @@ function use(reply) {
   spare = [...all.values()].filter((w) => !today.includes(w))
   clearTimeout(soon)
   if (now?.checking) soon = setTimeout(() => { if (!busy) load() }, 1500)
+  else if (now?.again) soon = setTimeout(() => { if (!busy) load() }, Math.max(now.again - Date.now(), 0) + 1000)
   paint()
 }
 export function load() {
@@ -52,15 +53,16 @@ setInterval(async () => {
   if (!reply) return
   if (changed !== null && reply.changed !== changed && !busy) load()
   changed = reply.changed
-}, 3000)
+}, 3000).unref?.() // in tests it doesn't hold Node open
 // The part of this manga that's the goal, if it is.
 export async function partFor(id) {
   await (asked || load())
   return [now, now?.then].find((goal) => goal?.id === Number(id))?.part ?? null
 }
 
-// How many words there still are to learn, and for the goal how long that takes.
-const leftText = (left, isIt) => (!left ? 'Ready to read' : `${left} to learn${isIt ? `, ${Math.ceil(left / now.perDay)} day${left > now.perDay ? 's' : ''}` : ''}`)
+// How many words there still are to learn, and for the goal when the next ones can be added.
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const leftText = (left, isIt) => (!left ? 'Ready to read' : `${left} to learn${isIt && now.again ? `, next ${Math.min(left, now.perDay)} at ${clock(now.again)}` : ''}`)
 export const leftHtml = (id, part) => `<span data-goal-left data-id="${id}" data-part="${part}"></span>`
 export function paintLeft(box, left) {
   const el = box.querySelector('[data-goal-left]')
@@ -85,7 +87,7 @@ export const rowHtml = (id, part, title) => `<div class="goal-row" data-goal-row
 function row({ id, part }) {
   if (at(now?.then, id, part)) return `<b>Goal</b><span class="goal-after">${now.then.inside ? 'on' : 'after'} ${now.id === now.then.id ? '' : `${esc(now.title)} `}${partName(now.part)}</span>${button('stop', 'Stop goal')}`
   if (!isGoal(id, part)) return button('set', 'Set as goal')
-  return `<span class="goal-do">${addButton()}</span><span class="goal-step">${step(-1, icons.minus, 'Fewer a day')}<span>${now.perDay} a day</span>${step(1, icons.plus, 'More a day')}</span>${button('stop', 'Stop goal')}`
+  return `<span class="goal-do">${addButton()}</span><span class="goal-step">${step(-1, icons.minus, 'Fewer at a time')}<span>${now.perDay} at a time</span>${step(1, icons.plus, 'More at a time')}</span>${button('stop', 'Stop goal')}`
 }
 
 // One of today's words. ruby: its reading is on top, as in the list.
