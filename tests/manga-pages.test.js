@@ -120,7 +120,7 @@ test('switched on: a count started through the web request, dropped at once by l
   globalThis.location = { hash: '#/home' }
   globalThis.getComputedStyle = () => ({ gridTemplateColumns: '302px' })
   const { chapterWords } = await import(pathToFileURL(path.join(process.cwd(), 'renderer', 'mangawords.js')).href)
-  const line = { textContent: '', style: {} }
+  const line = { dataset: {}, contains: () => false, querySelectorAll: () => [], textContent: '', style: {} }
   const rows = { children: Array.from({ length: 60 }, () => ({ contains: () => false, remove() {} })), addEventListener() {}, insertAdjacentHTML() {} }
   const element = () => ({ hidden: false, innerHTML: '', dataset: {}, classList: { toggle() {}, remove() {} }, querySelector(s) { return s !== '.words-list' ? line : this.innerHTML.includes('words-list') ? rows : null } })
   const [box, button] = [element(), element()]
