@@ -10,6 +10,8 @@ export const usesVolumes = (id) => manga.savedMatch(manga.keyFor(id, true))?.sou
 // The chapters of a volume on this PC, in order.
 export const volumeChapters = (id, volume) => Object.entries(rawsplit.chaptersOf(id)).filter(([, c]) => c.volume === Number(volume)).map(([n]) => Number(n)).sort((a, b) => a - b)
 
+// Where in its volume a chapter starts.
+export const firstPage = (id, chapter) => rawsplit.chaptersOf(id)[chapter]?.from || 1
 export const volumeOf = (id, chapter) => rawsplit.chaptersOf(id)[chapter]?.volume
 // The Japanese chapters that can be read without looking any up: the ones cut from volumes on this PC, or its site's.
 export async function readableChapters(id) {

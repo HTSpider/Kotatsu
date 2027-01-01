@@ -8,6 +8,7 @@ import { showTrailer, togglePop, toggleSide } from './titlepage.js'
 import { icons } from './icons.js'
 import * as library from './library.js'
 import * as goal from './goal.js'
+import * as grammar from './grammar.js'
 import { isPhone } from './phone.js'
 import { closeDrawer, watchBanner } from './motion.js'
 
@@ -1624,6 +1625,7 @@ document.addEventListener('click', async (event) => {
     else if (a.action === 'words-step') anime.stepWords(a.by)
     else if (a.action === 'words-pick') anime.pickWords(a.episode)
     else if (a.action === 'words-side') toggleSide()
+    else if (a.action === 'words-tab') grammar.pickSide(a.sideTab)
     else if (a.action === 'pop') togglePop(el)
     else if (a.action === 'trailer') showTrailer(a.id)
     else if (a.action === 'chapter-range') manga.showRange(a.range)
