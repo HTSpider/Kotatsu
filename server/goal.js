@@ -1,5 +1,6 @@
 // The one thing whose words you're learning, a few a day: a manga chapter or volume. A chapter is the short-term goal: the
-// volume you had waits behind it (`then`) and carries on once the chapter's words are done. Which one, how many a day and what was
+// volume you had stays behind it (`then`). Once the chapter's words are done the volume's next chapter is the goal, and after
+// the last one the volume itself. Which one, how many a day and what was
 // added today are kept in goal.json; its words are the count's (words.js), and each card is made the same way as with +.
 import { loadFile, saveFile } from './store.js'
 import * as words from './words.js'
@@ -7,6 +8,7 @@ import * as mangawords from './mangawords.js'
 import * as wordcheck from './wordcheck.js'
 import * as miner from './miner.js'
 import { isVolume, partOf } from './mangatext.js'
+import { volumeChapters, volumeOf } from './chapterpages.js'
 
 const MOST = 20 // a day
 let kept = { goal: null, perDay: 5, ...loadFile('goal.json', {}) }
@@ -40,18 +42,27 @@ export async function status() {
   const waits = next.some((w) => !wordcheck.checked(goal.id, w.word))
   return {
     id: goal.id, part: goal.part, title: goal.title, perDay, most: MOST, total: count.total, known: count.known, own: wordcheck.ownOf(goal.id, count.words), about: count.about,
-    left: learn.length, then: goal.then ? { id: goal.then.id, part: goal.then.part, title: goal.then.title } : null,
+    left: learn.length, then: goal.then ? { id: goal.then.id, part: goal.then.part, title: goal.then.title, inside: inside(goal) } : null,
     added: added.map(brief), next: next.map(brief),
     checking: waits && wordcheck.isRunning(), unchecked: waits && !wordcheck.isRunning() && !wordcheck.isOff(),
     undo: added.some((w) => words.canUndo(goal.id, goal.part, w.word)),
   }
 }
-// The day after a chapter's last words, the goal behind it is the goal again.
+// Whether a chapter is in the volume behind it.
+const inside = (goal) => Boolean(goal.then) && goal.then.id === goal.id && goal.then.part === `v${volumeOf(goal.id, goal.part)}`
+// The day after a chapter's last words: on to the next one that has some, or the goal behind it.
 function forward() {
   const { goal } = kept
   if (!goal?.then || [goal.day, goal.since].includes(today())) return
   const count = words.last(goal.id, goal.part)
-  if (count && !wordcheck.daily(goal.id, count.words).length) save({ goal: goal.then })
+  if (!count || wordcheck.daily(goal.id, count.words).length) return
+  for (const part of inside(goal) ? volumeChapters(goal.id, goal.then.part.slice(1)) : []) {
+    if (part <= goal.part) continue
+    const next = words.last(goal.id, part)
+    if (!next) { if (mangawords.canRead(goal.id, part)) return; continue } // not read yet: it's being read behind this
+    if (wordcheck.daily(goal.id, next.words).length) return save({ goal: { ...goal, part, since: today(), day: '', added: [] } })
+  }
+  save({ goal: goal.then })
 }
 // Claude looks at three days' words at once, before they're needed, and again when tomorrow's aren't all looked at.
 function ahead({ id, title }, list) {
