@@ -84,7 +84,7 @@ function home() {
   const all = [...now.added.map((w) => word(w, true)), ...today.map((w) => word(w, false))]
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
     <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}</span></a>
-    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total} words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total, 1)) * 100}%"></i></div>
+    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div>${now.own ? `<span>${now.own} only in this manga</span>` : ''}
     <span class="goal-do">${addButton(true)}</span></div>${all.length ? `<div class="goal-words">${all.join('')}</div>` : ''}</div>`
 }
 

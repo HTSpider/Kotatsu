@@ -10,6 +10,7 @@ import { scratch } from './helpers.js'
 const cards = []
 let refuse = null
 const looks = []
+let marks = null
 const knows = new Set()
 const NEW = ['傘', '海', '鍵', '靴', '屋根', '荷物', '宿題']
 const server = http.createServer(async (req, res) => {
@@ -20,7 +21,7 @@ const server = http.createServer(async (req, res) => {
   const reply = {
     '/manga-read': () => ({ bubbles: [{ box: [0.1, 0.1, 0.2, 0.2], text: Buffer.from(b.picture, 'base64').toString() }] }),
     '/words': () => ({ total: 10, known: 10 - NEW.filter((w) => !known.has(w)).length, words: NEW.filter((w) => !known.has(w)).flatMap((w) => { const l = b.lines.find((x) => x.text.includes(w)); return l ? [{ word: w, reading: w, meaning: 'm', count: 1, surface: w, ...l }] : [] }) }),
-    '/words-check': () => { looks.push(b); return { words: Object.fromEntries(b.words.map((w) => [w.word, w.word === '荷物' ? { skip: 'name' } : { reading: 'よみ', meaning: `its own ${w.word}` }])) } },
+    '/words-check': () => { looks.push(b); return marks ? { words: marks } : { words: Object.fromEntries(b.words.map((w) => [w.word, w.word === '荷物' ? { skip: 'name' } : { reading: 'よみ', meaning: `its own ${w.word}` }])) } },
     '/word-known': () => { knows[b.known ? 'add' : 'delete'](b.word); return { word: b.word, known: b.known, changed: true } },
     '/word-card': () => (b.word === refuse ? { error: 'Already in Anki.' } : { note: cards.push(b), word: b.word }),
     '/word-card-undo': () => { cards[b.note - 1].gone = true; return { removed: true } },
@@ -98,4 +99,18 @@ test("Claude's look at the words: names left out of the day but not the list, a 
   await goal.add()
   assert.deepEqual(cards.slice(before).map((c) => [c.word, c.reading, c.meaning]), NEW.slice(0, 5).map((w) => [w, 'よみ', `its own ${w}`]))
   assert.equal(looks.length, 1) // never asked twice
+})
+
+test("today's words are the common ones first, and the manga's own come last and are counted apart", async () => {
+  const wordcheck = await import('../server/wordcheck.js')
+  const look = (w, more) => [{ word: w, ...more }]
+  const list = [...look('海', { rank: 300 }), ...look('毛嫌い', { rank: 20000 }), ...look('火影', { rank: 40000 }), ...look('イルカ', { rank: 50000 })]
+  assert.deepEqual(names(wordcheck.unsorted(8, list)), ['毛嫌い', '火影', 'イルカ']) // only the rare ones need a look
+  marks = { 火影: { special: true }, イルカ: { skip: 'name', special: false }, 毛嫌い: { special: false } }
+  await wordcheck.look(8, 'Made up', list.slice(1))
+  marks = null
+  assert.deepEqual(wordcheck.unsorted(8, list), [])
+  assert.deepEqual(names(wordcheck.daily(8, [list[2], list[1], list[0], list[3]])), ['毛嫌い', '海', '火影'])
+  assert.deepEqual(names(wordcheck.grouped(8, list).filter((w) => w.own)), ['火影', 'イルカ'])
+  assert.equal(wordcheck.ownOf(8, list), 2)
 })

@@ -49,8 +49,8 @@ function keep(key, count) {
 // The last count: { total, known, words } or null.
 export const last = (id, episode) => (on() ? read(keyOf(id, episode)) : null)
 
-// A count as it's shown: with each word's own reading and meaning in this manga.
-export const shown = (id, count) => count && { ...count, words: wordcheck.right(id, count.words) }
+// A count as it's shown: with each word's own reading and meaning in this manga, and `own` on the ones only it has.
+export const shown = (id, count) => count && { ...count, words: wordcheck.grouped(id, count.words) }
 
 // Every count kept for a show or manga: { 3: { total, known }, v1: ... }, for the picker beside the line.
 export function counts(id) {
@@ -171,6 +171,8 @@ async function countNow(id, episode, linesFor, laterTexts, wanted) {
   // Most used first, as Anki Card Miner sends them, with the ones that come back in later episodes in front.
   // From a word list each word is there once, with how many times it's said.
   if (lines[0]?.times) reply.words.sort((a, b) => (lines[b.start]?.times || 0) - (lines[a.start]?.times || 0))
+  // And with how common it is in Japanese, which then goes first: those are worth the most outside this manga.
+  if (lines[0]?.rank !== undefined) reply.words = reply.words.map((w) => ({ ...w, rank: lines[w.start]?.rank || null })).sort((a, b) => (a.rank || Infinity) - (b.rank || Infinity) || 0)
   const inOrder = (list) => { const again = comingBack(id, episode, later.texts || []); return [...list.filter(again), ...list.filter((w) => !again(w))] }
   const count = { total: reply.total, known: reply.known, words: inOrder(reply.words), ...about(id, episode) }
   for (const change of changes.slice(from)) {

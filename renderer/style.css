@@ -1189,7 +1189,8 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 /* Today's words, before they're added, in place of the list. */
 .goal-check { max-height: 364px; margin-right: -14px; padding-right: 4px; overflow-y: auto; scrollbar-gutter: stable; display: grid; align-content: start; grid-template-columns: repeat(auto-fill, minmax(max(min(302px, 100%), (100% - 108px) / 3), 1fr)); column-gap: 54px; }
 .goal-note { grid-column: 1 / -1; margin: 18px 0; font-size: 15px; color: var(--muted); }
-.goal-check:empty, .goal-check:not(:empty) ~ .words-list { display: none; }
+.goal-check:empty, .goal-check:not(:empty) ~ :is(.words-list, .word-groups) { display: none; }
+.word-groups { flex: none; align-self: start; }
 .words-panel .goal-check { flex: 1; min-height: 0; max-height: none; margin-right: -18px; padding: 0 8px 16px 0; }
 /* A manga chapter's words (renderer/mangawords.js): on the manga's page, and beside the pages in the reader. */
 .words-count { align-items: center; }

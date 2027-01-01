@@ -32,14 +32,16 @@ function madeUpBox() {
     addEventListener: (type, fn) => { list[`on${type}`] = fn },
     insertAdjacentHTML: (_, more) => rows.push(...more.split(/(?=<div class="word-row)/)),
   }
+  const groups = { contains: () => false }
   const inside = {
+    '.word-groups': () => (html.includes('word-groups') ? groups : null),
     '.words-list': () => (html.includes('words-list') ? list : null),
     '.words-bar': () => (html.includes('words-bar') ? {} : null),
     '.words-bar i': () => ({ style: { set width(v) { html = html.replace(/width:[^"]*/, `width:${v}`) } } }),
     '.words-head b': () => ({ set textContent(v) { html = html.replace(/<b>.*?<\/b>/, `<b>${v}</b>`) } }),
   }
   return {
-    hidden: true, classes, drawn, list, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+    hidden: true, classes, drawn, list, groups, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
     get innerHTML() { return html.replace('<div class="words-list"></div>', `<div class="words-list">${rows.join('')}</div>`) },
     set innerHTML(v) { html = v; rows = [] },
     querySelector: (what) => inside[what](),
@@ -404,4 +406,17 @@ test('after the page or video is closed nothing is drawn', async () => {
   finish(reply(3))
   await settle()
   assert.equal(box.hidden, true)
+})
+
+test("a manga's own words are listed apart, and the count is of everyday words", async () => {
+  const mixed = reply(4)
+  mixed.count.words[1].own = true
+  const { box } = await open(NOTHING, mixed)
+  assert.match(box.innerHTML, /You know 96 of 99 everyday words/)
+  assert.deepEqual(order(box), ['語1', '語3', '語4'])
+  assert.match(box.groups.innerHTML, /Everyday <small>3<.*Only in this manga <small>1</)
+  box.onclick({ target: { closest: () => ({ dataset: { w: 'group', own: '1' } }) } })
+  assert.deepEqual(order(box), ['語2'])
+  box.onclick({ target: { closest: () => ({ dataset: { w: 'group', own: '' } }) } })
+  assert.deepEqual(order(box), ['語1', '語3', '語4'])
 })

@@ -51,14 +51,15 @@ const ANY_PAGE = new Set(['reader', 'windows'])
 // back with each word.
 export function lines(id, chapter) {
   const text = textOf(id, chapter)
-  if (text?.list) return text.list.map((w, n) => ({ text: w.text, entry: w.entry, start: n, end: n, times: w.times }))
+  if (text?.list) return text.list.map((w, n) => ({ text: w.text, entry: w.entry, start: n, end: n, times: w.times, rank: w.rank }))
   if (!text || text.pages.length < text.of || tooMany(text)) return null
   return bubblesOf(text).map((b, n) => ({ text: plain(b.text), start: n, end: n })).filter((l) => l.text)
 }
 
-// The same, for a count nobody pressed: a kept list without dictionary numbers is asked for again first.
+const ranked = (list) => Boolean(list?.[0]?.entry) && 'rank' in list[0]
+// The same, for a count nobody pressed: a kept list without dictionary numbers and ranks is asked for again first.
 export async function newest(id, part) {
-  if (textOf(id, part)?.list && !textOf(id, part).list[0]?.entry) {
+  if (textOf(id, part)?.list && !ranked(textOf(id, part).list)) {
     const list = await wordlists.wordsOf(id, partOf(part)).catch(() => null)
     if (list) keepText(id, part, { list })
   }
@@ -160,9 +161,9 @@ export async function count(id, chapter, { signal = null, findPages = chapterPag
     await null // words.js notes who is asking just after it calls this; before that, everyone seems to have left
     const options = { findPages, picture, screen, pause, limit, getReady, change }
     // A checked word list first, if there is one. Its pages are only read when there isn't.
-    // One kept from before its words had their dictionary numbers is asked for again.
+    // One kept from before its words had their dictionary numbers and ranks is asked for again.
     const before = textOf(id, chapter)?.list
-    if (!before?.[0]?.entry) {
+    if (!ranked(before)) {
       const list = await listOf(id, partOf(chapter)).catch(() => {
         if (before) return null
         if (isVolume(chapter) && !chaptersIn(id, chapter.slice(1)).length) throw stop('lists') // no pages to read instead

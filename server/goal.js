@@ -21,8 +21,9 @@ const addedToday = () => {
 }
 const brief = ({ word, reading, meaning }) => ({ word, reading, meaning })
 
-// The goal and today's words, or null: { id, part, title, perDay, most, total, known, about, added, next, undo }.
-// added: the ones added today; next: the ones Add would add now, most used first, without names and plain English. checking: Claude is looking
+// The goal and today's words, or null: { id, part, title, perDay, most, total, known, own, about, added, next, undo }.
+// added: the ones added today; next: the ones Add would add now, most common first, without names and plain English. own: how many of the new
+// words are only in this manga. checking: Claude is looking
 // at some of them; unchecked: it should have and couldn't.
 export async function status() {
   const { goal, perDay } = kept
@@ -33,7 +34,7 @@ export async function status() {
   const next = wordcheck.daily(goal.id, count.words).slice(0, Math.max(perDay - added.length, 0))
   const waits = next.some((w) => !wordcheck.checked(goal.id, w.word))
   return {
-    id: goal.id, part: goal.part, title: goal.title, perDay, most: MOST, total: count.total, known: count.known, about: count.about,
+    id: goal.id, part: goal.part, title: goal.title, perDay, most: MOST, total: count.total, known: count.known, own: wordcheck.ownOf(goal.id, count.words), about: count.about,
     added: added.map(brief), next: next.map(brief),
     checking: waits && wordcheck.isRunning(), unchecked: waits && !wordcheck.isRunning() && !wordcheck.isOff(),
     undo: added.some((w) => words.canUndo(goal.id, goal.part, w.word)),
@@ -44,6 +45,8 @@ function ahead({ id, title }, list) {
   const coming = wordcheck.daily(id, list).slice(0, kept.perDay * 3)
   const todo = coming.filter((w) => !wordcheck.checked(id, w.word))
   if (coming.slice(0, kept.perDay * 2).some((w) => !wordcheck.checked(id, w.word))) return wordcheck.look(id, title, todo)
+  // Then the rare ones, some at a time, to tell the manga's own words from everyday ones.
+  wordcheck.look(id, title, wordcheck.unsorted(id, list).slice(0, 60))
   return Promise.resolve()
 }
 // Once a day behind what's shown, so words learned elsewhere leave it. From what's been read: no page is read again.
