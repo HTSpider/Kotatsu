@@ -69,7 +69,7 @@ export function look(id, title, words, bubbleOf = null) {
       sent.push({ w, bubble, word: { word: w.word, reading: w.reading, meaning: w.meaning, ...bubble } })
     }
     if (!sent.length) return
-    const reply = await miner.words('/words-check', { title, words: sent.map(({ word }) => word) }, 180000)
+    const reply = await miner.words('/words-check', { title, words: sent.map(({ word }) => word) }, 290000)
     const old = reply.words && sent.some(({ bubble, word }) => bubble && reply.words[word.word] && reply.words[word.word].there === undefined)
     off = Boolean(reply.off || reply.old || old)
     if (reply.words) for (const { word } of sent) askedFor.add(`${id} ${word.word}`)
