@@ -290,6 +290,7 @@ async function addNow(id, episode, word, title, video) {
     ...forCard(id, episode, found),
     ...wordcheck.own(id, word), // its reading and meaning in this manga, when the dictionary's are wrong
     ...video?.said, // from a word list, but said in a chapter that's been read
+    ...wordcheck.printed(id, found), // as Claude read it from the page
   }, 60000)
   if (reply.error) return reply
   const count = read(key)

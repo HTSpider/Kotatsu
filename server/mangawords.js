@@ -5,6 +5,7 @@ import * as words from './words.js'
 import * as miner from './miner.js'
 import * as player from './player.js'
 import { chapterPages, howMany, pagePicture, volumeChapters, volumeOf } from './chapterpages.js'
+import * as wordcheck from './wordcheck.js'
 import * as wordlists from './wordlists.js'
 import { textOf, keepText, bubblesOf, forCard, missedIn, isVolume, partOf } from './mangatext.js'
 import { note } from './log.js'
@@ -321,6 +322,23 @@ export function fillPictures(id, chapters, { findPages = chapterPages, picture =
     if (done) note(`words: ${done} cards got their panel`)
   })().catch((error) => note(`words: cards' pictures stopped: ${error.message}`)).finally(() => { filling = null })
   return filling
+}
+
+// Where a word was found, for Claude to look at (wordcheck.js): { text, surface, picture }, or null for one that's only in a word
+// list, which people typed from the page.
+export async function bubble(id, chapter, found, options) {
+  const cut = still(id, chapter, found.word, options)
+  if (!cut && textOf(id, chapter)?.list) return null
+  const { text, surface } = { ...found, ...cut?.said }
+  return { text, surface, picture: (await cut?.still())?.picture }
+}
+
+// + on one word of a list. Claude sees its bubble first, if it hasn't: about ten seconds, and never for the goal's chapter.
+export async function add(id, chapter, word, title) {
+  const found = words.last(id, chapter)?.words.find((w) => w.word === word)
+  for (let tries = 0; found && tries < 2 && !wordcheck.isOff() && !wordcheck.checked(id, found); tries++) await wordcheck.look(id, title, [found], (w) => bubble(id, chapter, w))
+  if (found && !wordcheck.isOff() && !wordcheck.sure(id, found)) return { error: wordcheck.checked(id, found) ? `${word} was misread: it isn't on that page, so it wasn't added.` : `Claude couldn't check ${word} on its page just now.` }
+  return words.add(id, chapter, word, title, still(id, chapter, word))
 }
 
 // For words.add: something that cuts the bubble a word was said in, or null when this isn't a chapter that was read.

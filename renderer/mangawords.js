@@ -135,7 +135,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     reason.stop() // the list looks by itself
     if (button) button.hidden = true
     // Pages it had to leave out: beside the chapter on the page's line, and under the count in the panel (style.css).
-    const source = folds || big ? (from ? `Words from ${from}` : 'Read from its pages') : ''
+    const source = (folds || big) && from ? `Words from ${from}` : ''
     const less = missed ? `${missed} page${missed === 1 ? '' : 's'} couldn't be read` : ''
     if (less && !folds && !big) box.dataset.missed = less
     // Counted just now: its line stays until the count takes its place, so nothing under it jumps.
