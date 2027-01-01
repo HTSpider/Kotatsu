@@ -8,7 +8,7 @@ import { episodeWords, reasons, recall, steady } from './words.js'
 
 // Counts under way. The page and the reader share one for the same chapter, so it holds one of the window's six connections,
 // however many places show it. It ends when Stop is pressed, or once the chapter's pages have been left.
-const jobs = new Map() // chapter -> { id, chapter, quiet, page, of, waiting, loading, part, parts, seen, title, left }
+const jobs = new Map() // chapter -> { id, chapter, quiet, page, of, loading, part, parts, seen, title, left }
 const wanted = new Set() // chapters to make the goal once they're counted, pressed before that
 const views = new Set()
 const isVolume = (part) => String(part).startsWith('v')
@@ -21,7 +21,7 @@ function start(key, id, chapter, title, quiet = false) {
     for (const v of showing(key)) v.draw()
     return
   }
-  const job = { id, chapter, title, quiet, page: 0, of: 0, waiting: false, loading: false, seen: '', left: new AbortController() }
+  const job = { id, chapter, title, quiet, page: 0, of: 0, loading: false, seen: '', left: new AbortController() }
   jobs.set(key, job)
   follow(key, job)
   for (const v of showing(key)) v.draw()
@@ -102,7 +102,7 @@ export function chapterWords(box, { id, chapter, title, label = '', folds = fals
     if (job) {
       why = null
       const page = Math.min(job.page + 1, job.of)
-      const text = `${job.waiting ? 'Waiting, something is full screen' : job.loading ? 'Anki Card Miner is getting ready' : 'Counting words'}${job.parts > 1 ? `, chapter ${job.part} of ${job.parts}` : ''}${job.of ? `, page ${page} of ${job.of}` : ''}`
+      const text = `${job.loading ? 'Anki Card Miner is getting ready' : 'Counting words'}${job.parts > 1 ? `, chapter ${job.part} of ${job.parts}` : ''}${job.of ? `, page ${page} of ${job.of}` : ''}`
       const bar = '<div class="words-bar"><i style="width:0"></i></div>'
       const end = '<button class="btn small" data-w="stop">Stop</button>'
       put(folds ? `<div class="words-head words-count"><b></b>${bar}${said}${end}</div>` : `<div class="words-head words-count"><b></b>${end}</div>${bar}`)

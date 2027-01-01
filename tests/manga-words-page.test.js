@@ -62,7 +62,7 @@ beforeEach(() => {
     [`/api/manga/${id}/words`]: () => new Promise((resolve) => { answer = resolve }), [`/api/manga/${id}/words/stop`]: () => ({ ok: true }),
   }
 })
-const at = (more = {}) => ({ page: 6, of: 18, waiting: false, loading: false, seen: 'x', ...more })
+const at = (more = {}) => ({ page: 6, of: 18, loading: false, seen: 'x', ...more })
 const page = () => { const box = element(); const button = element(); return { box, button, view: chapterWords(box, { id, chapter: 83.5, title: 'Made up', label: 'Chapter 83.5', folds: true, button }) } }
 const times = (what) => asked.filter((p) => p === `/api/manga/${id}/words${what}`).length
 
@@ -76,9 +76,6 @@ test('the page: a button, then how far it has got, then the count; nothing is re
   await later()
   assert.deepEqual([box.said('b'), Math.round(parseFloat(box.wide())), times(''), held], ['Counting words, page 7 of 18', 39, 2, 1])
   assert.match(box.innerHTML, /Chapter 83\.5/)
-  answer(at({ waiting: true }))
-  await later()
-  assert.equal(box.said('b'), 'Waiting, something is full screen, page 7 of 18')
   answer(at({ loading: true }))
   await later()
   assert.equal(box.said('b'), 'Anki Card Miner is getting ready, page 7 of 18')
@@ -123,7 +120,7 @@ test('counted before: the count at once, with no button; pages left out are said
 })
 
 test("every reason has its line, and it can be asked for again unless there's nothing to count", async () => {
-  const lines = { closed: 'Open Anki Card Miner to count', anki: 'Open Anki to count', old: 'Update Anki Card Miner', none: 'No Japanese words in chapter 83.5', pages: "Couldn't open the pages of chapter 83.5", screen: 'full screen',
+  const lines = { closed: 'Open Anki Card Miner to count', anki: 'Open Anki to count', old: 'Update Anki Card Miner', none: 'No Japanese words in chapter 83.5', pages: "Couldn't open the pages of chapter 83.5",
     loading: 'still getting ready', reader: 'Read one bubble in Anki Card Miner first', windows: "Windows' Japanese text reader", missed: 'Too many pages of chapter 83.5', error: "couldn't count" }
   const { box, button, view } = page()
   await later()

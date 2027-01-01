@@ -17,7 +17,6 @@ import * as goal from './goal.js'
 import * as wordlists from './wordlists.js'
 import { textOf, isVolume, partOf } from './mangatext.js'
 import { chapterPages, usesVolumes, readableChapters } from './chapterpages.js'
-import { videoIs } from './fullscreen.js'
 import * as anilist from './anilist.js'
 import * as anime from './anime.js'
 import * as manga from './manga.js'
@@ -1258,7 +1257,6 @@ async function lineUp(key, found, entry, name, lang) {
 
 route('POST', '/api/now', async (req, res) => {
   const body = await readBody(req)
-  if (!req.fromPhone) videoIs(Boolean(body.paused))
   const found = torrents.get(body.key)
   if (!found) return send(res, 200, { connected: false, messages: [] })
   if (body.shift !== undefined) found.subShift = Number(body.shift) || 0

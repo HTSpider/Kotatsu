@@ -52,7 +52,6 @@ const WHY = {
   missed: (name) => `Too many pages of ${name} couldn't be read`,
   lists: () => "Jiten, which has the word list, didn't answer",
   pages: (name) => `Couldn't open the pages of ${name}`,
-  screen: () => "Couldn't tell whether a game or video is full screen",
 }
 let pointer = null // where it was last seen
 window.addEventListener('mousemove', (e) => { pointer = { x: e.clientX, y: e.clientY } }, true)
