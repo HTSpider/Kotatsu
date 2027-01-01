@@ -1881,6 +1881,13 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'main-screen') {
       const s = await api('/api/settings', { switchMainScreen: el.getAttribute('aria-checked') !== 'true' })
       document.getElementById('screen-section').innerHTML = screenSection(s)
+      drawScreenToggle(s.switchMainScreen)
+    } else if (a.action === 'main-screen-rail') {
+      const s = await api('/api/settings', { switchMainScreen: el.getAttribute('aria-pressed') !== 'true' })
+      drawScreenToggle(s.switchMainScreen)
+      toast(s.switchMainScreen ? 'Main screen while watching: on' : 'Main screen while watching: off', 'good')
+      const section = document.getElementById('screen-section')
+      if (section) section.innerHTML = screenSection(s)
     } else if (a.action === 'phone-on' || a.action === 'phone-unlink') {
       const p = await api('/api/phone', a.action === 'phone-unlink' ? { unlink: true } : { on: el.getAttribute('aria-checked') !== 'true' })
       document.getElementById('phone-section').innerHTML = phoneSection(p)
@@ -2126,7 +2133,24 @@ function drawDiscordToggle(on) {
   b.setAttribute('aria-pressed', String(Boolean(on)))
   b.title = `Discord status: ${on ? 'on' : 'off'}`
 }
-api('/api/settings').then((s) => drawDiscordToggle(s.discord?.on && s.discord?.appId)).catch(() => {})
+// The screen button above it: Settings › Watching on a second screen, in one click. Only there with more than one screen.
+function drawScreenToggle(on) {
+  const b = document.getElementById('screen-toggle')
+  if (!b) return
+  b.classList.toggle('on', Boolean(on))
+  b.setAttribute('aria-pressed', String(Boolean(on)))
+  b.title = `Main screen while watching: ${on ? 'on' : 'off'}`
+}
+function showScreenToggle() {
+  const b = document.getElementById('screen-toggle')
+  if (b) b.hidden = !window.screen?.isExtended
+}
+showScreenToggle()
+window.screen?.addEventListener?.('change', showScreenToggle) // a TV plugged in or switched off
+api('/api/settings').then((s) => {
+  drawDiscordToggle(s.discord?.on && s.discord?.appId)
+  drawScreenToggle(s.switchMainScreen)
+}).catch(() => {})
 
 async function updateNews() {
   const dot = document.getElementById('anime-dot')
