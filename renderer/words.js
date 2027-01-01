@@ -167,6 +167,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
   let count = null // { total, known, about }
   let list = [] // the words in the order shown; ones you've dealt with keep their place, so nothing moves under the pointer
   let can = { add: false, mark: false }
+  let own = false // showing the words only this manga has, not the everyday ones
   let shown = CHUNK // words asked for
   let rows = [] // the ones drawn, each as its HTML
   const left = new AbortController() // stops waiting for a count: each one waiting holds one of the page's six connections
@@ -179,6 +180,20 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
   const busy = new Set()
 
   const grid = () => box.querySelector('.words-list')
+  // A manga's own words are listed apart from the everyday ones, once there are any.
+  const owns = () => list.filter((w) => w.own && !done.has(w.word)).length
+  const split = () => list.some((w) => w.own)
+  const inView = () => (split() ? list.filter((w) => Boolean(w.own) === own) : list)
+  function groups() {
+    const at = box.querySelector('.word-groups')
+    if (!at) return
+    const html = [[false, 'Everyday', list.filter((w) => !w.own && !done.has(w.word)).length], [true, 'Only in this manga', owns()]]
+      .map(([which, text, n]) => `<button class="${which === own ? 'on' : ''}" aria-pressed="${which === own}" data-w="group" data-own="${which ? 1 : ''}">${text} <small>${n}</small></button>`).join('')
+    if (at.drawn === html) return
+    const held = at.contains(document.activeElement) && document.activeElement.dataset.own
+    at.innerHTML = at.drawn = html
+    if (held !== false) at.querySelector(`[data-own="${held}"]`).focus({ preventScroll: true })
+  }
   function row(w) {
     const state = done.get(w.word)
     const off = busy.has(w.word) ? 'aria-disabled="true"' : ''
@@ -203,30 +218,33 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     if (folds) box.classList.toggle('folded', !isOpen('page'))
     // Made once. After that only what changed is drawn again: the list stays where it's scrolled to, the keyboard where it
     // is, and a press on one word isn't lost because another was just added.
-    if (!box.querySelector('.words-bar') || Boolean(grid()) !== list.length > 0) {
+    if (!box.querySelector('.words-bar') || Boolean(grid()) !== list.length > 0 || Boolean(box.querySelector('.word-groups')) !== split()) {
       const head = '<b></b>'
       const bar = '<div class="words-bar"><i style="width:0"></i></div>'
       const line = `${head}${bar}<span>${esc(label)}</span>`
       box.innerHTML = `${!folds ? `<div class="words-head">${head}</div>${bar}${big && label ? `<span class="words-from">${esc(label)}</span>` : ''}`
         : list.length ? `<button class="words-head" data-w="fold" aria-expanded="${isOpen('page')}">${line}<i class="chev">${icons.back}</i></button>`
         : `<div class="words-head">${line}</div>`}
-        ${goal ? goals.rowHtml(id, episode, title) : ''}${list.length ? '<div class="words-list"></div>' : ''}`
+        ${goal ? goals.rowHtml(id, episode, title) : ''}${split() ? '<div class="seasons word-groups" role="group" aria-label="Which words"></div>' : ''}${list.length ? '<div class="words-list"></div>' : ''}`
       rows = []
       if (goal) goals.paint()
       grid()?.addEventListener('scroll', more)
       grid()?.addEventListener('focusin', more) // Tab can run ahead of the scrolling
     }
     const said = box.querySelector('.words-head b')
-    if (big) said.innerHTML = `<strong>${count.about ? 'About ' : ''}${count.known}</strong> of ${count.total} words known`
-    else said.textContent = `You know ${count.about ? 'about ' : ''}${count.known} of ${count.total} words`
-    box.querySelector('.words-bar i').style.width = `${(count.known / count.total) * 100}%`
+    const total = count.total - owns()
+    const what = split() ? 'everyday words' : 'words'
+    if (big) said.innerHTML = `<strong>${count.about ? 'About ' : ''}${count.known}</strong> of ${total} ${what} known`
+    else said.textContent = `You know ${count.about ? 'about ' : ''}${count.known} of ${total} ${what}`
+    box.querySelector('.words-bar i').style.width = `${(count.known / Math.max(total, 1)) * 100}%`
+    groups()
     if (list.length) drawRows()
     onCount({ total: count.total, known: count.known })
   }
 
   function drawRows() {
     const at = grid()
-    const want = list.slice(0, shown).map(row)
+    const want = inView().slice(0, shown).map(row)
     const elements = at.children
     let refocus = null
     want.forEach((html, i) => {
@@ -242,7 +260,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
   }
   function more() {
     const at = grid()
-    if (!at || rows.length >= list.length || at.scrollHeight - at.scrollTop - at.clientHeight > 2000) return
+    if (!at || rows.length >= inView().length || at.scrollHeight - at.scrollTop - at.clientHeight > 2000) return
     shown += CHUNK
     drawRows()
   }
@@ -266,7 +284,7 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     // The rows on screen stay exactly where they are: + makes a card, so a new count must never put another word under
     // the pointer. One the new count doesn't have is known by now (its card was made elsewhere, say). The rest follow,
     // in the new order.
-    const onScreen = list.slice(0, seen())
+    const onScreen = inView().slice(0, seen())
     const known = new Set(words.map((w) => w.word))
     if (count) for (const w of onScreen) if (!known.has(w.word) && !done.has(w.word) && !busy.has(w.word)) done.set(w.word, { what: 'Known', undo: false })
     const above = new Set(onScreen.map((w) => w.word))
@@ -313,7 +331,12 @@ export function episodeWords(box, { id, episode, title, name = `episode ${episod
     if (!b) return
     if (b.dataset.w === 'open') reason.open()
     else if (b.dataset.w === 'view') viewCard(id, episode, b.dataset.word)
-    else if (b.dataset.w === 'fold') {
+    else if (b.dataset.w === 'group') {
+      own = Boolean(b.dataset.own)
+      shown = CHUNK
+      grid().scrollTop = 0
+      draw()
+    } else if (b.dataset.w === 'fold') {
       // Only shown or hidden, not drawn again: the line pressed stays put, and keeps the keyboard.
       setOpen('page', !isOpen('page'))
       box.classList.toggle('folded', !isOpen('page'))
