@@ -88,7 +88,7 @@ test('a volume as a goal: counted as one, five a day, undo, one refused, and a r
   const real = Date.now
   try {
     Date.now = () => real() + 5.9 * 3600000
-    assert.deepEqual([(await ready()).next.length, (await ready()).added.length, now.again > 0], [3, 3, true])
+    assert.deepEqual([(await ready()).next.length, (await ready()).added.length, (await ready()).again > 0], [3, 3, true])
     Date.now = () => real() + 6.1 * 3600000
     now = await ready()
     assert.deepEqual([now.next.length, now.added.length, now.again], [3, 0, null])
