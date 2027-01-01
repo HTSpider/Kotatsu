@@ -11,6 +11,8 @@ const cards = []
 let refuse = null
 const looks = []
 let marks = null
+let bare = []
+const filled = []
 const knows = new Set()
 const NEW = ['傘', '海', '鍵', '靴', '屋根', '荷物', '宿題']
 const server = http.createServer(async (req, res) => {
@@ -22,6 +24,8 @@ const server = http.createServer(async (req, res) => {
     '/manga-read': () => ({ bubbles: [{ box: [0.1, 0.1, 0.2, 0.2], text: Buffer.from(b.picture, 'base64').toString() }] }),
     '/words': () => ({ total: 10, known: 10 - NEW.filter((w) => !known.has(w)).length, words: NEW.filter((w) => !known.has(w)).flatMap((w) => { const l = b.lines.find((x) => x.text.includes(w)); return l ? [{ word: w, reading: w, meaning: 'm', count: 1, surface: w, ...l }] : [] }) }),
     '/words-check': () => { looks.push(b); return marks ? { words: marks } : { words: Object.fromEntries(b.words.map((w) => [w.word, w.word === '荷物' ? { skip: 'name' } : { reading: 'よみ', meaning: `its own ${w.word}` }])) } },
+    '/manga-cards': () => ({ cards: bare }),
+    '/manga-card-picture': () => { filled.push(b); return { note: b.note } },
     '/word-known': () => { knows[b.known ? 'add' : 'delete'](b.word); return { word: b.word, known: b.known, changed: true } },
     '/word-card': () => (b.word === refuse ? { error: 'Already in Anki.' } : { note: cards.push(b), word: b.word }),
     '/word-card-undo': () => { cards[b.note - 1].gone = true; return { removed: true } },
@@ -32,7 +36,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 process.env.KOTATSU_MINER = `http://127.0.0.1:${server.address().port}`
 const PAGES = { 1: ['傘と海', '鍵'], 2: ['靴と屋根'], 3: ['荷物と宿題'] }
 mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: {
-  chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, volumeChapters: () => [1, 2, 3], volumeOf: () => undefined,
+  chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, volumeChapters: () => [1, 2, 3], volumeOf: (id) => (id === 9 ? 1 : undefined),
 } })
 const { settings } = await import('../server/store.js')
 const words = await import('../server/words.js')
@@ -142,8 +146,19 @@ test('a chapter as the short-term goal: the volume waits behind it, both share w
   assert.deepEqual([now.part, now.left], [1, 0]) // today it stays, with its Undo
 
   const real = Date.now
-  Date.now = () => real() + 86400000
-  try { assert.deepEqual([(await goal.status()).part, (await goal.status()).then], ['v1', null]) } finally { Date.now = real }
+  let days = 1
+  Date.now = () => real() + days * 86400000
+  try {
+    now = await goal.status() // the next day: the volume's next chapter
+    assert.deepEqual([now.part, now.then.part, now.then.inside, names(now.next)], [2, 'v1', true, ['靴', '屋根']])
+    await goal.add()
+    days = 2
+    assert.deepEqual([(await goal.status()).part, names((await goal.status()).next)], [3, ['宿題', '荷物']])
+    await goal.know('宿題', true)
+    await goal.know('荷物', true)
+    days = 3
+    assert.deepEqual([(await goal.status()).part, (await goal.status()).then], ['v1', null]) // after the last, the volume
+  } finally { Date.now = real }
 
   goal.set(9, 1, 'Made up')
   goal.stop(9, 'v1') // only the one behind
@@ -153,4 +168,11 @@ test('a chapter as the short-term goal: the volume waits behind it, both share w
   goal.stop(9, 1)
   assert.equal((await goal.status()).part, 'v1')
   goal.stop()
+})
+
+test('a card made before its chapter was read gets the panel its word is said in', async () => {
+  cards.length = 0
+  bare = [{ note: 5, word: '靴' }, { note: 6, word: 'ない' }]
+  await mangawords.fillPictures(9, [1, 2, 3], { crop: async (page) => page.toString('base64') })
+  assert.deepEqual(filled.map((b) => [b.note, Buffer.from(b.picture, 'base64').toString(), b.mediaId]), [[5, '靴と屋根', 9]])
 })

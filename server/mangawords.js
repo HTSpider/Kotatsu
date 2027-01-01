@@ -220,7 +220,9 @@ export async function count(id, chapter, { signal = null, findPages = chapterPag
 // panel its word is said in, and any of those chapters can be the goal at once. Stops when Anki Card Miner is closed and
 // goes on the next time it's open. wanted(): still the goal.
 let ahead = null
+const looked = new Set() // volumes whose cards were looked at since Kotatsu was opened
 const passed = new Set() // ones that couldn't be read, not tried again until Kotatsu is opened again
+export const canRead = (id, chapter) => !passed.has(nameOf(id, chapter))
 export function readAhead(id, part, wanted, options = {}) {
   const { chaptersIn = volumeChapters } = options
   const volume = isVolume(part) ? part.slice(1) : volumeOf(id, part)
@@ -228,12 +230,15 @@ export function readAhead(id, part, wanted, options = {}) {
   const left = new AbortController()
   const look = setInterval(() => { if (!on() || !wanted()) left.abort() }, 1000)
   ahead = (async () => {
-    for (const chapter of chaptersIn(id, volume)) {
+    const chapters = chaptersIn(id, volume)
+    if (!looked.has(`${id} ${volume}`)) { looked.add(`${id} ${volume}`); await fillPictures(id, chapters, options) }
+    for (const chapter of chapters) {
       if (left.signal.aborted) return
       if (words.last(id, chapter) || passed.has(nameOf(id, chapter))) continue
       const reply = await count(id, chapter, { ...options, signal: left.signal })
       if (['closed', 'anki', 'loading'].includes(reply?.unavailable)) return
       if (!reply?.count) passed.add(nameOf(id, chapter))
+      else await fillPictures(id, chapters, options)
     }
   })().catch((error) => note(`words: reading ahead stopped: ${error.message}`)).finally(() => { clearInterval(look); ahead = null })
   return ahead
@@ -296,6 +301,42 @@ export function stopCount(id, chapter) {
 export function around([l, t, r, b]) {
   const grow = Math.max(r - l, b - t) * 0.6
   return [Math.max(0, l - grow), Math.max(0, t - grow), Math.min(1, r + grow), Math.min(1, b + grow)]
+}
+
+// The bubble a word is said in, looked for in what's been read: { chapter, page, box }, or null. One where it isn't part of a
+// longer kanji word comes first. A word that changes its end (食べる) is looked for without it.
+export function whereSaid(id, chapters, word) {
+  const stem = word.length > 1 && /[一-鿿々][ぁ-ゖ]+$/.test(word) ? word.slice(0, -1) : word
+  const alone = new RegExp(`(?<![一-鿿々])${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![一-鿿々])`)
+  let inside = null
+  for (const chapter of chapters) {
+    for (const [page, bubbles] of (textOf(id, chapter)?.pages || []).entries()) {
+      for (const { text, box } of bubbles || []) {
+        if (!box || !text.includes(stem)) continue
+        if (alone.test(text)) return { chapter, page, box }
+        inside ||= { chapter, page, box }
+      }
+    }
+  }
+  return inside
+}
+// Cards added before their chapter was read get its panel now. Anki Card Miner only gives, and only changes, this manga's
+// cards that have no picture.
+let filling = null
+export function fillPictures(id, chapters, { findPages = chapterPages, picture = pagePicture, crop = player.cropPicture } = {}) {
+  filling ||= (async () => {
+    const { cards = [] } = await miner.words('/manga-cards', { mediaId: Number(id) }, 20000)
+    let done = 0
+    for (const { note: card, word } of cards) {
+      const at = whereSaid(id, chapters, word)
+      const pages = at && await findPages(id, at.chapter, true)
+      if (!pages || howMany(pages) !== textOf(id, at.chapter)?.of) continue
+      const cut = await crop(await picture(pages, at.page), around(at.box))
+      if (cut && !(await miner.words('/manga-card-picture', { mediaId: Number(id), note: card, picture: cut }, 20000)).error) done++
+    }
+    if (done) note(`words: ${done} cards got their panel`)
+  })().catch((error) => note(`words: cards' pictures stopped: ${error.message}`)).finally(() => { filling = null })
+  return filling
 }
 
 // For words.add: something that cuts the bubble a word was said in, or null when this isn't a chapter that was read.

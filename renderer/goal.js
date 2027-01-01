@@ -66,7 +66,7 @@ const step = (by, icon, name) => `<button class="pbtn" data-action="goal" data-g
 // Under the count in an opened list. Empty until it's known whether this is the goal.
 export const rowHtml = (id, part, title) => `<div class="goal-row" data-goal-row data-id="${id}" data-part="${part}" data-title="${esc(title)}"></div><div class="goal-check" data-goal-check data-id="${id}" data-part="${part}"></div>`
 function row({ id, part }) {
-  if (at(now?.then, id, part)) return `<b>Goal</b><span class="goal-after">after ${now.id === now.then.id ? '' : `${esc(now.title)} `}${partName(now.part)}</span>${button('stop', 'Stop goal')}`
+  if (at(now?.then, id, part)) return `<b>Goal</b><span class="goal-after">${now.then.inside ? 'on' : 'after'} ${now.id === now.then.id ? '' : `${esc(now.title)} `}${partName(now.part)}</span>${button('stop', 'Stop goal')}`
   if (!isGoal(id, part)) return button('set', 'Set as goal')
   return `<b>Goal</b><span class="goal-step">${step(-1, icons.minus, 'Fewer a day')}<span>${now.perDay} a day</span>${step(1, icons.plus, 'More a day')}</span>
     <span class="goal-do">${addButton()}</span>${checking ? '' : button('stop', 'Stop goal')}`
@@ -95,7 +95,7 @@ export const homeHtml = () => `<section class="section goal-home" data-goal-home
 function home() {
   const all = [...now.added.map((w) => word(w, true)), ...today.map((w) => word(w, false))]
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
-    <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}${now.then ? `, then ${now.then.id === now.id ? '' : `${esc(now.then.title)} `}${partName(now.then.part)}` : ''}</span></a>
+    <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}${now.then?.inside ? ` of ${partName(now.then.part)}` : now.then ? `, then ${now.then.id === now.id ? '' : `${esc(now.then.title)} `}${partName(now.then.part)}` : ''}</span></a>
     <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div><span>${leftText(now.left, true)}</span>
     <span class="goal-do">${addButton(true)}</span></div>${all.length ? `<div class="goal-words">${all.join('')}</div>` : ''}</div>`
 }
