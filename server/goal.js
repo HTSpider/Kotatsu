@@ -30,7 +30,7 @@ const brief = ({ word, reading, meaning }) => ({ word, reading, meaning })
 
 // again: when the next ones can be added, once these all are. spare: the next ones after these. left: how many words there are still to learn. then: the goal waiting behind this one.
 // The goal and its words now, or null: { id, part, title, perDay, most, total, known, own, about, added, next, undo }.
-// added: the ones added in the last six hours; next: the ones Add would add now, most common first, without names and plain English. own: how many of the new
+// added: the ones added in the last six hours; next: the ones Add would add now, or once the wait is over, most common first, without names and plain English. own: how many of the new
 // words are only in this manga. Only ones Claude has seen on the page are in next. checking: there are fewer than there
 // could be as it's still looking; unchecked: it should have and couldn't; sure: false without Claude.
 export async function status() {
@@ -42,14 +42,15 @@ export async function status() {
   if (await miner.isOpen()) { recount(goal); ahead(goal, count.words); mangawords.readAhead(goal.id, goal.part, () => same(goal)) }
   else mangawords.sortKept(goal.id, goal.part).catch(() => {})
   const learn = wordcheck.daily(goal.id, count.words)
-  const wanted = Math.max(perDay - added.length, 0)
+  const all = added.length >= perDay // then the next ones show already, to look through before they can be added
+  const wanted = all ? perDay : perDay - added.length
   const sure = offered(goal.id, learn)
   const next = sure.slice(0, wanted)
   const waits = !wordcheck.isOff() && next.length < wanted && learn.some((w) => !wordcheck.checked(goal.id, w))
   return {
     id: goal.id, part: goal.part, title: goal.title, perDay, most: MOST, total: count.total, known: count.known, own: wordcheck.ownOf(goal.id, count.words), about: count.about,
     left: learn.length, then: goal.then ? { id: goal.then.id, part: goal.then.part, title: goal.then.title, inside: inside(goal) } : null,
-    again: added.length && !wanted && learn.length ? addedAt(goal) + WAIT : null,
+    again: all && learn.length ? addedAt(goal) + WAIT : null,
     added: added.map(brief), next: next.map(brief), spare: sure.slice(wanted, wanted + SPARE).map(brief),
     checking: waits && wordcheck.isRunning(), unchecked: waits && !wordcheck.isRunning(), sure: !wordcheck.isOff(),
     undo: added.some((w) => words.canUndo(goal.id, goal.part, w.word)),
