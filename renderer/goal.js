@@ -60,14 +60,15 @@ export async function partFor(id) {
   return [now, now?.then].find((goal) => goal?.id === Number(id))?.part ?? null
 }
 
-// How many words there still are to learn.
-const leftText = (left) => (!left ? 'Ready to read' : `${left} to learn`)
+// How many words there still are to learn, and for the goal when the next ones can be added.
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const leftText = (left, isIt) => (!left ? 'Ready to read' : `${left} to learn${isIt && now.again ? `, next ${Math.min(left, now.perDay)} at ${clock(now.again)}` : ''}`)
 export const leftHtml = (id, part) => `<span data-goal-left data-id="${id}" data-part="${part}"></span>`
 export function paintLeft(box, left) {
   const el = box.querySelector('[data-goal-left]')
   if (!el) return
   el.dataset.left = left
-  put(el, leftText(left))
+  put(el, leftText(left, isGoal(el.dataset.id, el.dataset.part)))
 }
 
 const button = (what, text, kind = '', more = '') => `<button class="btn small ${kind}" data-action="goal" data-goal="${what}" ${more} ${busy ? 'aria-disabled="true"' : ''}>${text}</button>`
@@ -75,8 +76,7 @@ function addButton() {
   const left = today.length
   if (busy === 'add') return '<button class="btn small primary" aria-disabled="true">Adding…</button>'
   const did = now.added.length ? `<span class="word-done">${icons.check}${now.added.length} added</span>${now.undo ? button('undo', busy === 'undo' ? 'Undoing…' : 'Undo') : ''}` : ''
-  const next = now.again ? `<span class="goal-after">Next ${now.perDay === 1 ? 'one' : now.perDay} at ${new Date(now.again).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>` : ''
-  return did + next + (left ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') : '')
+  return did + (left ? button('add', `Add ${left === 1 ? 'this one' : `these ${left}`}`, 'primary') : '')
 }
 const step = (by, icon, name) => `<button class="pbtn" data-action="goal" data-goal="step" data-by="${by}" aria-label="${name}" ${now.perDay + by < 1 || now.perDay + by > now.most ? 'disabled' : ''}>${icon}</button>`
 
@@ -111,7 +111,7 @@ function home() {
   const all = words() + note()
   return `<div class="section-head"><h2>Goal</h2></div><div class="words-box"><div class="words-head">
     <a href="#/manga/${now.id}${now.about ? '?lang=ja' : ''}"><b>${esc(now.title)}</b><span>${partName(now.part)}${now.then?.inside ? ` of ${partName(now.then.part)}` : now.then ? `, then ${now.then.id === now.id ? '' : `${esc(now.then.title)} `}${partName(now.then.part)}` : ''}</span></a>
-    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div><span>${leftText(now.left)}</span>
+    <span>You know ${now.about ? 'about ' : ''}${now.known} of ${now.total - now.own} ${now.own ? 'everyday ' : ''}words</span><div class="words-bar"><i style="width:${(now.known / Math.max(now.total - now.own, 1)) * 100}%"></i></div><span>${leftText(now.left, true)}</span>
     <span class="goal-do">${undoHtml(marked.at(-1), 'data-action="goal" data-goal="forget"')}${addButton()}</span></div>${all ? `<div class="goal-words">${all}</div>` : ''}</div>`
 }
 
@@ -125,7 +125,7 @@ function put(el, html) {
 export function paint() {
   retab()
   for (const el of document.querySelectorAll('[data-goal-row]')) put(el, row(el.dataset))
-  for (const el of document.querySelectorAll('[data-goal-left][data-left]')) put(el, leftText(Number(el.dataset.left)))
+  for (const el of document.querySelectorAll('[data-goal-left][data-left]')) put(el, leftText(Number(el.dataset.left), isGoal(el.dataset.id, el.dataset.part)))
   for (const el of document.querySelectorAll('[data-goal-check]')) put(el, check(el.dataset, el))
   for (const el of document.querySelectorAll('[data-goal-home]')) { el.hidden = !now; put(el, now ? home() : '') }
 }
