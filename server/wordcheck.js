@@ -84,7 +84,8 @@ export function look(id, title, words, bubbleOf = null) {
       const before = all[w.word]
       const saw = !bubbleOf || old ? null : { ...before?.seen, [w.text || '']: !bubble ? {} : there ? { text, surface } : false }
       // What's said of a word that isn't there is about another one.
-      all[w.word] = { ...(bubble && there === false ? { special: false, ...before } : about), ...(saw || before?.seen ? { seen: saw || before.seen } : {}) }
+      // A meaning that was put right once stays, whichever line the word is met in next.
+      all[w.word] = { ...(bubble && there === false ? { special: false, ...before } : { ...about, ...(before?.meaning ? { reading: before.reading, meaning: before.meaning } : {}) }), ...(saw || before?.seen ? { seen: saw || before.seen } : {}) }
     }
     kept[Number(id)] = all
     saveFile(FILE, kept)

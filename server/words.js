@@ -49,6 +49,8 @@ function keep(key, count) {
 // The last count: { total, known, words } or null.
 export const last = (id, episode) => (on() ? read(keyOf(id, episode)) : null)
 
+export const totals = (id, episode) => numbers(last(id, episode))
+
 // A count as it's shown: with each word's own reading and meaning in this manga, and `own` on the ones only it has.
 export const shown = (id, count) => count && { ...count, words: wordcheck.grouped(id, count.words) }
 
