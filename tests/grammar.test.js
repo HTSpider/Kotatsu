@@ -5,7 +5,9 @@ import http from 'node:http'
 import './helpers.js'
 
 const asked = []
+let shut = 1 // Anki is still opening
 const cards = []
+let broken = true
 let slow = 2 // how often it's still working
 const point = (n, more = {}) => ({ pattern: `〜形${n}`, in_line: `形${n}`, meaning: `m${n}`, how: 'h', explanation: 'x', english: 'e', bubble: 0, uses: 99 - n, card: null, before: null, ...more })
 let found = [point(0, { card: { note: 1, front: '形', back: 'b', sure: true } }), point(1, { card: { note: 2, front: '近い', back: 'b', sure: false } }), ...Array.from({ length: 38 }, (_, n) => point(n + 2))]
@@ -15,7 +17,7 @@ const server = http.createServer(async (req, res) => {
   const b = JSON.parse(text || '{}')
   asked.push([req.url, b])
   const reply = {
-    '/manga-grammar': () => (slow-- > 0 ? { working: true } : { points: found }),
+    '/manga-grammar': () => (shut-- > 0 ? { error: "Can't reach Anki. Please open it and try again." } : broken ? { error: 'The limit is reached.' } : slow-- > 0 ? { working: true } : { points: found }),
     // The third is wrong: the two looks didn't agree.
     '/manga-grammar-check': () => ({ notes: b.points.map((p) => (p.meaning === 'm3' ? { out: 'no' } : { ...p, meaning: `${p.meaning} put right`, printed: `これは${p.in_line}！`, card: p.card && { ...p.card, kind: p.card.sure ? 'have' : 'near' } })) }),
     '/word-known': () => ({ changed: true }),
@@ -47,6 +49,9 @@ test("a chapter's grammar: found once, five a day, ticked, taken back", { timeou
   assert.equal(grammar.list(5, 1).state, 'find') // never by itself before you've asked once
   grammar.find(5, 1, 'Made up', true)
   assert.equal(grammar.list(5, 1).state, 'working')
+  assert.equal((await until(1, 'find')).problem, 'The limit is reached.') // it says why, and can be pressed again
+  broken = false
+  grammar.find(5, 1, 'Made up', true)
   let now = await until(1, 'ready')
   assert.deepEqual([now.total, now.have.length, now.learn.length, now.learn.some((p) => p.meaning.startsWith('m3 '))], [39, 1, 38, false])
   assert.deepEqual([now.main, now.learn.filter((p) => !p.main).length], [39, 0])
