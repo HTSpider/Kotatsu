@@ -65,7 +65,7 @@ function row(p) {
   const act = (what, icon, name) => `<button class="pbtn" data-g="${what}" data-key="${esc(p.key)}" aria-label="${name} ${esc(p.pattern)}" ${off}>${icon}</button>`
   const buttons = p.added ? `<span class="word-done">${icons.check}Added</span>${p.undo && tab !== 'have' ? `<button class="btn small" data-g="take-back" data-key="${esc(p.key)}" ${off}>Undo</button>` : ''}`
     : p.known ? '' : `${tab === 'all' ? act('add-one', icons.plus, 'Add') : ''}${act('know', icons.check, 'I know')}`
-  return `<div class="g-row ${isOpen ? 'open' : ''}"><div class="g-top"><button class="g-open" data-g="open" data-key="${esc(p.key)}" aria-expanded="${isOpen}"><b lang="ja">${esc(p.pattern)}</b><span>${esc(p.meaning)}${p.near && !p.added && !p.known ? '<i>You may already have this</i>' : ''}</span></button>${buttons}</div>${isOpen ? `
+  return `<div class="g-row ${isOpen ? 'open' : ''}"><div class="g-top"><button class="g-open" data-g="open" data-key="${esc(p.key)}" aria-expanded="${isOpen}"><b lang="ja">${esc(p.pattern).replace(/[〜～]/g, '$&\u2060').replace(/[（(／]/g, '<wbr>$&')}</b><span>${esc(p.meaning)}${p.near && !p.added && !p.known ? '<i>You may already have this</i>' : ''}</span></button>${buttons}</div>${isOpen ? `
     <div class="g-in"><img src="${path(view, `/picture/${p.bubble}`)}" alt=""><div><p class="g-line" lang="ja">${mark(p.printed, p.in_line)}</p><p>“${esc(p.english.replace(/^["“]|["”]$/g, ''))}”</p><p>${esc(p.explanation)}</p><p class="g-how">${esc(p.how)}</p>${p.page ? `<p class="g-how">Page ${p.page}</p>` : ''}</div></div>
     ${p.near && !p.added && !p.known ? `<div class="g-card"><p class="g-how">Your card</p><p class="g-line" lang="ja">${esc(p.near.front)}</p><p>${esc(p.near.back)}</p></div>` : ''}` : ''}</div>`
 }

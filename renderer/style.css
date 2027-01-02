@@ -1302,12 +1302,12 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .g-top { display: flex; align-items: center; min-height: 72px; }
 .g-top > .pbtn { flex: none; min-width: 44px; height: 44px; padding: 0; border-radius: 10px; }
 .g-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; align-self: stretch; padding: 10px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.g-open b { flex: none; width: 132px; font: 600 20px/1.35 "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; overflow-wrap: anywhere; }
+.g-open b { flex: none; width: 132px; font: 600 20px/1.35 "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
 .g-open span { flex: 1; min-width: 0; font-size: 15px; line-height: 1.35; color: #C9C9D0; }
 .g-open:hover span { color: var(--text); }
 .g-open i { display: block; margin-top: 3px; font-style: normal; font-size: 13.5px; color: #A79BFF; }
 .g-in { display: flex; gap: 20px; padding-bottom: 20px; }
-.g-in img { flex: none; width: 140px; height: 210px; object-fit: contain; object-position: top; border-radius: 8px; }
+.g-in img { flex: none; align-self: flex-start; width: 140px; max-height: 210px; object-fit: contain; object-position: top; border-radius: 8px; }
 .g-in > div { min-width: 0; }
 .g-row p { margin: 0 0 8px; font-size: 15px; line-height: 1.45; }
 .g-row .g-line { font: 600 19px/1.5 "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; }
@@ -1439,6 +1439,8 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 @media (max-width: 1700px) {
   #page:has(> .t-body) { --words: 440px; }
   .t-words { padding: 44px 18px 0 24px; }
+  .t-words-head:has(.side-tabs) { flex-wrap: wrap; }
+  .t-words-head:has(.side-tabs) #words-kind { order: 3; }
   :is(#episode-words, #episode-grammar) .goal-row { margin: -12px -18px 0 -24px; padding: 0 18px 0 24px; gap: 8px; }
   .t-hero { min-height: 400px; }
   .t-left { min-height: calc(100vh - 402px); }
