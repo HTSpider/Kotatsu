@@ -43,7 +43,7 @@ export async function status() {
   const count = goal && words.last(goal.id, goal.part)
   if (!count) return null
   const added = addedNow()
-  if (await miner.isOpen()) { recount(goal); ahead(goal, count.words); mangawords.readAhead(goal.id, goal.part, () => same(goal)); if (!isVolume(goal.part)) grammar.find(goal.id, [goal.part, ...later(goal).slice(0, 1)], goal.title) }
+  if (await miner.isOpen()) { recount(goal); ahead(goal, count.words); mangawords.readAhead(goal.id, goal.part, () => same(goal)); if (!isVolume(goal.part)) grammar.find(goal.id, goal.part, goal.title) }
   else mangawords.sortKept(goal.id, goal.part).catch(() => {})
   const learn = wordcheck.daily(goal.id, count.words)
   const all = added.length >= perDay // then the next ones show already, to look through before they can be added

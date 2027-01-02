@@ -43,7 +43,9 @@ test("a chapter's grammar: found once, five a day, ticked, taken back", { timeou
   assert.equal(grammar.list(5, 1).state, 'none') // not read yet
   for (const n of [1, 2]) keepText(5, n, { of: 1, pages: [[{ box: [0.1, 0.1, 0.2, 0.2], text: '形' }]] })
   assert.equal(grammar.list(5, 1).state, 'find')
-  grammar.find(5, [1, 2], 'Made up')
+  grammar.find(5, 1, 'Made up')
+  assert.equal(grammar.list(5, 1).state, 'find') // never by itself before you've asked once
+  grammar.find(5, 1, 'Made up', true)
   assert.equal(grammar.list(5, 1).state, 'working')
   let now = await until(1, 'ready')
   assert.deepEqual([now.total, now.have.length, now.learn.length, now.learn.some((p) => p.meaning.startsWith('m3 '))], [39, 1, 38, false])
@@ -69,7 +71,7 @@ test("a chapter's grammar: found once, five a day, ticked, taken back", { timeou
   // The next chapter: a point from before is the same one, however it's written now.
   found = [point(70, { before: 2 }), point(71)]
   await grammar.know('形2', true)
-  grammar.find(5, [1, 2], 'Made up')
+  grammar.find(5, 2, 'Made up') // your goal has moved on
   now = await until(2, 'ready')
   assert.deepEqual([now.have.map((p) => p.key), now.learn.map((p) => p.key)], [['形2'], ['形71']])
   settings.japaneseWords = false

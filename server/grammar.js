@@ -1,6 +1,6 @@
 // The grammar of a manga chapter, beside its words. Anki Card Miner has Claude find it and look at every point twice more in its own
-// speech bubble (its twice.py): only what those agree on is ever kept here as a point. Found once for the goal's chapter and the one
-// after it, or when asked for, and kept. Cards are only made by pressing Add: a few a day, the same new day as the words.
+// speech bubble (its twice.py): only what those agree on is ever kept here as a point. Found once when asked for, and kept. Once you
+// have asked, the chapter your goal moves to is found by itself too. Cards are only made by pressing Add: a few a day, the same new day as the words.
 import { loadFile, saveFile } from './store.js'
 import * as miner from './miner.js'
 import * as words from './words.js'
@@ -15,7 +15,7 @@ const AT_ONCE = 30 // points looked at in one go
 const FILE = 'grammar.json'
 // chapters: '30011-1' -> { title, found, points, done }. found: all of the chapter's points, most used first. points: what became of the first
 // so many of them, each a note to show or { out }. known: ones you ticked. added: cards made here, { key, note, at, daily }.
-const kept = { chapters: {}, known: [], added: [], ...loadFile(FILE, {}) }
+const kept = { chapters: {}, known: [], added: [], asked: false, ...loadFile(FILE, {}) }
 const save = () => saveFile(FILE, kept)
 const nameOf = (id, chapter) => `${Number(id)}-${Number(chapter)}`
 // The same point is the same however it's written: 〜ている, ～ている and ている.
@@ -76,10 +76,10 @@ async function look(id, chapter, title) {
   }
   note(`grammar: a chapter's ${now.found.length} points looked at, ${now.points.filter((p) => !p.out).length} kept`)
 }
-// Finds the grammar of the first of these chapters that hasn't any yet. pressed: asked for by hand, so a failure isn't waited out.
-export function find(id, chapters, title, pressed = false) {
-  const chapter = chapters.find((n) => !kept.chapters[nameOf(id, n)]?.done && bubbles(id, n)?.length)
-  if (running || chapter === undefined || !words.on() || (!pressed && Date.now() < notBefore)) return
+// Finds a chapter's grammar, if it hasn't any yet. pressed: asked for by hand, so a failure isn't waited out.
+export function find(id, chapter, title, pressed = false) {
+  if (pressed && !kept.asked) { kept.asked = true; save() }
+  if (running || !kept.asked || kept.chapters[nameOf(id, chapter)]?.done || !bubbles(id, chapter)?.length || !words.on() || (!pressed && Date.now() < notBefore)) return
   running = { name: nameOf(id, chapter), all: 0, at: 0 }
   look(id, chapter, title).catch((error) => {
     notBefore = Date.now() + 600000

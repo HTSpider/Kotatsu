@@ -1700,7 +1700,7 @@ route('POST', /^\/api\/manga\/(\d+)\/grammar\/(\d+(?:\.\d+)?)\/(find|add|add-one
   const b = await readBody(req)
   const key = String(b.key || '')
   const title = String(b.title || '')
-  const did = what === 'find' ? grammar.find(id, [Number(chapter)], title, true) : what === 'add' ? await grammar.add(id, chapter, (Array.isArray(b.keys) ? b.keys : []).map(String), title, true)
+  const did = what === 'find' ? grammar.find(id, Number(chapter), title, true) : what === 'add' ? await grammar.add(id, chapter, (Array.isArray(b.keys) ? b.keys : []).map(String), title, true)
     : what === 'add-one' ? await grammar.add(id, chapter, [key], title, false) : what === 'know' || what === 'forget' ? await grammar.know(key, what === 'know') : await grammar.undo(what === 'undo' ? '' : key)
   send(res, 200, { ...did, now: grammar.list(id, chapter) })
 })
