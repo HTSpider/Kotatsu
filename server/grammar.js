@@ -40,13 +40,21 @@ async function cut(id, chapter, bubble, by) {
 let running = null // { name, all, at }
 let notBefore = 0 // after a failure
 let off = false
+let problem = null // why the last one you pressed for stopped: { name, text }
+// Opens Anki Card Miner if it's closed (Anki opens with it). Returns what went wrong, if anything did.
+async function opened() {
+  const reply = await miner.openProgram()
+  for (const from = Date.now(); !reply.error && !await miner.isOpen() && Date.now() - from < 60000;) await new Promise((resolve) => setTimeout(resolve, 1000))
+  return reply.error || (await miner.isOpen() ? '' : "Anki Card Miner didn't open.")
+}
 const stop = (why) => Object.assign(new Error(why), { why })
 // Claude takes minutes, so Anki Card Miner answers "working" until it's there, and the same ask again gets it.
 async function ask(route, body) {
-  for (;;) {
+  for (const from = Date.now(); ;) {
     const reply = words.on() ? await miner.words(route, body, 60000) : { off: true }
     off = Boolean(reply.off || reply.old)
     if (off) throw stop('off')
+    if (/reach Anki/.test(reply.error) && running.pressed && Date.now() - from < 60000) { await new Promise((resolve) => setTimeout(resolve, 2000)); continue } // still opening
     if (reply.error) throw stop(reply.error)
     if (!reply.working) return reply
   }
@@ -82,9 +90,18 @@ async function look(id, chapter, title) {
 export function find(id, chapter, title, pressed = false) {
   if (pressed && !kept.asked) { kept.asked = true; save() }
   if (running || !kept.asked || kept.chapters[nameOf(id, chapter)]?.done || !bubbles(id, chapter)?.length || !words.on() || (!pressed && Date.now() < notBefore)) return
-  running = { name: nameOf(id, chapter), all: 0, at: 0 }
-  look(id, chapter, title).catch((error) => {
+  const name = nameOf(id, chapter)
+  running = { name, all: 0, at: 0, pressed }
+  problem = null
+  if (pressed) notBefore = 0
+  const start = async () => {
+    const wrong = pressed && await opened()
+    if (wrong) throw stop(wrong)
+    await look(id, chapter, title)
+  }
+  start().catch((error) => {
     notBefore = Date.now() + 600000
+    problem = { name, text: error.why === 'off' ? '' : error.why === 'no pages' ? "The chapter's pages aren't on this PC any more" : error.why || "Couldn't finish that" }
     note(`grammar: stopped (${error.why || error.message})`)
   }).finally(() => { running = null })
 }
@@ -115,7 +132,7 @@ export function list(id, chapter) {
   const today = addedToday()
   const full = today.length >= PER_DAY
   return {
-    state: working ? 'working' : now?.done || (now && !learn.length && now.points.length) ? 'ready' : 'find', at: running?.at || 0, of: running?.all || 0, off, total: all.length, main: all.filter((p) => p.main).length,
+    state: working ? 'working' : now?.done || (now && !learn.length && now.points.length) ? 'ready' : 'find', at: running?.at || 0, of: running?.all || 0, off, problem: problem?.name === name ? problem.text : '', total: all.length, main: all.filter((p) => p.main).length,
     learn, have: all.filter((p) => p.added || p.known), next: learn.slice(0, full ? PER_DAY : PER_DAY - today.length).map((p) => p.key),
     today: today.length, again: full && learn.length ? newday.next() : null, undo: today.some((a) => canUndo.has(a.note)),
   }
@@ -138,9 +155,8 @@ let busy = Promise.resolve()
 const inTurn = (job) => { const mine = busy.then(job); busy = mine.catch(() => {}); return mine }
 // keys: the ones on screen when Add was pressed. daily: the day's five; one added with its own + isn't counted.
 export const add = (id, chapter, keys, title, daily) => inTurn(async () => {
-  const opened = await miner.openProgram()
-  if (opened.error) return { error: opened.error }
-  for (const from = Date.now(); !await miner.isOpen() && Date.now() - from < 60000;) await new Promise((resolve) => setTimeout(resolve, 1000))
+  const wrong = await opened()
+  if (wrong) return { error: wrong }
   for (const key of keys) {
     const { learn } = list(id, chapter)
     const p = learn?.find((each) => each.key === key)

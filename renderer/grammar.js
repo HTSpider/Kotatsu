@@ -98,7 +98,7 @@ function draw() {
   const list = tab === 'next' ? now.learn.filter((p) => now.next.includes(p.key)) : tab === 'all' ? main : [...now.have].sort((a, b) => b.main - a.main)
   const more = tab === 'all' && others.length ? `<button class="btn small g-more" data-g="more" aria-expanded="${view.more}">${view.more ? 'Hide' : 'Show'} ${others.length} that come up once or twice</button>${view.more ? others.map(row).join('') : ''}` : ''
   put(box.querySelector('.g-list'), list.length || more ? list.map(row).join('') + more
-    : now.state === 'find' ? `<div class="g-find">${button('find', "Find this chapter's grammar", 'primary')}${now.off ? '<p class="goal-note">Claude is off in Anki Card Miner</p>' : ''}</div>`
+    : now.state === 'find' ? `<div class="g-find">${button('find', "Find this chapter's grammar", 'primary')}${now.off || now.problem ? `<p class="goal-note" role="status">${now.off ? 'Claude is off in Anki Card Miner' : esc(now.problem)}</p>` : ''}</div>`
       : !now.total && says ? `<p class="goal-note" role="status">${says}</p>` : '')
   const left = now.next.length
   const did = now.today ? `<span class="word-done">${icons.check}${now.today} added</span>${now.undo ? button('undo', busy === 'undo' ? 'Undoing…' : 'Undo') : ''}` : ''
