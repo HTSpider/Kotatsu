@@ -28,7 +28,7 @@ export function show(box, id, chapter, title) {
   leave()
   if (!box) return
   box.innerHTML = ''
-  view = { box, id, chapter, title, now: null, tab: 'next', open: null, busy: '', last: null, timer: null }
+  view = { box, id, chapter, title, now: null, tab: 'next', open: null, busy: '', last: null, timer: null, more: false }
   box.onclick = press
   if (String(chapter).startsWith('v')) return paintSide()
   load()
@@ -58,15 +58,21 @@ function use(now) {
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const button = (what, text, kind = '') => `<button class="btn small ${kind}" data-g="${what}" ${view.busy ? 'aria-disabled="true"' : ''}>${text}</button>`
 const mark = (line, part) => { const at = line.indexOf(part); return at < 0 ? esc(line) : `${esc(line.slice(0, at))}<mark>${esc(part)}</mark>${esc(line.slice(at + part.length))}` }
+// 〜とる（〜ておる）: the pattern, and what's in the brackets small under it.
+function pattern(text) {
+  const [, name, rest] = text.match(/^(.+?)\s*[（(](.+)[）)]$/) || [null, text, '']
+  const bend = (t) => esc(t).replace(/[〜～]/g, '$&\u2060').replace(/[／/→]/g, '$&<wbr>')
+  return `<b lang="ja">${bend(name)}${rest ? `<small>${bend(rest.replace(/^=\s*/, ''))}</small>` : ''}</b>`
+}
 function row(p) {
   const { tab, open, busy } = view
   const off = busy ? 'aria-disabled="true"' : ''
   const isOpen = open === p.key
   const act = (what, icon, name) => `<button class="pbtn" data-g="${what}" data-key="${esc(p.key)}" aria-label="${name} ${esc(p.pattern)}" ${off}>${icon}</button>`
   const buttons = p.added ? `<span class="word-done">${icons.check}Added</span>${p.undo && tab !== 'have' ? `<button class="btn small" data-g="take-back" data-key="${esc(p.key)}" ${off}>Undo</button>` : ''}`
-    : p.known ? '' : `${tab === 'all' ? act('add-one', icons.plus, 'Add') : ''}${act('know', icons.check, 'I know')}`
-  return `<div class="g-row ${isOpen ? 'open' : ''}"><div class="g-top"><button class="g-open" data-g="open" data-key="${esc(p.key)}" aria-expanded="${isOpen}"><b lang="ja">${esc(p.pattern).replace(/[〜～]/g, '$&\u2060').replace(/[（(／]/g, '<wbr>$&')}</b><span>${esc(p.meaning)}${p.near && !p.added && !p.known ? '<i>You may already have this</i>' : ''}</span></button>${buttons}</div>${isOpen ? `
-    <div class="g-in"><img src="${path(view, `/picture/${p.bubble}`)}" alt=""><div><p class="g-line" lang="ja">${mark(p.printed, p.in_line)}</p><p>“${esc(p.english.replace(/^["“]|["”]$/g, ''))}”</p><p>${esc(p.explanation)}</p><p class="g-how">${esc(p.how)}</p>${p.page ? `<p class="g-how">Page ${p.page}</p>` : ''}</div></div>
+    : p.known ? (p.ticked && tab === 'have' ? `<button class="btn small" data-g="forget" data-key="${esc(p.key)}" ${off}>Undo</button>` : '') : `${tab === 'all' ? act('add-one', icons.plus, 'Add') : ''}${act('know', icons.check, 'I know')}`
+  return `<div class="g-row ${isOpen ? 'open' : ''}"><div class="g-top"><button class="g-open" data-g="open" data-key="${esc(p.key)}" aria-expanded="${isOpen}">${pattern(p.pattern)}<span>${esc(p.meaning)}${p.near && !p.added && !p.known ? '<i>You may already have this</i>' : ''}</span></button>${buttons}</div>${isOpen ? `
+    <div class="g-in"><img src="${path(view, `/picture/${p.bubble}`)}" alt=""><div><p class="g-line" lang="ja">${mark(p.printed, p.in_line)}</p><p>“${esc(p.english.replace(/^["“]|["”]$/g, ''))}”</p><p>${esc(p.explanation)}</p><p class="g-how">${esc(p.how)}</p><p class="g-how">${p.page ? `Page ${p.page}, ` : ''}${p.uses > 1 ? `${p.uses} times in this chapter` : 'once in this chapter'}</p></div></div>
     ${p.near && !p.added && !p.known ? `<div class="g-card"><p class="g-how">Your card</p><p class="g-line" lang="ja">${esc(p.near.front)}</p><p>${esc(p.near.back)}</p></div>` : ''}` : ''}</div>`
 }
 function put(el, html) {
@@ -82,13 +88,16 @@ function draw() {
   if (now.state === 'none') return
   if (!box.querySelector('.g-list')) box.innerHTML = '<div class="g-head"></div><div class="g-list"></div><div class="goal-row"></div>'
   const says = now.state === 'working' ? (now.at || now.total ? `Claude has checked ${now.at} of ${now.of}` : "Claude is finding this chapter's grammar…") : ''
-  const head = now.total ? `<div class="words-head"><b><strong>${now.have.length}</strong> of ${now.total} grammar points known</b><span class="undo-at">${last ? undoHtml(last.pattern, `data-g="forget" data-key="${esc(last.key)}"`) : ''}</span></div>
-    <div class="words-bar"><i style="width:${(now.have.length / now.total) * 100}%"></i></div>
-    <div class="words-from"><span>${says}</span><span>${now.learn.length ? `${now.learn.length} to learn${now.again ? `, next ${now.next.length} at ${clock(now.again)}` : ''}` : now.state === 'ready' ? 'Ready to read' : ''}</span></div>
-    <div class="seasons word-groups" role="group" aria-label="Which grammar">${[['next', 'Next', now.next.length], ['all', 'All', now.learn.length], ['have', 'You know', now.have.length]].map(([which, text, n]) => `<button class="${which === tab ? 'on' : ''}" aria-pressed="${which === tab}" data-g="tab" data-tab="${which}">${text} <small>${n}</small></button>`).join('')}</div>` : ''
+  const main = now.learn.filter((p) => p.main)
+  const others = now.learn.filter((p) => !p.main)
+  const head = now.total ? `<div class="words-head"><b><strong>${now.main - main.length}</strong> of ${now.main} main points known</b><span class="undo-at">${last ? undoHtml(last.pattern, `data-g="forget" data-key="${esc(last.key)}"`) : ''}</span></div>
+    <div class="words-bar"><i style="width:${(1 - main.length / now.main) * 100}%"></i></div>
+    <div class="words-from"><span>${says}</span><span>${[main.length ? `${main.length} to learn` : now.state === 'ready' ? 'Ready to read' : '', now.again ? `next ${now.next.length} at ${clock(now.again)}` : ''].filter(Boolean).join(', ')}</span></div>
+    <div class="seasons word-groups" role="group" aria-label="Which grammar">${[['next', 'Goal', now.next.length], ['all', 'Main', main.length], ['have', 'You know', '']].map(([which, text, n]) => `<button class="${which === tab ? 'on' : ''}" aria-pressed="${which === tab}" data-g="tab" data-tab="${which}">${text}${n === '' ? '' : ` <small>${n}</small>`}</button>`).join('')}</div>` : ''
   put(box.querySelector('.g-head'), head)
-  const list = tab === 'next' ? now.learn.filter((p) => now.next.includes(p.key)) : tab === 'all' ? now.learn : now.have
-  put(box.querySelector('.g-list'), list.length ? list.map(row).join('')
+  const list = tab === 'next' ? now.learn.filter((p) => now.next.includes(p.key)) : tab === 'all' ? main : [...now.have].sort((a, b) => b.main - a.main)
+  const more = tab === 'all' && others.length ? `<button class="btn small g-more" data-g="more" aria-expanded="${view.more}">${view.more ? 'Hide' : 'Show'} ${others.length} that come up once or twice</button>${view.more ? others.map(row).join('') : ''}` : ''
+  put(box.querySelector('.g-list'), list.length || more ? list.map(row).join('') + more
     : now.state === 'find' ? `<div class="g-find">${button('find', "Find this chapter's grammar", 'primary')}${now.off ? '<p class="goal-note">Claude is off in Anki Card Miner</p>' : ''}</div>`
       : !now.total && says ? `<p class="goal-note" role="status">${says}</p>` : '')
   const left = now.next.length
@@ -103,6 +112,7 @@ async function press(e) {
   if (!b || !v || b.getAttribute('aria-disabled') === 'true') return
   const { g: what, key, tab } = b.dataset
   if (what === 'tab') { v.tab = tab; v.open = null; draw(); v.box.querySelector('.g-list').scrollTop = 0; return }
+  if (what === 'more') { v.more = !v.more; return draw() }
   if (what === 'open') { v.open = v.open === key ? null : key; return draw() }
   const point = v.now.learn.find((p) => p.key === key)
   v.busy = what

@@ -11,6 +11,8 @@ import * as player from './player.js'
 import { note } from './log.js'
 
 const PER_DAY = 5
+const MAIN = 3 // used this often, a point is one of the chapter's main ones: the ones to know before reading it
+const MAIN_LEAST = 10 // and the most used ones of a short chapter
 const AT_ONCE = 30 // points looked at in one go
 const FILE = 'grammar.json'
 // chapters: '30011-1' -> { title, found, points, done }. found: all of the chapter's points, most used first. points: what became of the first
@@ -105,15 +107,15 @@ export function list(id, chapter) {
   const from = firstPage(id, Number(chapter))
   const places = bubbles(id, chapter) || []
   const made = new Map(kept.added.map((a) => [a.key, a]))
-  const all = pointsOf(id, chapter).map(({ bubble, card, reference, ...p }) => ({
-    ...p, bubble, page: places[bubble] ? from + places[bubble].page : null, near: card?.kind === 'near' ? { front: card.front, back: card.back } : null,
-    added: made.has(p.key), undo: canUndo.has(made.get(p.key)?.note), known: card?.kind === 'have' || kept.known.includes(p.key),
+  const all = pointsOf(id, chapter).map(({ bubble, card, reference, ...p }, n) => ({
+    ...p, bubble, main: p.uses >= MAIN || n < MAIN_LEAST, page: places[bubble] ? from + places[bubble].page : null, near: card?.kind === 'near' ? { front: card.front, back: card.back } : null,
+    added: made.has(p.key), undo: canUndo.has(made.get(p.key)?.note), known: card?.kind === 'have' || kept.known.includes(p.key), ticked: kept.known.includes(p.key),
   }))
   const learn = all.filter((p) => !p.added && !p.known)
   const today = addedToday()
   const full = today.length >= PER_DAY
   return {
-    state: working ? 'working' : now?.done || (now && !learn.length && now.points.length) ? 'ready' : 'find', at: running?.at || 0, of: running?.all || 0, off, total: all.length,
+    state: working ? 'working' : now?.done || (now && !learn.length && now.points.length) ? 'ready' : 'find', at: running?.at || 0, of: running?.all || 0, off, total: all.length, main: all.filter((p) => p.main).length,
     learn, have: all.filter((p) => p.added || p.known), next: learn.slice(0, full ? PER_DAY : PER_DAY - today.length).map((p) => p.key),
     today: today.length, again: full && learn.length ? newday.next() : null, undo: today.some((a) => canUndo.has(a.note)),
   }

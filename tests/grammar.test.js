@@ -49,6 +49,7 @@ test("a chapter's grammar: found once, five a day, ticked, taken back", { timeou
   assert.equal(grammar.list(5, 1).state, 'working')
   let now = await until(1, 'ready')
   assert.deepEqual([now.total, now.have.length, now.learn.length, now.learn.some((p) => p.meaning.startsWith('m3 '))], [39, 1, 38, false])
+  assert.deepEqual([now.main, now.learn.filter((p) => !p.main).length], [39, 0])
   assert.deepEqual([now.learn[0].near.front, now.learn[0].page, now.learn[0].meaning], ['近い', 35, 'm1 put right'])
   assert.equal(asked.filter(([url]) => url === '/manga-grammar-check').length, 2)
   assert.equal(cards.length, 0) // finding it never makes a card
