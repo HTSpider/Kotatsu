@@ -1921,8 +1921,10 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'japanese-words') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { japaneseWords: on })
+      ankiShown(on)
       settingsChanged()
       el.setAttribute('aria-checked', String(on))
+      document.getElementById('miner-row').hidden = !on
       window.dispatchEvent(new Event('kotatsu-words')) // a video playing on in the mini player (player.js)
     } else if (a.action === 'seeding') {
       const on = el.getAttribute('aria-checked') !== 'true'
@@ -2151,7 +2153,10 @@ function showScreenToggle() {
 }
 showScreenToggle()
 window.screen?.addEventListener?.('change', showScreenToggle) // a TV plugged in or switched off
+// Everything to do with Anki is hidden until Settings › Japanese learning is on. The phone app has no such switch.
+const ankiShown = (on) => document.documentElement.classList.toggle('no-anki', !on)
 api('/api/settings').then((s) => {
+  ankiShown(s.japaneseWords || s.phoneApp)
   drawDiscordToggle(s.discord?.on && s.discord?.appId)
   drawScreenToggle(s.switchMainScreen)
 }).catch(() => {})

@@ -62,7 +62,7 @@ const mark = (line, part) => { const at = line.indexOf(part); return at < 0 ? es
 function pattern(text) {
   const [, name, rest] = text.match(/^(.+?)\s*[（(](.+)[）)]$/) || [null, text, '']
   const bend = (t) => esc(t).replace(/[〜～]/g, '$&\u2060').replace(/[／/→]/g, '$&<wbr>')
-  return `<b lang="ja">${bend(name)}${rest ? `<small>${bend(rest.replace(/^=\s*/, ''))}</small>` : ''}</b>`
+  return `<b lang="ja">${bend(name)}${rest ? `<small>${bend(rest)}</small>` : ''}</b>`
 }
 function row(p) {
   const { tab, open, busy } = view

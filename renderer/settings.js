@@ -34,8 +34,8 @@ export async function settingsPage() {
         + row('Keep sharing torrents', '', toggle('Keep sharing finished downloads', s.keepSeeding, 'seeding')))
       + part('Space', `<div class="setting"><div class="label"><b>Cache</b><span id="cache-size">Working it out…</span></div><button class="btn small" data-action="clear-cache">Clear</button></div>`)]],
     ...(app ? [] : [['japanese', 'Japanese', icons.words, [
-      part('Words', (isPhone ? '' : row('Japanese words', 'How many words you know of each episode, chapter and volume, with the new ones to add to Anki.', toggle('Japanese words', s.japaneseWords, 'japanese-words')))
-        + row('Anki Card Miner', miner.connected ? 'Connected' : 'Not open', miner.connected ? `<span class="ok">${icons.check}</span>` : '')), '']]]),
+      part('Anki', (isPhone ? '' : row('Japanese learning with Anki', 'Shows the words and grammar to learn from what you watch and read, and adds them to Anki.', toggle('Japanese learning with Anki', s.japaneseWords, 'japanese-words')))
+        + `<div id="miner-row" ${s.japaneseWords ? '' : 'hidden'}>${row('Anki Card Miner', miner.connected ? 'Connected' : 'Not open', miner.connected ? `<span class="ok">${icons.check}</span>` : '')}</div>`), '']]]),
     ['sync', app ? 'Your PC' : 'Phone and sync', icons.phone, app ? [`<section class="section" id="pc-section">${pcSection(pc)}</section>`, ''] : [
       phone && !isPhone ? `<section class="section" id="phone-section">${phoneSection(phone)}</section>` : '',
       `<section class="section" id="cloud-section">${cloudSection(s.cloud)}</section>`]],

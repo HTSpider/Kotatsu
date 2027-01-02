@@ -11,11 +11,11 @@ import * as player from './player.js'
 import { about, forCard, partOf, ranksOf } from './mangatext.js'
 import * as wordcheck from './wordcheck.js'
 
-// Settings › Japanese words. Off for everyone until it's switched on: then nothing is shown, counted or asked of Anki Card
+// Settings › Japanese learning. Off for everyone until it's switched on: then nothing is shown, counted or asked of Anki Card
 // Miner. Everything about words, on any kind of page, goes by this one check, each time, so switching it works at once.
 export const on = () => settings.japaneseWords === true
 const NOTHING = { count: null, add: false, mark: false }
-const OFF = { error: 'Japanese words is off in Settings.' }
+const OFF = { error: 'Japanese learning is off in Settings.' }
 // Every request about words. Work already under way when it's switched off stops here.
 const ask = (route, body, timeout) => (on() ? miner.words(route, body, timeout) : OFF)
 

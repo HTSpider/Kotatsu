@@ -1287,7 +1287,7 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 .side-tabs { display: flex; gap: 16px; }
 .side-tabs button { min-height: 44px; padding: 0; border: 0; background: none; color: #8E8E99; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .side-tabs button:is(:hover, [aria-pressed="true"]) { color: var(--text); }
-.side-tabs button[hidden] { display: none; }
+.side-tabs button[hidden], .no-anki :is([data-p="save"], [data-r="bubble"]) { display: none; }
 #episode-grammar { display: none; flex: 1; min-height: 0; flex-direction: column; gap: 12px; }
 .t-words[data-side="grammar"] #episode-words { display: none; }
 .t-words[data-side="grammar"] #episode-grammar { display: flex; }
