@@ -8,6 +8,7 @@ import { showTrailer, togglePop, toggleSide } from './titlepage.js'
 import { icons } from './icons.js'
 import * as library from './library.js'
 import * as goal from './goal.js'
+import * as grammar from './grammar.js'
 import { isPhone } from './phone.js'
 import { closeDrawer, watchBanner } from './motion.js'
 
@@ -1624,6 +1625,7 @@ document.addEventListener('click', async (event) => {
     else if (a.action === 'words-step') anime.stepWords(a.by)
     else if (a.action === 'words-pick') anime.pickWords(a.episode)
     else if (a.action === 'words-side') toggleSide()
+    else if (a.action === 'words-tab') grammar.pickSide(a.sideTab)
     else if (a.action === 'pop') togglePop(el)
     else if (a.action === 'trailer') showTrailer(a.id)
     else if (a.action === 'chapter-range') manga.showRange(a.range)
@@ -1919,8 +1921,10 @@ document.addEventListener('click', async (event) => {
     } else if (a.action === 'japanese-words') {
       const on = el.getAttribute('aria-checked') !== 'true'
       await api('/api/settings', { japaneseWords: on })
+      ankiShown(on)
       settingsChanged()
       el.setAttribute('aria-checked', String(on))
+      document.getElementById('miner-row').hidden = !on
       window.dispatchEvent(new Event('kotatsu-words')) // a video playing on in the mini player (player.js)
     } else if (a.action === 'seeding') {
       const on = el.getAttribute('aria-checked') !== 'true'
@@ -2149,7 +2153,10 @@ function showScreenToggle() {
 }
 showScreenToggle()
 window.screen?.addEventListener?.('change', showScreenToggle) // a TV plugged in or switched off
+// Everything to do with Anki is hidden until Settings › Japanese learning is on. The phone app has no such switch.
+const ankiShown = (on) => document.documentElement.classList.toggle('no-anki', !on)
 api('/api/settings').then((s) => {
+  ankiShown(s.japaneseWords || s.phoneApp)
   drawDiscordToggle(s.discord?.on && s.discord?.appId)
   drawScreenToggle(s.switchMainScreen)
 }).catch(() => {})

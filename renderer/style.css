@@ -1283,6 +1283,42 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 #episode-words .word-what rt { font-size: 11px; font-weight: 500; line-height: 1.1; color: var(--muted); }
 #episode-words .word-what small { flex: 1; min-width: 0; align-self: center; font-size: 15px; line-height: 1.3; color: #C9C9D0; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 #episode-words .word-row .pbtn { min-width: 44px; height: 44px; padding: 0; border-radius: 10px; }
+/* A manga chapter's grammar, in place of its words while that's picked. */
+.side-tabs { display: flex; gap: 16px; }
+.side-tabs button { min-height: 44px; padding: 0; border: 0; background: none; color: #8E8E99; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.side-tabs button:is(:hover, [aria-pressed="true"]) { color: var(--text); }
+.side-tabs button[hidden], .no-anki :is([data-p="save"], [data-r="bubble"]) { display: none; }
+#episode-grammar { display: none; flex: 1; min-height: 0; flex-direction: column; gap: 12px; }
+.t-words[data-side="grammar"] #episode-words { display: none; }
+.t-words[data-side="grammar"] #episode-grammar { display: flex; }
+#episode-grammar .g-head { display: flex; flex-direction: column; gap: 12px; }
+#episode-grammar .words-head { align-items: center; min-height: 36px; }
+#episode-grammar .words-head b { font-size: 16px; font-weight: 500; color: var(--muted); }
+#episode-grammar .words-head strong { margin-right: 2px; font-size: 24px; font-weight: 700; letter-spacing: -.01em; color: var(--text); }
+#episode-grammar .words-bar { height: 5px; }
+#episode-grammar .word-groups { align-self: flex-start; }
+.g-list { flex: 1; min-height: 0; margin-right: -14px; padding-right: 6px; overflow-y: auto; scrollbar-gutter: stable; }
+.g-row + .g-row { border-top: 1px solid rgba(255,255,255,.05); }
+.g-top { display: flex; align-items: center; min-height: 72px; }
+.g-top > .pbtn { flex: none; min-width: 44px; height: 44px; padding: 0; border-radius: 10px; }
+.g-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; align-self: stretch; padding: 10px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.g-open b { flex: none; width: 132px; font: 600 20px/1.35 "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+.g-open small { display: block; margin-top: 2px; font-size: 13.5px; font-weight: 500; color: var(--muted); }
+.g-more { margin: 16px 0; }
+.g-open span { flex: 1; min-width: 0; font-size: 15px; line-height: 1.35; color: #C9C9D0; }
+.g-open:hover span { color: var(--text); }
+.g-open i { display: block; margin-top: 3px; font-style: normal; font-size: 13.5px; color: var(--muted); }
+.g-in { display: flex; gap: 20px; padding-bottom: 20px; }
+.g-in img { flex: none; align-self: flex-start; width: 140px; max-height: 210px; object-fit: contain; object-position: top; border-radius: 8px; }
+.g-in > div { min-width: 0; }
+.g-row p { margin: 0 0 8px; font-size: 15px; line-height: 1.45; }
+.g-row .g-line { font: 600 19px/1.5 "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; }
+.g-row .g-how { font-size: 14px; color: var(--muted); }
+.g-line mark { background: none; color: #A79BFF; }
+.g-card { margin-bottom: 20px; padding: 14px 16px 6px; border-radius: 12px; background: #1A1A20; }
+.g-find { display: grid; justify-items: start; padding-top: 8px; }
+#episode-grammar .goal-row { flex-wrap: nowrap; min-height: 64px; margin: -12px -24px 0 -32px; padding: 0 24px 0 32px; border-top: 1px solid var(--line); }
+#episode-grammar .goal-row:empty { display: none; }
 /* Under an episode or a volume. */
 .known { color: #C9C2FF; }
 /* Episodes: press the picture to play. */
@@ -1405,7 +1441,9 @@ html, body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibi
 @media (max-width: 1700px) {
   #page:has(> .t-body) { --words: 440px; }
   .t-words { padding: 44px 18px 0 24px; }
-  #episode-words .goal-row { margin: -12px -18px 0 -24px; padding: 0 18px 0 24px; gap: 8px; }
+  .t-words-head:has(.side-tabs) { flex-wrap: wrap; }
+  .t-words-head:has(.side-tabs) #words-kind { order: 3; }
+  :is(#episode-words, #episode-grammar) .goal-row { margin: -12px -18px 0 -24px; padding: 0 18px 0 24px; gap: 8px; }
   .t-hero { min-height: 400px; }
   .t-left { min-height: calc(100vh - 402px); }
   .eps { grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); }

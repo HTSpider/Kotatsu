@@ -10,7 +10,7 @@ import * as wordlists from './wordlists.js'
 import { textOf, keepText, bubblesOf, forCard, missedIn, isVolume, partOf } from './mangatext.js'
 import { note } from './log.js'
 
-const { on } = words // Settings › Japanese words, the same check as an episode's
+const { on } = words // Settings › Japanese learning, the same check as an episode's
 const NOTHING = { count: null, add: false, mark: false }
 
 const reading = new Map() // chapter -> { page, of, loading } while it's being read

@@ -38,7 +38,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 process.env.KOTATSU_MINER = `http://127.0.0.1:${server.address().port}`
 const PAGES = { 1: ['傘と海', '鍵'], 2: ['靴と屋根'], 3: ['荷物と宿題'] }
 mock.module(new URL('../server/chapterpages.js', import.meta.url).href, { namedExports: {
-  chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, volumeChapters: () => [1, 2, 3], volumeOf: (id) => (id === 9 ? 1 : undefined),
+  chapterPages: async (id, chapter) => ({ files: PAGES[chapter] }), pagePicture: async (pages, at) => Buffer.from(pages.files[at]), howMany: (pages) => pages.files.length, firstPage: () => 1, volumeChapters: () => [1, 2, 3], volumeOf: (id) => (id === 9 ? 1 : undefined),
 } })
 const { settings } = await import('../server/store.js')
 const player = await import('../server/player.js')

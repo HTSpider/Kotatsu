@@ -63,9 +63,9 @@ export function showTrailer(id) {
 }
 
 // The page under the banner: `left`, and beside it the words. head: what's picked, on the right of "Words".
-export const titleBody = (left, words, head = '') => `<div class="t-body ${words ? '' : 'no-words'} ${words && !words.open ? 'words-shut' : ''}"><div class="t-left">${left}</div>
-  ${words ? `<aside class="t-words" aria-label="Words"><div class="t-words-head"><h2>Words</h2>${head}<button class="pbtn words-shut-btn" data-action="words-side" aria-label="Hide the words" title="Hide the words">${icons.close}</button></div>
-    <section class="words-box" id="episode-words" hidden></section></aside>` : ''}</div>`
+export const titleBody = (left, words, head = '', name = '<h2>Words</h2>') => `<div class="t-body ${words ? '' : 'no-words'} ${words && !words.open ? 'words-shut' : ''}"><div class="t-left">${left}</div>
+  ${words ? `<aside class="t-words" aria-label="Words"><div class="t-words-head">${name}${head}<button class="pbtn words-shut-btn" data-action="words-side" aria-label="Hide the words" title="Hide the words">${icons.close}</button></div>
+    <section class="words-box" id="episode-words" hidden></section><section id="episode-grammar"></section></aside>` : ''}</div>`
 export const showWordsButton = `<button class="btn small show-words" data-action="words-side">${icons.words}Words</button>`
 export function toggleSide() {
   const shut = document.querySelector('.t-body').classList.toggle('words-shut')

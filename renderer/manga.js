@@ -7,6 +7,7 @@ import { novelSection, webNovelPage, webNovelLink } from './novel.js'
 import { isPhone } from './phone.js'
 import { isOpen, picker, setOpen } from './words.js'
 import { chapterWords } from './mangawords.js'
+import * as grammar from './grammar.js'
 import { partFor } from './goal.js'
 import { fact, loadKnown, menu, paintKnown, setKnown, showWordsButton, titleBody, titleHero, wordsHere } from './titlepage.js'
 
@@ -143,7 +144,7 @@ export async function mangaTitle(params, [id]) {
     loadKnown(m.id)
     setTimeout(showWords, 0)
   }
-  return head + titleBody(html + relatedHtml(m), words, `<div class="seasons" id="words-kind" role="group" aria-label="Words in"><button data-action="words-kind" data-kind="volumes" hidden></button><button data-action="words-kind" data-kind="chapters" hidden></button><select id="words-part" data-change="words-part" aria-label="Volume or chapter"></select></div>`)
+  return head + titleBody(html + relatedHtml(m), words, `<div class="seasons" id="words-kind" role="group" aria-label="Words in"><button data-action="words-kind" data-kind="volumes" hidden></button><button data-action="words-kind" data-kind="chapters" hidden></button><select id="words-part" data-change="words-part" aria-label="Volume or chapter"></select></div>`, grammar.sideTabs)
 }
 
 const sourceUrl = (m, key) => `#/manga/${m.id}?lang=${m.lang || 'en'}&source=${key}`
@@ -288,6 +289,7 @@ async function showWords(event, now = false) {
     if (other != null) b.textContent = text(other)
   }
   select.style.order = kind === 'volumes' ? -1 : 1
+  grammar.show(off || part == null ? null : document.getElementById('episode-grammar'), id, String(part).startsWith('v') ? part : Number(part), m.originalName || m.name)
   if (pageWords && pageWords.box === box && pageWords.key === `${id}:${part}`) return
   leaveWords()
   box.hidden = true

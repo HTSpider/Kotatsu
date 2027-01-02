@@ -13,6 +13,7 @@ import * as player from './player.js'
 import * as miner from './miner.js'
 import * as words from './words.js'
 import * as mangawords from './mangawords.js'
+import * as grammar from './grammar.js'
 import * as goal from './goal.js'
 import * as wordcheck from './wordcheck.js'
 import * as wordlists from './wordlists.js'
@@ -1030,7 +1031,7 @@ route('GET', '/api/words/ready', async (req, res) => {
   send(res, 200, { open: await miner.isOpen() })
 })
 route('POST', '/api/words/open-miner', async (req, res) => {
-  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
+  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese learning on.' })
   send(res, 200, await miner.openProgram())
 })
 route('GET', /^\/api\/words\/(\d+)$/, async (req, res, q, [id]) => send(res, 200, pcsync.enabled ? {} : words.counts(id)))
@@ -1093,7 +1094,7 @@ route('POST', '/api/words/add-undo', async (req, res) => {
 // View in Anki, on a word that was added.
 route('POST', '/api/words/view', async (req, res) => {
   const b = await readBody(req)
-  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
+  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese learning on.' })
   const note = words.noteOf(b.id, b.episode, String(b.word)) ?? goal.noteOf(b.id, b.episode, String(b.word))
   send(res, 200, note ? await miner.viewCard(note) : { error: "That card isn't known any more. Look for the word in Anki." })
 })
@@ -1116,7 +1117,7 @@ route('GET', '/api/goal/changed', async (req, res, q) => {
 })
 route('GET', '/api/goal', async (req, res) => send(res, 200, await goalNow()))
 route('POST', /^\/api\/goal\/(set|stop|per-day|add|undo|know)$/, async (req, res, q, [what]) => {
-  if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese words on.' })
+  if (pcsync.enabled || !words.on()) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese learning on.' })
   const b = await readBody(req)
   const before = goal.which()
   const did = what === 'set' ? goal.set(b.id, b.part, b.title) : what === 'stop' ? goal.stop(b.id, b.part) : what === 'per-day' ? goal.setPerDay(b.count)
@@ -1684,6 +1685,24 @@ route('POST', /^\/api\/manga\/(\d+)\/words$/, async (req, res, q, [id]) => {
 route('POST', /^\/api\/manga\/(\d+)\/words\/stop$/, async (req, res, q, [id]) => {
   mangawords.stopCount(id, (await readBody(req)).chapter)
   send(res, 200, { ok: true })
+})
+
+// The grammar of a Japanese chapter (grammar.js), each answer as it is now.
+route('GET', /^\/api\/manga\/(\d+)\/grammar\/(\d+(?:\.\d+)?)$/, async (req, res, q, [id, chapter]) => send(res, 200, pcsync.enabled ? { state: 'none' } : grammar.list(id, chapter)))
+route('GET', /^\/api\/manga\/(\d+)\/grammar\/(\d+(?:\.\d+)?)\/picture\/(\d+)$/, async (req, res, q, [id, chapter, n]) => {
+  const picture = pcsync.enabled || !words.on() ? null : await grammar.picture(id, chapter, n).catch(() => null)
+  if (!picture) return send(res, 404, { error: 'No picture.' })
+  res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' })
+  res.end(picture)
+})
+route('POST', /^\/api\/manga\/(\d+)\/grammar\/(\d+(?:\.\d+)?)\/(find|add|add-one|undo|take-back|know|forget)$/, async (req, res, q, [id, chapter, what]) => {
+  if (pcsync.enabled || !words.on() || !ownPage(req)) return send(res, 403, { error: 'Only from Kotatsu on this PC, with Japanese learning on.' })
+  const b = await readBody(req)
+  const key = String(b.key || '')
+  const title = String(b.title || '')
+  const did = what === 'find' ? grammar.find(id, Number(chapter), title, true) : what === 'add' ? await grammar.add(id, chapter, (Array.isArray(b.keys) ? b.keys : []).map(String), title, true)
+    : what === 'add-one' ? await grammar.add(id, chapter, [key], title, false) : what === 'know' || what === 'forget' ? await grammar.know(key, what === 'know') : await grammar.undo(what === 'undo' ? '' : key)
+  send(res, 200, { ...did, now: grammar.list(id, chapter) })
 })
 
 // Each volume's own cover, from MangaDex, for the row of volumes: { 1: address, ... }.

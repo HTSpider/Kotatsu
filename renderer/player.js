@@ -1137,6 +1137,7 @@ export async function openPlayer(args) {
   })
 
   async function saveLine() {
+    if (document.documentElement.classList.contains('no-anki')) return
     const reply = await api('/api/save-line', { key, currentTime: position(), paused: video.paused, shift: state.shift }).catch((e) => ({ error: e.message }))
     if (reply.error) toast(reply.error, 'bad')
     // Anki Card Miner is closed: Kotatsu kept the line, and it's added when Anki Card Miner opens.
